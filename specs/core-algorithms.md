@@ -1,0 +1,144 @@
+# Core Algorithms
+
+Platform-independent rules. A port must reproduce these decisions;
+unit tests encode the same expectations.
+
+## 1. Filename parsing (pipeline)
+
+```
+ruleParse(name) ──resolved?──> done (source=RULE)
+      │ unresolved
+      ▼
+llm_cache hit? ──> done (source=LLM-CACHE)
+      │ miss
+      ▼
+LLM chat parse (if enabled) ──> cache + done (source=LLM)
+      │ failed/disabled
+      ▼
+UNKNOWN, source=NONE, needs_review
+```
+
+### Rule parser (deterministic, case-insensitive)
+
+Input: file stem. `.` and `_` are normalized to spaces first.
+
+1. Season/episode — first match wins, matched text is removed:
+   - `S01E02` / `s1e2` / `S01 E02` / `S01-E02`:
+     `\bs(\d{1,2})[\s._\-]*e(\d{1,3})\b`
+   - `1x02`: `\b(\d{1,2})x(\d{2,3})\b`
+   - `Season 1` + `Episode|Ep 2` word forms (both required)
+2. Year:
+   - bracketed `(1999)` or `[1999]` anywhere, else
+   - a standalone `(19|20)NN` token **that is not the first token**
+     (protects "2001 A Space Odyssey"); range 1900–2100; the last
+     such token wins.
+3. Anime-style episode-only `"- 05"` / `"– 123v2"` (2–3 digits at end,
+   optional group brackets after) fills `episode` only — still
+   unresolved.
+4. Title cleanup: strip up to 3 leading `[group]`/`(group)` brackets
+   (unless that would empty the title); drop trailing release-tag
+   tokens (resolution `\d{3,4}[pi]`, codecs `x264/x265/hevc/...`,
+   sources `webrip/bdrip/remux/...`, streaming tags `nf/amzn/...`,
+   always keeping at least one token); trim trailing `- & , ~`.
+
+Classification (the contract):
+
+- title non-empty AND season AND episode → `TV`, confidence 1.0, resolved
+- title non-empty AND year (and not TV) → `MOVIE`, confidence 1.0, resolved
+- anything else → `UNKNOWN`, needs review (partial fields kept)
+
+TV files with no filename year may take the year from a `(YYYY)`
+directory component.
+
+### LLM review flags
+
+An LLM result is still review-flagged when: type UNKNOWN, confidence
+< 0.5, TV missing season/episode, or MOVIE missing year.
+
+## 2. ffprobe quality capture
+
+Run `ffprobe -v error -print_format json -show_format -show_streams`.
+Store: height of the largest video stream, overall bitrate, duration,
+video codec, sorted unique audio/subtitle language tags.
+
+Quality score:
+
+```
+score = height * score_weight_height
+      + (bitrate/1e6) * score_weight_bitrate_mbps
+      + (audio lang ∈ preferred ? score_bonus_preferred_audio : 0)
+      + (sub  lang ∈ preferred ? score_bonus_preferred_subs  : 0)
+```
+
+(only for probed files; unprobed files score nothing).
+
+## 3. Duplicate detection and ranking
+
+Considered rows: status PARSED/PLANNED, media_type ≠ UNKNOWN, still on
+disk.
+
+- Pass 1 **HASH**: group by `(file_size, quick_hash)` where hash is
+  SHA-256 of the entire file (computed during scan for probed files at
+  or above `min_valid_file_size`); groups of ≥2.
+- Pass 2 **title**: remaining rows grouped by
+  `TV|title|season|episode` or `MOVIE|title|year`, where title is
+  `official_name` when present else `parsed_title`; groups of ≥2.
+
+Rank inside each group, best first:
+
+1. `quality_score` descending
+2. `file_size` descending
+3. `file_path` ascending (stability — identical ranking on every run)
+
+The first entry is kept; all others are quarantined with reason
+`Duplicate`.
+
+## 4. Junk classification (checked in order, first hit wins)
+
+1. extension ∈ `junk_extensions`
+2. full lower-case name ∈ `junk_filenames`
+3. stem contains a `junk_name_patterns` substring at a word boundary
+4. known media extension AND size < `min_valid_file_size`
+
+## 5. Path safety
+
+- Sanitize component: replace `<>:"/\|?*` and control chars with
+  spaces, collapse repeats, trim spaces/dots (Windows rules; keep this
+  even on other platforms for library portability).
+- Templates render `{field}` / `{field:NN}` (zero-padded) placeholders.
+- Shorten: if a component exceeds `max_name_length`, truncate; when
+  `name_shorten_keep_extension`, keep the extension intact.
+- Long-path escape: when the full path length exceeds
+  `min(260, max_path_length)`, operate through the platform's
+  long-path mechanism (Windows `\\?\` prefix; Linux/macOS need nothing).
+- Moves never overwrite: if the target exists and content differs,
+  append ` (2)`, ` (3)`, … before the extension.
+- Quarantine layout: `<quarantine_dir>/<MediaSubdir>/<original name>`,
+  sub-mapped by media type, with the reason recorded in the database;
+  collisions handled by the same suffix rule.
+
+## 6. Title matching
+
+Normalization: lower-case, keep only `[a-z0-9]`.
+
+`titlesMatch(query, candidate)` — used for lenient checks (e.g.
+re-identifying an already-organized season directory):
+true if one normalized title contains the other (e.g. `Breaking` ⊂
+`Breaking Bad` — deliberate, documented), else true when the
+intersection of alphanumeric tokens covers ≥ 60% of the query's
+tokens.
+
+`titlesMatchStrict(query, candidate, year, candidateYear, exactOnly)` —
+used for TVDB/TMDB candidate acceptance:
+- normalized equality; else
+- containment when the shorter side is ≥ 8 chars and length ratio
+  passes an asymmetric threshold (query shorter → 0.8 strict side;
+  candidate shorter → 0.6 lenient side); else
+- token overlap ≥ 0.8 in **both** directions.
+Then, if both years are known, they must be equal.
+`exactOnly=true` restricts to normalized equality.
+
+Search-result selection (`pickBestCandidate`): prefer a normalized
+exact title match (among those, prefer the exact year); otherwise
+prefer the first result with the exact year; otherwise the first
+result.

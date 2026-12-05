@@ -1,0 +1,115 @@
+# -----------------------------------------------------------------------------
+# Media Organizer (C++17 port of the Media-Organizer Python scripts)
+# Build: cmake -S . -B build          (Visual Studio generator auto-selected)
+#        cmake --build build --config Debug
+# -----------------------------------------------------------------------------
+cmake_minimum_required(VERSION 3.21)
+project(MediaOrganizer
+        VERSION 0.1.0
+        DESCRIPTION "Windows media library organizer (Win32 + GDI+ GUI)"
+        LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+if(NOT MSVC)
+    message(WARNING "This project targets MSVC/Windows (Win32 + GDI + WinHTTP). "
+                    "On other platforms the core/ tree can be ported - see specs/.")
+endif()
+
+add_compile_definitions(
+    UNICODE _UNICODE
+    NOMINMAX
+    WIN32_LEAN_AND_MEAN
+    _CRT_SECURE_NO_WARNINGS
+    WINVER=0x0A00 _WIN32_WINNT=0x0A00
+)
+
+if(MSVC)
+    add_compile_options(/utf-8 /W4 /permissive- /EHsc /MP /Zc:__cplusplus)
+    # sqlite3.c is a vendored amalgamation - silence third-party warnings.
+    add_compile_definitions($<$<COMPILE_LANGUAGE:C>:_CRT_SECURE_NO_WARNINGS>)
+endif()
+
+# -----------------------------------------------------------------------------
+# Vendored third-party code
+# -----------------------------------------------------------------------------
+set(SQLITE3_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/sqlite3)
+set(SQLITE3_SOURCES ${SQLITE3_DIR}/sqlite3.c ${SQLITE3_DIR}/sqlite3.h)
+
+# -----------------------------------------------------------------------------
+# Core library: configuration, inventory DB, ffprobe, hashing, parsing,
+# metadata clients, file operations and the job pipeline. No GUI here so the
+# logic stays testable (and portable, see specs/).
+# -----------------------------------------------------------------------------
+add_library(mo_core STATIC
+    src/core/common.cpp
+    src/core/Config.cpp
+    src/core/Logger.cpp
+    src/core/Database.cpp
+    src/core/PathSafety.cpp
+    src/core/TextMatch.cpp
+    src/core/Hashing.cpp
+    src/core/Ffprobe.cpp
+    src/core/NameParse.cpp
+    src/core/Http.cpp
+    src/core/LlmClient.cpp
+    src/core/TvdbClient.cpp
+    src/core/TmdbClient.cpp
+    src/core/FileOps.cpp
+    src/core/Reports.cpp
+    src/core/Jobs.cpp
+    ${SQLITE3_SOURCES}
+)
+target_include_directories(mo_core PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party
+)
+set_source_files_properties(${SQLITE3_SOURCES} PROPERTIES
+    LANGUAGE C
+    COMPILE_DEFINITIONS "SQLITE_THREADSAFE=1;SQLITE_OMIT_LOAD_EXTENSION;SQLITE_DEFAULT_MEMSTATUS=0"
+)
+if(MSVC)
+    set_source_files_properties(${SQLITE3_SOURCES} PROPERTIES COMPILE_OPTIONS "/wd4018;/wd4244;/wd4267;/wd4334;/wd4100;/wd4189;/wd4701")
+endif()
+target_link_libraries(mo_core PUBLIC winhttp ole32 shell32 advapi32)
+
+# -----------------------------------------------------------------------------
+# GUI application (Win32 + GDI+). Console-attached CLI mode via --cli.
+# -----------------------------------------------------------------------------
+option(MO_BUILD_GUI "Build the Win32 + GDI+ application" ON)
+if(MO_BUILD_GUI)
+add_executable(MediaOrganizer WIN32
+    src/main.cpp
+    src/gui/Widgets.cpp
+    src/gui/MainWindow.cpp
+    src/gui/JobRunner.cpp
+)
+target_link_libraries(MediaOrganizer PRIVATE
+    mo_core
+    gdiplus user32 gdi32 dwmapi comdlg32 comctl32
+)
+target_include_directories(MediaOrganizer PRIVATE src)
+endif()
+
+# -----------------------------------------------------------------------------
+# Tests (CTest). Headless; exercises the core logic only.
+# -----------------------------------------------------------------------------
+enable_testing()
+add_executable(mo_tests
+    tests/test_main.cpp
+    tests/test_util.cpp
+    tests/test_textmatch.cpp
+    tests/test_nameparse.cpp
+    tests/test_path.cpp
+    tests/test_hash.cpp
+    tests/test_db.cpp
+    tests/test_fileops.cpp
+    tests/test_scoring.cpp
+    tests/test_config.cpp
+)
+target_link_libraries(mo_tests PRIVATE mo_core)
+target_include_directories(mo_tests PRIVATE src)
+add_test(NAME unit_tests COMMAND mo_tests)

@@ -1,0 +1,245 @@
+#include "core/Config.h"
+
+#include <nlohmann/json.hpp>
+
+#include <filesystem>
+#include <fstream>
+
+namespace mo {
+
+using nlohmann::json;
+
+static json wideToJson(const std::wstring& s) { return json(utf8FromWide(s)); }
+
+static std::wstring jsonToWide(const json& j) {
+    if (j.is_string()) return wideFromUtf8(j.get<std::string>());
+    return {};
+}
+
+static std::wstring getStr(const json& j, const char* key, const std::wstring& def) {
+    if (j.contains(key) && j.at(key).is_string()) return jsonToWide(j.at(key));
+    return def;
+}
+
+static bool getBool(const json& j, const char* key, bool def) {
+    if (j.contains(key) && j.at(key).is_boolean()) return j.at(key).get<bool>();
+    return def;
+}
+
+static double getNum(const json& j, const char* key, double def) {
+    if (j.contains(key) && j.at(key).is_number()) return j.at(key).get<double>();
+    return def;
+}
+
+static std::vector<std::wstring> getStrArray(const json& j, const char* key,
+                                             const std::vector<std::wstring>& def) {
+    if (j.contains(key) && j.at(key).is_array()) {
+        std::vector<std::wstring> out;
+        for (const auto& e : j.at(key))
+            if (e.is_string()) out.push_back(jsonToWide(e));
+        return out;
+    }
+    return def;
+}
+
+static std::set<std::wstring> getStrSet(const json& j, const char* key,
+                                        const std::set<std::wstring>& def) {
+    if (j.contains(key) && j.at(key).is_array()) {
+        std::set<std::wstring> out;
+        for (const auto& e : j.at(key))
+            if (e.is_string()) out.insert(jsonToWide(e));
+        return out;
+    }
+    return def;
+}
+
+static json toJsonArray(const std::vector<std::wstring>& v) {
+    json arr = json::array();
+    for (const auto& s : v) arr.push_back(wideToJson(s));
+    return arr;
+}
+
+static json toJsonArray(const std::set<std::wstring>& v) {
+    json arr = json::array();
+    for (const auto& s : v) arr.push_back(wideToJson(s));
+    return arr;
+}
+
+std::wstring getEnvironmentSecret(const wchar_t* name) {
+    wchar_t buf[1024];
+    const DWORD n = GetEnvironmentVariableW(name, buf, 1024);
+    if (n == 0 || n >= 1024) return {};
+    return trimWs(std::wstring(buf, n));
+}
+
+ConfigManager::ConfigManager(std::wstring rootDir) : rootDir_(std::move(rootDir)) {}
+
+std::wstring ConfigManager::configPath() const { return rootDir_ + L"\\config.json"; }
+std::wstring ConfigManager::secretsPath() const { return rootDir_ + L"\\config_local.json"; }
+
+static bool readJsonFile(const std::wstring& path, json& out, std::wstring* err) {
+    std::error_code ec;
+    if (!std::filesystem::exists(path, ec)) return true; // absent = defaults
+    std::ifstream in(std::filesystem::path(path), std::ios::binary);
+    if (!in) {
+        if (err) *err = L"Cannot open " + path;
+        return false;
+    }
+    try {
+        in >> out;
+    } catch (const json::exception& e) {
+        if (err) *err = L"Invalid JSON in " + path + L": " + wideFromUtf8(e.what());
+        return false;
+    }
+    return true;
+}
+
+Config ConfigManager::load(std::wstring* errorOut) const {
+    Config cfg;
+    json j;
+    if (!readJsonFile(configPath(), j, errorOut))
+        return cfg;
+    if (j.is_object()) {
+        cfg.sourceDrives        = getStrArray(j, "source_drives", cfg.sourceDrives);
+        cfg.tvDestinationRoot   = getStr(j, "tv_destination_root", cfg.tvDestinationRoot);
+        cfg.movieDestinationRoot= getStr(j, "movie_destination_root", cfg.movieDestinationRoot);
+        cfg.quarantineDir       = getStr(j, "quarantine_dir", cfg.quarantineDir);
+        cfg.tmpWorkDir          = getStr(j, "tmp_work_dir", cfg.tmpWorkDir);
+
+        cfg.dryRun                  = getBool(j, "dry_run", cfg.dryRun);
+        cfg.removeEmptySourceDirs   = getBool(j, "remove_empty_source_dirs", cfg.removeEmptySourceDirs);
+        cfg.organizePartialSeasons  = getBool(j, "organize_partial_seasons", cfg.organizePartialSeasons);
+
+        cfg.useLlmFallback   = getBool(j, "use_llm_fallback", cfg.useLlmFallback);
+        cfg.llmBaseUrl       = getStr(j, "llm_base_url", cfg.llmBaseUrl);
+        cfg.llmModel         = getStr(j, "llm_model", cfg.llmModel);
+        cfg.llmTimeoutSeconds = static_cast<int>(getNum(j, "llm_timeout", cfg.llmTimeoutSeconds));
+
+        cfg.videoExtensions             = getStrSet(j, "video_extensions", cfg.videoExtensions);
+        cfg.unrecognizedMediaExtensions = getStrSet(j, "unrecognized_media_extensions", cfg.unrecognizedMediaExtensions);
+
+        cfg.scoreWeightHeight        = getNum(j, "score_weight_height", cfg.scoreWeightHeight);
+        cfg.scoreWeightBitrateMbps   = getNum(j, "score_weight_bitrate_mbps", cfg.scoreWeightBitrateMbps);
+        cfg.scoreBonusPreferredAudio = getNum(j, "score_bonus_preferred_audio", cfg.scoreBonusPreferredAudio);
+        cfg.scoreBonusPreferredSubs  = getNum(j, "score_bonus_preferred_subs", cfg.scoreBonusPreferredSubs);
+        cfg.preferredLanguages       = getStrSet(j, "preferred_languages", cfg.preferredLanguages);
+
+        cfg.junkExtensions   = getStrSet(j, "junk_extensions", cfg.junkExtensions);
+        cfg.junkNamePatterns = getStrArray(j, "junk_name_patterns", cfg.junkNamePatterns);
+        cfg.junkFilenames    = getStrSet(j, "junk_filenames", cfg.junkFilenames);
+        cfg.minValidFileSize = static_cast<long long>(getNum(j, "min_valid_file_size", static_cast<double>(cfg.minValidFileSize)));
+
+        cfg.maxNameLength            = static_cast<int>(getNum(j, "max_name_length", cfg.maxNameLength));
+        cfg.maxPathLength            = static_cast<int>(getNum(j, "max_path_length", cfg.maxPathLength));
+        cfg.nameShortenKeepExtension = getBool(j, "name_shorten_keep_extension", cfg.nameShortenKeepExtension);
+
+        cfg.quarantineReasons = getStrArray(j, "quarantine_reasons", cfg.quarantineReasons);
+
+        cfg.tvSeasonDirTemplate   = getStr(j, "tv_season_dir_template", cfg.tvSeasonDirTemplate);
+        cfg.tvEpisodeFileTemplate = getStr(j, "tv_episode_file_template", cfg.tvEpisodeFileTemplate);
+        cfg.movieDirTemplate      = getStr(j, "movie_dir_template", cfg.movieDirTemplate);
+        cfg.movieFileTemplate     = getStr(j, "movie_file_template", cfg.movieFileTemplate);
+        cfg.unknownEpisodeName    = getStr(j, "unknown_episode_name", cfg.unknownEpisodeName);
+    }
+
+    // Secrets: environment first, then config_local.json.
+    json sec;
+    std::wstring secErr;
+    readJsonFile(secretsPath(), sec, &secErr); // secrets are optional
+    std::wstring tvdb = getEnvironmentSecret(L"TVDB_API_KEY");
+    if (tvdb.empty() && sec.is_object()) tvdb = getStr(sec, "TVDB_API_KEY", L"");
+    cfg.tvdbApiKey = tvdb;
+    std::wstring pin = getEnvironmentSecret(L"TVDB_PIN");
+    if (pin.empty() && sec.is_object()) pin = getStr(sec, "TVDB_PIN", L"");
+    cfg.tvdbPin = pin;
+    std::wstring tmdb = getEnvironmentSecret(L"TMDB_API_KEY");
+    if (tmdb.empty() && sec.is_object()) tmdb = getStr(sec, "TMDB_API_KEY", L"");
+    cfg.tmdbApiKey = tmdb;
+    std::wstring llmKey = getEnvironmentSecret(L"OPENROUTER_API_KEY");
+    if (llmKey.empty() && sec.is_object()) llmKey = getStr(sec, "OPENROUTER_API_KEY", L"");
+    cfg.llmApiKey = llmKey;
+
+    finalize(cfg);
+    return cfg;
+}
+
+static bool writeJsonFile(const std::wstring& path, const json& j, std::wstring* err) {
+    std::error_code ec;
+    std::filesystem::create_directories(std::filesystem::path(path).parent_path(), ec);
+    std::ofstream out(std::filesystem::path(path), std::ios::binary | std::ios::trunc);
+    if (!out) {
+        if (err) *err = L"Cannot write " + path;
+        return false;
+    }
+    out << j.dump(2) << "\n";
+    return true;
+}
+
+bool ConfigManager::save(const Config& cfg, std::wstring* errorOut) const {
+    json j;
+    j["source_drives"]            = toJsonArray(cfg.sourceDrives);
+    j["tv_destination_root"]      = wideToJson(cfg.tvDestinationRoot);
+    j["movie_destination_root"]   = wideToJson(cfg.movieDestinationRoot);
+    j["quarantine_dir"]           = wideToJson(cfg.quarantineDir);
+    j["tmp_work_dir"]             = wideToJson(cfg.tmpWorkDir);
+
+    j["dry_run"]                    = cfg.dryRun;
+    j["remove_empty_source_dirs"]   = cfg.removeEmptySourceDirs;
+    j["organize_partial_seasons"]   = cfg.organizePartialSeasons;
+
+    j["use_llm_fallback"] = cfg.useLlmFallback;
+    j["llm_base_url"]     = wideToJson(cfg.llmBaseUrl);
+    j["llm_model"]        = wideToJson(cfg.llmModel);
+    j["llm_timeout"]      = cfg.llmTimeoutSeconds;
+
+    j["video_extensions"]             = toJsonArray(cfg.videoExtensions);
+    j["unrecognized_media_extensions"]= toJsonArray(cfg.unrecognizedMediaExtensions);
+
+    j["score_weight_height"]         = cfg.scoreWeightHeight;
+    j["score_weight_bitrate_mbps"]   = cfg.scoreWeightBitrateMbps;
+    j["score_bonus_preferred_audio"] = cfg.scoreBonusPreferredAudio;
+    j["score_bonus_preferred_subs"]  = cfg.scoreBonusPreferredSubs;
+    j["preferred_languages"]         = toJsonArray(cfg.preferredLanguages);
+
+    j["junk_extensions"]   = toJsonArray(cfg.junkExtensions);
+    j["junk_name_patterns"]= toJsonArray(cfg.junkNamePatterns);
+    j["junk_filenames"]    = toJsonArray(cfg.junkFilenames);
+    j["min_valid_file_size"] = cfg.minValidFileSize;
+
+    j["max_name_length"]            = cfg.maxNameLength;
+    j["max_path_length"]            = cfg.maxPathLength;
+    j["name_shorten_keep_extension"]= cfg.nameShortenKeepExtension;
+
+    j["quarantine_reasons"]     = toJsonArray(cfg.quarantineReasons);
+    j["tv_season_dir_template"] = wideToJson(cfg.tvSeasonDirTemplate);
+    j["tv_episode_file_template"]= wideToJson(cfg.tvEpisodeFileTemplate);
+    j["movie_dir_template"]     = wideToJson(cfg.movieDirTemplate);
+    j["movie_file_template"]    = wideToJson(cfg.movieFileTemplate);
+    j["unknown_episode_name"]   = wideToJson(cfg.unknownEpisodeName);
+
+    return writeJsonFile(configPath(), j, errorOut);
+}
+
+bool ConfigManager::saveSecrets(const Config& cfg, std::wstring* errorOut) const {
+    json j;
+    j["TVDB_API_KEY"]      = wideToJson(cfg.tvdbApiKey);
+    j["TVDB_PIN"]          = wideToJson(cfg.tvdbPin);
+    j["TMDB_API_KEY"]      = wideToJson(cfg.tmdbApiKey);
+    j["OPENROUTER_API_KEY"]= wideToJson(cfg.llmApiKey);
+    j["_comment"] = "LOCAL secrets - keep this file out of version control. "
+                    "Environment variables (TVDB_API_KEY, TMDB_API_KEY, "
+                    "TVDB_PIN, OPENROUTER_API_KEY) take precedence.";
+    return writeJsonFile(secretsPath(), j, errorOut);
+}
+
+void ConfigManager::finalize(Config& cfg) const {
+    cfg.dataDir         = rootDir_ + L"\\data";
+    cfg.dbPath          = cfg.dataDir + L"\\media_inventory.db";
+    cfg.logDirectory    = cfg.dataDir + L"\\logs";
+    cfg.reportsDir      = cfg.dataDir + L"\\reports";
+    cfg.reviewQueueJson = cfg.dataDir + L"\\review_queue.json";
+    cfg.reviewQueueMd   = cfg.dataDir + L"\\review_queue.md";
+    cfg.decisionsFile   = cfg.dataDir + L"\\decisions.json";
+}
+
+} // namespace mo

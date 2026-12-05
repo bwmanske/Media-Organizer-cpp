@@ -1,0 +1,46 @@
+# Testing
+
+## Running
+
+```
+cmake --build build --config Debug --target mo_tests
+build\Debug\mo_tests.exe        # prints "<n> checks, <failures> failures"
+ctest --test-dir build -C Debug # runs the same binary as test "unit_tests"
+```
+
+Current status: **263 checks, 0 failures**.
+
+The suite is a tiny dependency-free harness (`tests/harness.h`:
+`CHECK`, `CHECK_EQ`, counters) driven from `tests/test_main.cpp`. No
+network, no ffprobe, and no real media files are required: the unit
+tests cover pure logic plus a temp-directory-backed SQLite/file layer.
+
+## Files and coverage
+
+| File | Covers |
+|---|---|
+| `test_util.cpp` | UTF-8 ↔ UTF-16 round-trips, string helpers, stamps |
+| `test_textmatch.cpp` | title normalization, similarity thresholds, the documented containment rule (`Breaking Bad` vs `Breaking` matches) |
+| `test_nameparse.cpp` | rule-based parser: `SxxExx` variants, year detection, delimiter cleanup, season-dir regex `^(.+?)\s*\((\d{4})\)\s*S(\d{1,3})\s*E(\d{1,4})$`, ambiguous names → needs-review |
+| `test_path.cpp` | sanitizing illegal characters, template rendering, `shortenName` (incl. `keep_extension`), long-path `\\?\` prefix trigger at `min(260, max_path_length)` |
+| `test_hash.cpp` | SHA-256 against canonical vectors: `"abc"`, the 56-byte two-block boundary case (`248d6a61…06c1`), 1,000,000 × `a` (`cdc76e5c…12cd0`) — cross-verified with `Get-FileHash`/`certutil` — plus small-file streaming edge cases |
+| `test_db.cpp` | schema init, upserts, status updates, cache tables, actions log |
+| `test_fileops.cpp` | move/copy with collisions, quarantine layout, empty-dir removal (temp dirs) |
+| `test_scoring.cpp` | duplicate ranking: height/bitrate weights, preferred audio/sub bonuses, keep-winner selection and group sort order |
+| `test_config.cpp` | config load/save round-trip, secrets precedence (env > `config_local.json`), defaults |
+
+## Environment isolation
+
+`test_config.cpp` clears and restores `TVDB_API_KEY`, `TVDB_PIN`,
+`TMDB_API_KEY`, and `OPENROUTER_API_KEY` via `_putenv_s` so developer
+machine keys cannot leak into assertions.
+
+## Integration smoke test (manual)
+
+The full pipeline was verified against generated fixtures: ffmpeg-made
+720p/1080p clips, an exact duplicate copy, a `.tmp` junk file, and a
+fake `.mp4` text file, driven through `--cli scan / cleanup / duplicates
+/ tv / movies / review` in dry-run mode, plus a GUI session (tab
+switching, job run, grid population). Network-dependent steps (TVDB,
+TMDB, LLM) were exercised against the live APIs; failure paths (invalid
+key) surface as `FAILED:`/warning log lines rather than crashes.

@@ -1,0 +1,79 @@
+# Media Organizer (C++)
+
+A Windows desktop tool that inventories, cleans, deduplicates, and
+renames personal video libraries into a conventional TV/movie layout.
+It is a C++17 port of a Python toolset, with the same database schema,
+safety model, and workflows — plus a native Win32 + GDI+ interface and
+a scriptable CLI.
+
+- **Safe by default** — everything runs in dry-run mode; destructive
+  steps plan, report (CSV + JSON), and require `dry_run: false` /
+  `--apply` to act. Every real change is logged to an actions table.
+- **Smart parsing** — rule-based release-name parser, optional
+  LLM fallback (OpenAI-compatible), and a human review queue for
+  everything else.
+- **Real data** — ffprobe quality metadata, SHA-256 duplicate
+  detection with quality-ranked keep decisions, TVDB v4 and TMDB
+  lookups with persistent caches.
+- **Native GUI** — single window, dark theme, custom-drawn grid/log/
+  progress, jobs on a worker thread.
+
+## Build
+
+Requires Visual Studio (Community is fine) with the "Desktop
+development with C++" workload, and CMake ≥ 3.16.
+
+```
+cmake -S . -B build
+cmake --build build --config Debug
+ctest --test-dir build -C Debug        # unit tests
+```
+
+Open `build/MediaOrganizer.sln` in Visual Studio to debug.
+`-DMO_BUILD_GUI=OFF` builds just the core library + tests.
+Runtime requirement: `ffprobe.exe` (ffmpeg) on `PATH`.
+
+## Quick start
+
+1. Copy `config.example.json` → `config.json` next to
+   `build\Debug\MediaOrganizer.exe` and edit your paths.
+2. Set API keys as environment variables (`TVDB_API_KEY`, `TVDB_PIN`,
+   `TMDB_API_KEY`, `OPENROUTER_API_KEY`) or put them in
+   `config_local.json` (git-ignored). All integrations are optional
+   except ffprobe; TVDB is needed for the TV job.
+3. Launch `MediaOrganizer.exe`, or run jobs from the console:
+
+```
+MediaOrganizer.exe --cli scan
+MediaOrganizer.exe --cli cleanup
+MediaOrganizer.exe --cli duplicates
+MediaOrganizer.exe --cli tv
+MediaOrganizer.exe --cli movies
+MediaOrganizer.exe --cli review
+MediaOrganizer.exe --cli apply      # executes data\decisions.json
+```
+
+Add `--apply` to actually move files, `--dry-run` to force plan-only,
+`--refresh` to re-probe, `--debug` for verbose logs.
+
+All runtime data (`data\` with the SQLite DB, logs, reports, review
+queue) lives next to the executable and is git-ignored.
+
+## Documentation
+
+- `docs/userGuide.md` — how to use it
+- `docs/implementation.md` — architecture and build internals
+- `docs/tests.md` — test suite
+- `docs/history.md` — version history (current: **0.1**)
+- `specs/` — platform-independent specifications (porting target)
+
+## Repository layout
+
+```
+src/core/    portable engine (mo_core static library)
+src/gui/     Win32 + GDI+ interface
+src/main.cpp GUI + --cli entry point
+tests/       unit tests (CTest)
+third_party/ SQLite amalgamation, nlohmann/json
+Starter Files/  original Python scripts (reference)
+```

@@ -1,0 +1,44 @@
+{
+  "_comment": "Copy this file to config.json next to MediaOrganizer.exe and edit. Secrets (API keys) do NOT belong here: put them in config_local.json or set the TVDB_API_KEY / TVDB_PIN / TMDB_API_KEY / OPENROUTER_API_KEY environment variables (environment wins).",
+
+  "source_drives": ["D:\\Media"],
+  "tv_destination_root": "D:\\TV",
+  "movie_destination_root": "D:\\Movies",
+  "quarantine_dir": "D:\\Quarantine",
+  "tmp_work_dir": "",
+
+  "dry_run": true,
+  "remove_empty_source_dirs": true,
+  "organize_partial_seasons": false,
+
+  "use_llm_fallback": true,
+  "llm_base_url": "https://openrouter.ai/api/v1",
+  "llm_model": "nvidia/nemotron-3-ultra-550b-a55b:free",
+  "llm_timeout": 300,
+
+  "video_extensions": [".mkv", ".mp4", ".avi", ".m4v", ".ts", ".wmv", ".mov", ".flv", ".webm", ".mpg", ".mpeg"],
+  "unrecognized_media_extensions": [".rmvb", ".vob", ".divx", ".f4v", ".m2ts", ".mts", ".3gp", ".ogv"],
+
+  "score_weight_height": 10.0,
+  "score_weight_bitrate_mbps": 5.0,
+  "score_bonus_preferred_audio": 50.0,
+  "score_bonus_preferred_subs": 25.0,
+  "preferred_languages": ["eng", "en"],
+
+  "junk_extensions": [".tmp", ".part", ".partial", ".bak", ".old", ".ghost", ".download", ".crdownload", ".rejected", ".temp"],
+  "junk_name_patterns": ["sample", "trailer", "preview", "watch online", "downloaded from", "promo", "teaser"],
+  "junk_filenames": ["thumbs.db", "desktop.ini", ".ds_store", "@eadir", ".trash", "recycler"],
+  "min_valid_file_size": 1024,
+
+  "max_name_length": 255,
+  "max_path_length": 260,
+  "name_shorten_keep_extension": true,
+
+  "quarantine_reasons": ["Duplicate", "File Corrupt", "ffprobe error", "Not a recognized file format", "Unnecessary file", "Unresolved", "Name too long"],
+
+  "tv_season_dir_template": "{show} ({year}) S{season:02d} E{ep_count:02d}",
+  "tv_episode_file_template": "{show} S{season:02d}E{episode:02d} - {episode_name}{ext}",
+  "movie_dir_template": "{title} ({year})",
+  "movie_file_template": "{title} ({year}){ext}",
+  "unknown_episode_name": "Unknown Episode"
+}

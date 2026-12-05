@@ -1,0 +1,140 @@
+// src/core/Config.h - user configuration (config.json + gitignored secrets)
+//
+// Mirrors the Python config.py / config_local.py split:
+//   config.json        - paths, flags, rules (safe to commit)
+//   config_local.json  - API keys (gitignored)
+//   environment        - TVDB_API_KEY / TVDB_PIN / TMDB_API_KEY / OPENROUTER_API_KEY
+//                        always win over config_local.json
+#pragma once
+
+#include "core/common.h"
+
+#include <map>
+#include <set>
+#include <string>
+#include <vector>
+
+namespace mo {
+
+struct Config {
+    // --- 1. Drive & folder paths ------------------------------------------
+    std::vector<std::wstring> sourceDrives;
+    std::wstring tvDestinationRoot;
+    std::wstring movieDestinationRoot;
+    std::wstring quarantineDir;
+    std::wstring tmpWorkDir;
+
+    // --- 2. Execution & safety flags ---------------------------------------
+    bool dryRun = true;
+    bool removeEmptySourceDirs = true;
+    bool organizePartialSeasons = false;
+
+    // --- 3. API credentials (resolved: env > config_local.json > empty) ----
+    std::wstring tvdbApiKey;
+    std::wstring tvdbPin;
+    std::wstring tmdbApiKey;
+
+    // --- 4. LLM fallback ----------------------------------------------------
+    bool useLlmFallback = true;
+    std::wstring llmBaseUrl  = L"https://openrouter.ai/api/v1";
+    std::wstring llmModel    = L"nvidia/nemotron-3-ultra-550b-a55b:free";
+    int llmTimeoutSeconds    = 300;
+    std::wstring llmApiKey;
+
+    // --- 5. Media file & quality scoring rules ------------------------------
+    std::set<std::wstring> videoExtensions = {
+        L".mkv", L".mp4", L".avi", L".m4v", L".ts", L".wmv",
+        L".mov", L".flv", L".webm", L".mpg", L".mpeg" };
+    std::set<std::wstring> unrecognizedMediaExtensions = {
+        L".rmvb", L".vob", L".divx", L".f4v",
+        L".m2ts", L".mts", L".3gp", L".ogv" };
+
+    double scoreWeightHeight        = 10.0;
+    double scoreWeightBitrateMbps   = 5.0;
+    double scoreBonusPreferredAudio = 50.0;
+    double scoreBonusPreferredSubs  = 25.0;
+    std::set<std::wstring> preferredLanguages = { L"eng", L"en" };
+
+    // --- 6. Junk file detection ---------------------------------------------
+    std::set<std::wstring> junkExtensions = {
+        L".tmp", L".part", L".partial", L".bak", L".old", L".ghost",
+        L".download", L".crdownload", L".rejected", L".temp" };
+    std::vector<std::wstring> junkNamePatterns = {
+        L"sample", L"trailer", L"preview", L"watch online",
+        L"downloaded from", L"promo", L"teaser" };
+    std::set<std::wstring> junkFilenames = {
+        L"thumbs.db", L"desktop.ini", L".ds_store", L"@eadir",
+        L".trash", L"recycler" };
+    long long minValidFileSize = 1024;
+
+    // --- 7. NTFS / Windows path limits ---------------------------------------
+    int maxNameLength = 255;
+    int maxPathLength = 260;
+    bool nameShortenKeepExtension = true;
+
+    // --- 8. Quarantine reasons ------------------------------------------------
+    std::vector<std::wstring> quarantineReasons = {
+        L"Duplicate", L"File Corrupt", L"ffprobe error",
+        L"Not a recognized file format", L"Unnecessary file",
+        L"Unresolved", L"Name too long" };
+
+    // --- 9. Naming templates ---------------------------------------------------
+    std::wstring tvSeasonDirTemplate   = L"{show} ({year}) S{season:02d} E{ep_count:02d}";
+    std::wstring tvEpisodeFileTemplate = L"{show} S{season:02d}E{episode:02d} - {episode_name}{ext}";
+    std::wstring movieDirTemplate      = L"{title} ({year})";
+    std::wstring movieFileTemplate     = L"{title} ({year}){ext}";
+    std::wstring unknownEpisodeName    = L"Unknown Episode";
+
+    // --- 0. Derived anchors (set by ConfigManager::finalize) ------------------
+    std::wstring dataDir;         // <root>/data
+    std::wstring dbPath;          // <data>/media_inventory.db
+    std::wstring logDirectory;    // <data>/logs
+    std::wstring reportsDir;      // <data>/reports
+    std::wstring reviewQueueJson; // <data>/review_queue.json
+    std::wstring reviewQueueMd;   // <data>/review_queue.md
+    std::wstring decisionsFile;   // <data>/decisions.json
+
+    bool isQuarantineReason(const std::wstring& reason) const {
+        for (const auto& r : quarantineReasons)
+            if (r == reason) return true;
+        return false;
+    }
+    bool isVideoExtension(const std::wstring& extLower) const {
+        return videoExtensions.count(extLower) > 0;
+    }
+    bool isKnownMediaExtension(const std::wstring& extLower) const {
+        return videoExtensions.count(extLower) > 0 ||
+               unrecognizedMediaExtensions.count(extLower) > 0;
+    }
+};
+
+// Loads/saves the configuration files that live next to the executable (CLI
+// and GUI share the same location).
+class ConfigManager {
+public:
+    // rootDir: directory holding config.json / config_local.json and `data/`.
+    explicit ConfigManager(std::wstring rootDir);
+
+    // Load config.json, then secrets (env > config_local.json). Missing files
+    // fall back to defaults. Always calls finalize().
+    Config load(std::wstring* errorOut = nullptr) const;
+
+    // Persist the non-secret part to config.json.
+    bool save(const Config& cfg, std::wstring* errorOut = nullptr) const;
+    // Persist the secrets to config_local.json (gitignored).
+    bool saveSecrets(const Config& cfg, std::wstring* errorOut = nullptr) const;
+
+    const std::wstring& rootDir() const { return rootDir_; }
+    std::wstring configPath() const;
+    std::wstring secretsPath() const;
+
+    // Fill the derived anchors (dataDir, dbPath, ...) relative to rootDir_.
+    void finalize(Config& cfg) const;
+
+private:
+    std::wstring rootDir_;
+};
+
+std::wstring getEnvironmentSecret(const wchar_t* name);
+
+} // namespace mo

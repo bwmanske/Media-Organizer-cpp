@@ -1,0 +1,134 @@
+# Implementation Notes
+
+## Layout and build
+
+```
+CMakeLists.txt          CMake >= 3.16, C++17, MSVC on Windows
+src/core/               mo_core static library: all portable logic, no GUI
+src/gui/                Win32 + GDI+ interface (MainWindow, Widgets, Theme, JobRunner)
+src/main.cpp            wWinMain: GUI startup, --cli mode, GDI+ init/shutdown
+tests/                  mo_tests console executable (CTest)
+third_party/sqlite3/    SQLite amalgamation (compiled into mo_core)
+third_party/nlohmann/   nlohmann/json single header
+Starter Files/          original Python scripts (behavioral reference only)
+```
+
+Configure and build:
+
+```
+cmake -S . -B build
+cmake --build build --config Debug
+ctest --test-dir build -C Debug
+```
+
+`MO_BUILD_GUI=ON` is the default; `-DMO_BUILD_GUI=OFF` builds only
+`mo_core` + `mo_tests` (useful on headless machines). External
+dependencies: ffprobe on `PATH` (invoked as a subprocess), WinHTTP
+(system), Win32/GDI+ (system).
+
+## Layering
+
+`mo_core` never includes any GUI header. Every long-running operation is
+exposed as a `job*` function taking a `JobContext`
+(`src/core/Jobs.h`) that carries the config, an open `Database`, a
+`Logger` (line callback + log file), the dry-run mode, an atomic cancel
+flag, a progress callback, and a `PlanTable` the job fills with rows for
+the UI grid. The GUI runs a job on one worker thread (`JobRunner`) and
+marshals results back with `PostMessage` (`WM_APP+1` log lines,
+`WM_APP+2` progress percent, `WM_APP+3` completion). The CLI creates the
+same `JobContext` and calls the same functions synchronously, so both
+front ends share behavior exactly.
+
+## Key core modules
+
+| Module | Role |
+|---|---|
+| `common` | UTF-8 ↔ UTF-16 conversion, exe directory, timestamp stamps |
+| `Config` | `config.json` + `config_local.json` load/save; env-var secrets |
+| `Database` | SQLite wrapper, schema, upserts, caches, actions log |
+| `Ffprobe` | `ffprobe -print_format json` subprocess + stream parsing |
+| `Hashing` | SHA-256 over files (hand-written, no OpenSSL) |
+| `Http` | minimal WinHTTP GET/POST with header/auth support |
+| `TvdbClient` / `TmdbClient` | TVDB v4 login/series/episode, TMDB search; both cache responses in SQLite |
+| `LlmClient` | OpenAI-compatible chat completions + `llm_cache` table |
+| `NameParse` | rule-based release-name parser (see deviations) |
+| `TextMatch` | title normalization/similarity used by TMDB matching and duplicate title grouping |
+| `PathSafety` | illegal-character sanitizing, template rendering, length shortening, long-path (`\\?\`) prefixing |
+| `FileOps` | safe move/copy with collision suffixes, quarantine, empty-dir removal |
+| `Reports` | per-run CSV + JSON plan reports under `data/reports/` |
+| `Jobs` | the seven jobs and their plan tables |
+
+Paths in C++ are UTF-16 (`std::wstring`) end to end; JSON, HTTP payloads
+and the database use UTF-8. This mirrors the Python original's Unicode
+handling and keeps non-ASCII file names safe on Windows ANSI boundaries.
+
+## Status lifecycle (database)
+
+Status strings are identical to the Python implementation: `SCANNED`
+(in inventory, parse pending), `PARSED` (usable parse), `NEEDS_REVIEW`
+(with a `review_reason`), `PLANNED` (a move is planned), `MOVED` (the
+move was applied), `QUARANTINED`, `RESOLVED`, `FAILED`. Scan sets
+`SCANNED`/`PARSED`/`NEEDS_REVIEW` depending on parse outcome; organizer
+jobs act on `PARSED`/`PLANNED` rows (plus `NEEDS_REVIEW` rows whose
+review reason they can fix); apply sets `PLANNED → MOVED`. Quarantine
+sets `QUARANTINED` and records the reason (`Duplicate`, `File Corrupt`,
+`ffprobe error`, `Not a recognized file format`, `Unnecessary file`,
+`Unresolved`, `Name too long`). Every real move/copy appends to
+`actions_log`, so apply runs are auditable.
+
+## GUI
+
+One top-level window, no child windows except the twelve Settings EDIT
+controls (native, colored dark via `WM_CTLCOLOREDIT`). Everything else is
+custom-painted with GDI+ onto a memory DC (manual double buffering) and
+`BitBlt`ed in `WM_PAINT`, so there is no flicker and no control z-order
+problems. Widgets (`src/gui/Widgets.*`): tab strip, buttons, checkbox,
+grid (fixed header, pixel scrollbar drag, column widths per field name),
+log view (word-wrapped, level colors), progress bar. The log view and
+progress bar persist at the bottom across tabs; each tab keeps its own
+`PlanTable` in `plans_[]` so switching tabs is instant.
+
+The process is not DPI-aware (no manifest), so all coordinates are in
+96-dpi space; consequently fonts use `UnitPixel`, not `UnitPoint`, or
+text would scale by the real display DPI and overflow the layout.
+
+GDI+ requires `objidl.h` before `gdiplus.h` because the project defines
+`WIN32_LEAN_AND_MEAN` globally (which strips the COM headers `windows.h`
+would normally pull in).
+
+## CLI mode
+
+The executable is a WIN32 subsystem program. `--cli` attaches to the
+parent console (`AttachConsole`) only when the standard handles are
+missing; when output is already redirected to a pipe it is left alone, so
+piping and `>` redirection work. Note MSVC's `wcout` streams UTF-16
+natively — do not `imbue("C.UTF-8")`, that locale name is invalid on
+MSVC and the call blocks.
+
+## Deviations from the Python original
+
+- **guessit**: the Python version leans on the `guessit` library for
+  arbitrary release names. It is not ported. `NameParse` implements the
+  deterministic rules that cover the overwhelming majority of names
+  (`SxxExx` anywhere, `(19xx|20xx)` year detection, delimiter
+  normalization, scene dot-underscore patterns). Anything it cannot
+  resolve confidently goes to the LLM fallback (when enabled) and
+  otherwise into the review queue — the same escape hatches the Python
+  version used.
+- **`titles_match_strict`**: the Python `common.py` defines this
+  matching function but no Python script ever calls it (dead code).
+  The port implements it as `TextMatch::titlesMatchStrict` because the
+  C++ TVDB candidate selection and the movie-match validation use
+  strict matching deliberately.
+- Log file names and report names follow the Python pattern
+  (`<job>-<timestamp>.log`, `<plan>_<timestamp>.csv/.json`) rather than
+  being byte-identical, but content columns match.
+
+## SHA-256 note
+
+`Hashing.cpp` contains a self-contained SHA-256. During bring-up the K
+round-constant table had transcription errors that were found by
+comparing against `Get-FileHash`/`certutil` and re-deriving the constants
+from first principles (`frac(cbrt(prime))`). The canonical vectors in
+`tests/test_hash.cpp` (`abc`, the 56-byte two-block case, and 1,000,000
+`a` characters) guard against regressions; do not edit the table by hand.

@@ -1,0 +1,93 @@
+// src/core/Jobs.h - the seven operations (one per Python script), GUI/CLI-neutral
+#pragma once
+
+#include "core/Config.h"
+#include "core/Database.h"
+#include "core/Ffprobe.h"
+#include "core/Logger.h"
+#include "core/Reports.h"
+
+#include <atomic>
+#include <functional>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace mo {
+
+struct JobContext {
+    Config cfg;
+    Database* db = nullptr;
+    Logger* log = nullptr;
+    std::wstring mode;                       // DRY_RUN | APPLY
+    std::atomic<bool>* cancel = nullptr;
+    // progress: fraction 0..1 or -1 for indeterminate; short label.
+    std::function<void(double, const std::wstring&)> progress;
+
+    PlanTable plan;                          // result table for GUI grids
+    std::vector<std::pair<std::wstring, long long>> stats;
+    std::wstring summary;                    // one-line human summary
+
+    bool cancelRequested() const { return cancel && cancel->load(); }
+    void report(double frac, const std::wstring& label) const {
+        if (progress) progress(frac, label);
+    }
+};
+
+struct JobOutcome {
+    bool ok = false;
+    std::wstring message; // error or human-readable result
+};
+
+// The seven jobs, mirroring scan_inventory.py, cleanup_unnecessary.py,
+// find_duplicates.py, organize_tv.py, organize_movies.py, review_queue.py
+// and apply_decisions.py.
+JobOutcome jobScanInventory(JobContext& ctx, bool refreshAll);
+JobOutcome jobCleanupJunk(JobContext& ctx);
+JobOutcome jobFindDuplicates(JobContext& ctx);
+JobOutcome jobOrganizeTv(JobContext& ctx);
+JobOutcome jobOrganizeMovies(JobContext& ctx);
+JobOutcome jobGenerateReviewQueue(JobContext& ctx);
+JobOutcome jobApplyDecisions(JobContext& ctx);
+
+// ---------------------------------------------------------------------------
+// Exposed pieces (also used by tests)
+// ---------------------------------------------------------------------------
+// Junk classification for one filename; returns the reason or "".
+std::wstring classifyJunk(const std::wstring& filename, long long size,
+                          const Config& cfg);
+
+struct DupGroup {
+    std::wstring kind; // HASH | TV | MOVIE
+    std::wstring key;
+    std::vector<MediaFile> files;
+};
+std::vector<DupGroup> buildDuplicateGroups(const std::vector<MediaFile>& rows);
+// true when a ranks strictly better (kept) than b: score desc, size desc, path asc.
+bool dupRankLess(const MediaFile& a, const MediaFile& b);
+
+// Quality score from probe metadata (config weights).
+double calculateQualityScore(const ProbeResult& meta, const Config& cfg);
+
+// Wrap a JSON value under a context key, e.g. key="ffprobe" -> {"ffprobe": <valueJson>}
+std::wstring reviewContextJson(const std::wstring& key, const std::wstring& valueJson);
+
+// A single decision from decisions.json.
+struct Decision {
+    long long id = 0;
+    std::wstring action;         // rename|move|quarantine|delete|keep
+    std::wstring newTitle;
+    std::optional<int> season, episode, year;
+    std::wstring mediaType;      // optional override
+    std::wstring targetPath;     // for move/rename
+    std::wstring quarantineReason;
+    bool confirmDelete = false;
+    std::wstring note;
+    bool valid = false;
+};
+std::vector<Decision> loadDecisions(const std::wstring& path, std::wstring* errorOut);
+std::wstring deriveDecisionName(const Decision& d, const MediaFile& row,
+                                const std::wstring& ext);
+
+} // namespace mo

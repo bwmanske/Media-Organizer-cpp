@@ -1,0 +1,69 @@
+// src/core/common.h - shared types, string and time helpers
+#pragma once
+
+#include <windows.h>
+#include <string>
+#include <vector>
+#include <cstdint>
+#include <ctime>
+
+namespace mo {
+
+// ---------------------------------------------------------------------------
+// String helpers. Paths inside this program are UTF-16 (std::wstring); the
+// database and all file/HTTP payloads are UTF-8 (std::string).
+// ---------------------------------------------------------------------------
+std::wstring wideFromUtf8(const std::string& s);
+std::string  utf8FromWide(const std::wstring& s);
+
+std::wstring toLowerAscii(const std::wstring& s);
+std::wstring trimWs(const std::wstring& s);
+std::vector<std::wstring> splitOn(const std::wstring& s, wchar_t delim);
+std::wstring joinWith(const std::vector<std::wstring>& parts, const std::wstring& sep);
+bool iequals(const std::wstring& a, const std::wstring& b);
+bool startsWith(const std::wstring& s, const std::wstring& prefix);
+bool containsCi(const std::wstring& hay, const std::wstring& needle);
+
+// Whole-word containment: true when `word` occurs in `text` (both lowercase)
+// with a non-alphanumeric (or boundary) character on each side. Used by the
+// junk-name rules so "promo" does not fire on "The Promotion".
+bool wordContains(const std::wstring& textLower, const std::wstring& wordLower);
+
+// ---------------------------------------------------------------------------
+// Time helpers
+// ---------------------------------------------------------------------------
+// "2026-12-05T12:33:01" - ISO timestamps stored in the database.
+std::string nowIso();
+// "2026-12-05 12:33:01" - log line prefix.
+std::string nowLogStamp();
+// "2026-12-05_12-33-01-123456" - unique file-name stamp (microseconds).
+std::wstring nowFileStamp();
+// "2026-12-05_12-33-01" - report stamp.
+std::wstring nowReportStamp();
+
+// ---------------------------------------------------------------------------
+// Small structs shared across modules
+// ---------------------------------------------------------------------------
+enum MediaType { TV = 0, MOVIE = 1, UNKNOWN = 2 };
+
+const wchar_t* mediaTypeName(MediaType t);
+MediaType mediaTypeFromName(const std::wstring& name);
+
+// Status lifecycle strings (identical to the Python implementation).
+namespace status {
+constexpr const wchar_t* SCANNED      = L"SCANNED";
+constexpr const wchar_t* PARSED       = L"PARSED";
+constexpr const wchar_t* NEEDS_REVIEW = L"NEEDS_REVIEW";
+constexpr const wchar_t* PLANNED      = L"PLANNED";
+constexpr const wchar_t* MOVED        = L"MOVED";
+constexpr const wchar_t* QUARANTINED  = L"QUARANTINED";
+constexpr const wchar_t* RESOLVED     = L"RESOLVED";
+constexpr const wchar_t* FAILED       = L"FAILED";
+}
+
+namespace runmode {
+constexpr const wchar_t* DRY_RUN = L"DRY_RUN";
+constexpr const wchar_t* APPLY   = L"APPLY";
+}
+
+} // namespace mo

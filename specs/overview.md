@@ -1,0 +1,73 @@
+# Overview
+
+## Purpose
+
+Organize a personal video library: inventory files on one or more
+source roots, classify each file (TV episode / movie / unknown), detect
+junk and duplicates, rename and move kept files into a conventional
+library layout, and route everything uncertain into a human review
+queue. Every destructive operation plans first (dry run) and logs every
+real change.
+
+## Functional requirements
+
+- FR1 — Inventory: recursively crawl each configured source root; for
+  every file with a media extension, record size/mtime, probe metadata
+  (ffprobe), and a name parse. Re-scans must skip unchanged
+  (size+mtime) rows unless refresh is requested.
+- FR2 — Cleanup: classify junk (temp extensions, name patterns,
+  blacklisted filenames, too-small files, unprobes) and quarantine it
+  with a reason.
+- FR3 — Duplicates: exact-hash groups and same-title/season/episode
+  candidate groups; rank copies by quality; quarantine the losers.
+- FR4 — TV organization: for parsed TV files, confirm series/episode
+  names via TVDB, group by season, rename season directory and episode
+  files from templates, move into the TV destination root.
+- FR5 — Movie organization: for parsed movie files, confirm title/year
+  via TMDB, create `Title (Year)/` directory, move the file.
+- FR6 — Review queue: export all files the automation could not resolve
+  to JSON + Markdown.
+- FR7 — Apply decisions: read a user-authored `decisions.json` and
+  execute rename/move/quarantine/delete/keep per inventory id.
+- FR8 — Dry run: every job above must have a mode where it plans,
+  reports, and writes the plan table but changes nothing on disk.
+  Default is dry run.
+- FR9 — Persistence: inventory, caches, and an append-only actions log
+  in a local relational store (SQLite in this build).
+- FR10 — Interfaces: interactive GUI with per-job plan grids, live log
+  and progress; plus a command-line mode exposing the same jobs for
+  scripting. Both share one engine.
+
+## Non-functional requirements
+
+- NFR1 — Non-ASCII file names must survive end to end (Unicode paths;
+  UTF-8 for text/JSON/storage layers).
+- NFR2 — Long paths beyond the platform limit must still be operable.
+- NFR3 — Jobs must be cancellable at file boundaries without leaving
+  half-moved files.
+- NFR4 — Never overwrite an existing destination; disambiguate with a
+  suffix.
+- NFR5 — Network integrations are optional at runtime: missing keys or
+  offline operation must degrade to review-queue paths, not crashes.
+- NFR6 — Secrets must never be written by the GUI into the shared
+  config file.
+
+## Architecture (toolkit-independent)
+
+```
++--------------------------------------------+
+| front ends: GUI | CLI                      |
++--------------------------------------------+
+| job layer: one function per FR, shared     |
+|   context {config, db, logger, dryRun,     |
+|            cancel flag, progress cb,       |
+|            plan table out}                 |
++--------------------------------------------+
+| services: inventory db, ffprobe, hashing,  |
+|   http api clients (TVDB/TMDB/LLM), name   |
+|   parser, path safety, file ops, reports   |
++--------------------------------------------+
+```
+
+The job layer has no UI dependency; a port only re-implements the front
+end and the platform shims listed in `porting.md`.

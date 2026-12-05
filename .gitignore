@@ -1,0 +1,28 @@
+# Build outputs
+build/
+out/
+cmake_install.cmake
+CMakeCache.txt
+CMakeFiles/
+*.obj
+*.pdb
+*.exe
+*.ilk
+
+# Visual Studio
+.vs/
+*.user
+*.suo
+*.vcxproj.user
+
+# Runtime data (created next to the executable)
+data/
+
+# Local configuration and secrets
+config.json
+config_local.json
+Starter Files/config_local.py
+
+# Python starter scripts keep their own history; do not commit their caches
+__pycache__/
+*.pyc

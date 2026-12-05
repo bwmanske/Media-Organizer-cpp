@@ -1,0 +1,167 @@
+#include "core/common.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cwchar>
+#include <cctype>
+
+namespace mo {
+
+std::wstring wideFromUtf8(const std::string& s) {
+    if (s.empty()) return {};
+    const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(),
+                                      static_cast<int>(s.size()), nullptr, 0);
+    std::wstring out(static_cast<size_t>(n), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()),
+                        &out[0], n);
+    return out;
+}
+
+std::string utf8FromWide(const std::wstring& s) {
+    if (s.empty()) return {};
+    const int n = WideCharToMultiByte(CP_UTF8, 0, s.data(),
+                                      static_cast<int>(s.size()),
+                                      nullptr, 0, nullptr, nullptr);
+    std::string out(static_cast<size_t>(n), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, s.data(), static_cast<int>(s.size()),
+                        &out[0], n, nullptr, nullptr);
+    return out;
+}
+
+std::wstring toLowerAscii(const std::wstring& s) {
+    std::wstring out = s;
+    for (auto& ch : out)
+        ch = (ch >= L'A' && ch <= L'Z') ? static_cast<wchar_t>(ch - L'A' + L'a') : ch;
+    return out;
+}
+
+std::wstring trimWs(const std::wstring& s) {
+    size_t b = 0, e = s.size();
+    while (b < e && iswspace(s[b])) ++b;
+    while (e > b && iswspace(s[e - 1])) --e;
+    return s.substr(b, e - b);
+}
+
+std::vector<std::wstring> splitOn(const std::wstring& s, wchar_t delim) {
+    std::vector<std::wstring> out;
+    std::wstring cur;
+    for (wchar_t ch : s) {
+        if (ch == delim) { out.push_back(cur); cur.clear(); }
+        else cur.push_back(ch);
+    }
+    out.push_back(cur);
+    return out;
+}
+
+std::wstring joinWith(const std::vector<std::wstring>& parts, const std::wstring& sep) {
+    std::wstring out;
+    for (size_t i = 0; i < parts.size(); ++i) {
+        if (i) out += sep;
+        out += parts[i];
+    }
+    return out;
+}
+
+bool iequals(const std::wstring& a, const std::wstring& b) {
+    return toLowerAscii(a) == toLowerAscii(b);
+}
+
+bool startsWith(const std::wstring& s, const std::wstring& prefix) {
+    return s.size() >= prefix.size() && s.compare(0, prefix.size(), prefix) == 0;
+}
+
+bool containsCi(const std::wstring& hay, const std::wstring& needle) {
+    return toLowerAscii(hay).find(toLowerAscii(needle)) != std::wstring::npos;
+}
+
+static bool isAlnumAscii(wchar_t ch) {
+    return (ch >= L'a' && ch <= L'z') || (ch >= L'A' && ch <= L'Z') ||
+           (ch >= L'0' && ch <= L'9');
+}
+
+bool wordContains(const std::wstring& textLower, const std::wstring& wordLower) {
+    if (wordLower.empty()) return false;
+    size_t pos = 0;
+    while ((pos = textLower.find(wordLower, pos)) != std::wstring::npos) {
+        const bool leftOk  = pos == 0 || !isAlnumAscii(textLower[pos - 1]);
+        const size_t after = pos + wordLower.size();
+        const bool rightOk = after >= textLower.size() || !isAlnumAscii(textLower[after]);
+        if (leftOk && rightOk) return true;
+        pos += 1;
+    }
+    return false;
+}
+
+// ---------------------------------------------------------------------------
+// Time
+// ---------------------------------------------------------------------------
+struct NowParts {
+    std::tm tm{};
+    long micros = 0;
+};
+
+static NowParts nowParts() {
+    NowParts p;
+    const auto now = std::chrono::system_clock::now();
+    const auto us = std::chrono::duration_cast<std::chrono::microseconds>(
+        now.time_since_epoch()) % 1000000;
+    const std::time_t t = std::chrono::system_clock::to_time_t(now);
+    localtime_s(&p.tm, &t);
+    p.micros = static_cast<long>(us.count());
+    return p;
+}
+
+std::string nowIso() {
+    const NowParts p = nowParts();
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), "%04d-%02d-%02dT%02d:%02d:%02d",
+                  p.tm.tm_year + 1900, p.tm.tm_mon + 1, p.tm.tm_mday,
+                  p.tm.tm_hour, p.tm.tm_min, p.tm.tm_sec);
+    return buf;
+}
+
+std::string nowLogStamp() {
+    const NowParts p = nowParts();
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), "%04d-%02d-%02d %02d:%02d:%02d",
+                  p.tm.tm_year + 1900, p.tm.tm_mon + 1, p.tm.tm_mday,
+                  p.tm.tm_hour, p.tm.tm_min, p.tm.tm_sec);
+    return buf;
+}
+
+std::wstring nowFileStamp() {
+    const NowParts p = nowParts();
+    wchar_t buf[48];
+    std::swprintf(buf, sizeof(buf), L"%04d-%02d-%02d_%02d-%02d-%02d-%06ld",
+                  p.tm.tm_year + 1900, p.tm.tm_mon + 1, p.tm.tm_mday,
+                  p.tm.tm_hour, p.tm.tm_min, p.tm.tm_sec, p.micros);
+    return buf;
+}
+
+std::wstring nowReportStamp() {
+    const NowParts p = nowParts();
+    wchar_t buf[32];
+    std::swprintf(buf, sizeof(buf), L"%04d-%02d-%02d_%02d-%02d-%02d",
+                  p.tm.tm_year + 1900, p.tm.tm_mon + 1, p.tm.tm_mday,
+                  p.tm.tm_hour, p.tm.tm_min, p.tm.tm_sec);
+    return buf;
+}
+
+// ---------------------------------------------------------------------------
+// Media types
+// ---------------------------------------------------------------------------
+const wchar_t* mediaTypeName(MediaType t) {
+    switch (t) {
+        case TV:      return L"TV";
+        case MOVIE:   return L"MOVIE";
+        default:      return L"UNKNOWN";
+    }
+}
+
+MediaType mediaTypeFromName(const std::wstring& name) {
+    if (iequals(name, L"TV")) return TV;
+    if (iequals(name, L"MOVIE")) return MOVIE;
+    return UNKNOWN;
+}
+
+} // namespace mo

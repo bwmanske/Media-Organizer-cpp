@@ -1,0 +1,47 @@
+# GUI Requirements
+
+Toolkit-independent. The Windows build satisfies these with Win32 +
+GDI+; any toolkit (Qt, wxWidgets, SwiftUI, web) can satisfy them.
+
+## Structure
+
+- Single window. Tab strip with exactly these tabs, in order:
+  **Dashboard, Inventory, Cleanup, Duplicates, TV, Movies, Review,
+  Apply, Settings.**
+- Tab body areas:
+  - *Toolbar*: the action buttons for the active tab plus a **Cancel**
+    button that is only enabled during a job. All job buttons are
+    disabled while a job runs.
+  - *Grid*: the active tab's plan table (sticky header, column
+    scrolling, selectable rows). Each tab keeps its last plan; switching
+    tabs is instant and re-renders it. Dashboard shows the inventory
+    summary table instead (media_type / status / count + TOTAL).
+  - *Persistent bottom bar*: scrollable log view (level-colored, newest
+    at bottom, word-wrapped) and a progress bar (indeterminate when the
+    job gives no percentage) plus a status line (counts, current mode,
+    current tab).
+- A global **Dry run** checkbox in the toolbar area, persisted to
+  `config.json` immediately on change.
+- Settings tab: form for the non-secret config keys (paths, flags,
+  weights, templates, extension/junk lists) with Save; secrets are
+  neither shown nor written (they live in env vars / `config_local.json`).
+
+## Behavior
+
+- Jobs run off the UI thread; log lines, progress, and completion are
+  marshaled to the UI asynchronously (message queue / signals).
+- Starting a job clears its tab's grid; completion repopulates it and
+  re-enables buttons; Cancel completes the current file then stops.
+- Every job run appends to the GUI log the same lines the CLI prints,
+  and each run writes a log file regardless of the GUI session.
+- Closing the window while a job runs requests cancel, waits briefly
+  for the worker, then exits.
+- Minimum sensible window size keeps toolbar + grid + log visible
+  (≈ 1000×650 logical pixels).
+
+## Look
+
+Dark theme: near-black background, flat panel headers, blue accent for
+primary actions, red for destructive (quarantine/delete/apply), muted
+gridlines, dimmed disabled controls. Non-blocking font rendering with
+ellipsis trimming for long cells.

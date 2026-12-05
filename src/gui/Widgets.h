@@ -1,0 +1,119 @@
+#pragma once
+// Custom-drawn widgets for the main window. All widgets are painted by the
+// owner window into one double-buffered Graphics; they receive input through
+// hit-test helpers the owner dispatches from its WndProc.
+#include <algorithm>
+#include <deque>
+#include <string>
+#include <vector>
+
+#include "gui/Theme.h"
+
+namespace mo {
+
+struct Button {
+    gp::Rect rc{0, 0, 0, 0};
+    std::wstring label;
+    int id = 0;
+    bool enabled = true;
+    bool primary = false;
+    bool danger = false;
+
+    bool contains(POINT p) const {
+        return p.x >= rc.X && p.x < rc.X + rc.Width && p.y >= rc.Y &&
+               p.y < rc.Y + rc.Height;
+    }
+    void draw(gp::Graphics& g, POINT mouse) const;
+};
+
+struct CheckBox {
+    gp::Rect rc{0, 0, 0, 0};
+    std::wstring label;
+    bool* state = nullptr;
+    int id = 0;
+
+    bool contains(POINT p) const {
+        return p.x >= rc.X && p.x < rc.X + rc.Width && p.y >= rc.Y &&
+               p.y < rc.Y + rc.Height;
+    }
+    void draw(gp::Graphics& g, POINT mouse) const;
+};
+
+// Virtual list grid: fixed columns, string cells, optional leading checkbox
+// column, single selection, wheel + scrollbar scrolling.
+struct Grid {
+    struct Column {
+        std::wstring title;
+        int width = 100;
+    };
+    std::vector<Column> columns;
+    std::vector<std::vector<std::wstring>> rows;
+    std::vector<char> checked; // parallel to rows
+    bool showCheck = true;
+    int sel = -1;
+    int firstVisible = 0;      // top row index
+    bool draggingThumb = false;
+    int dragOffset = 0;
+    gp::Rect rc{0, 0, 0, 0};   // outer rect assigned by the owner
+
+    void setRows(std::vector<std::vector<std::wstring>> newRows) {
+        rows = std::move(newRows);
+        checked.assign(rows.size(), 0);
+        sel = -1;
+        firstVisible = 0;
+    }
+    int bodyHeight() const { return std::max(0, rc.Height - Theme::kHeaderRowHeight); }
+    int visibleRows() const { return std::max(1, bodyHeight() / Theme::kRowHeight); }
+    int lastVisible() const { return std::min((int)rows.size(), firstVisible + visibleRows()); }
+    int listWidth() const {
+        int w = showCheck ? 24 : 0;
+        for (const auto& c : columns) w += c.width;
+        return w;
+    }
+    gp::Rect checkRect(int rowIdx) const;
+    gp::Rect cellRect(int rowIdx, int colIdx) const;
+    gp::Rect thumbRect() const;
+    // Returns row index for a point inside the body, or -1.
+    int rowAt(POINT p) const;
+    void scrollDelta(int rowsDelta);
+    void draw(gp::Graphics& g, POINT mouse, const gp::Font& font, const gp::Font& bold) const;
+};
+
+// Scrolling log pane (monospace, level-colored).
+struct LogView {
+    struct Line {
+        int level; // 0 debug, 1 info, 2 warn, 3 error
+        std::wstring text;
+    };
+    std::deque<Line> lines;
+    int scrollBack = 0; // 0 = pinned to bottom
+    gp::Rect rc{0, 0, 0, 0};
+
+    void append(int level, const std::wstring& text) {
+        lines.push_back(Line{level, text});
+        if (lines.size() > 3000) lines.erase(lines.begin(), lines.begin() + 500);
+        scrollBack = 0;
+    }
+    void scrollDelta(int notches) {
+        scrollBack = std::clamp(scrollBack - notches * 3, 0, (int)lines.size() - 1);
+    }
+    void draw(gp::Graphics& g, const gp::Font& mono) const;
+};
+
+// Horizontal progress bar, -1 = indeterminate (busy stripe).
+struct ProgressBar {
+    int pct = 0;
+    gp::Rect rc{0, 0, 0, 0};
+    void draw(gp::Graphics& g) const;
+};
+
+// Text helpers.
+void drawText(gp::Graphics& g, const gp::Rect& rc, const std::wstring& text,
+              const gp::Font& font, const gp::Color& color,
+              gp::StringAlignment align = gp::StringAlignmentNear,
+              bool singleLine = true);
+std::wstring fitText(gp::Graphics& g, const std::wstring& text, const gp::Font& font,
+                     float maxWidth);
+gp::Font* makeFont(gp::Graphics& g, float sizePt, bool bold);
+
+} // namespace mo

@@ -1,0 +1,1220 @@
+#include "core/Jobs.h"
+#include "core/FileOps.h"
+#include "core/Hashing.h"
+#include "core/LlmClient.h"
+#include "core/NameParse.h"
+#include "core/PathSafety.h"
+#include "core/TmdbClient.h"
+#include "core/TextMatch.h"
+#include "core/TvdbClient.h"
+
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <memory>
+#include <set>
+
+namespace mo {
+
+namespace fs = std::filesystem;
+
+using nlohmann::json;
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+// Depth-first walk invoking onFile(fullPath); onFile returns false to abort.
+void walkFiles(const std::wstring& root, const std::function<bool(const std::wstring&)>& onFile) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    fs::recursive_directory_iterator it(
+        fs::path(root), fs::directory_options::skip_permission_denied, ec);
+    if (ec) return;
+    const fs::recursive_directory_iterator end;
+    for (; it != end; it.increment(ec)) {
+        if (ec) break;
+        std::error_code isEc;
+        if (it->is_regular_file(isEc) && !isEc) {
+            if (!onFile(it->path().wstring())) return;
+        }
+    }
+}
+
+double calculateQualityScore(const ProbeResult& meta, const Config& cfg) {
+    double score = 0.0;
+    score += meta.height * cfg.scoreWeightHeight;
+    score += (static_cast<double>(meta.bitrate) / 1000000.0) * cfg.scoreWeightBitrateMbps;
+    for (const auto& lang : meta.audio)
+        if (cfg.preferredLanguages.count(lang)) { score += cfg.scoreBonusPreferredAudio; break; }
+    for (const auto& lang : meta.subs)
+        if (cfg.preferredLanguages.count(lang)) { score += cfg.scoreBonusPreferredSubs; break; }
+    return std::round(score * 100.0) / 100.0;
+}
+
+std::wstring reviewContextJson(const std::wstring& key, const std::wstring& valueJson) {
+    json root = json::object();
+    try {
+        root[utf8FromWide(key)] = json::parse(utf8FromWide(valueJson));
+    } catch (const json::exception&) {
+        root[utf8FromWide(key)] = utf8FromWide(valueJson);
+    }
+    return wideFromUtf8(root.dump());
+}
+
+static std::wstring wstr(double v) {
+    std::wstring s = std::to_wstring(v);
+    // Trim trailing zeros for readability.
+    if (s.find(L'.') != std::wstring::npos) {
+        while (!s.empty() && s.back() == L'0') s.pop_back();
+        if (!s.empty() && s.back() == L'.') s.pop_back();
+    }
+    return s;
+}
+
+static std::wstring probeContextJson(const ProbeResult& meta) {
+    json j;
+    j["height"] = meta.height;
+    j["bitrate"] = meta.bitrate;
+    j["duration"] = meta.duration;
+    j["video_codec"] = utf8FromWide(meta.videoCodec);
+    j["audio"] = json::array();
+    for (const auto& a : meta.audio) j["audio"].push_back(utf8FromWide(a));
+    j["subs"] = json::array();
+    for (const auto& s : meta.subs) j["subs"].push_back(utf8FromWide(s));
+    return wideFromUtf8(j.dump());
+}
+
+// ---------------------------------------------------------------------------
+// Scan inventory (scan_inventory.py)
+// ---------------------------------------------------------------------------
+JobOutcome jobScanInventory(JobContext& ctx, bool refreshAll) {
+    const Config& cfg = ctx.cfg;
+    Database& db = *ctx.db;
+    Logger& log = *ctx.log;
+
+    if (!ffprobeAvailable()) {
+        log.error(L"ffprobe was not found on the PATH. Install FFmpeg "
+                  L"(winget install Gyan.FFmpeg), restart, and retry.");
+        return { false, L"ffprobe not found on PATH" };
+    }
+    std::unique_ptr<LlmClient> llm;
+    if (cfg.useLlmFallback) {
+        llm = std::make_unique<LlmClient>(cfg);
+        if (!llm->available())
+            log.warning(L"LLM fallback is enabled but not reachable: " + llm->lastError() +
+                        L" - ambiguous filenames go straight to the review queue.");
+    }
+
+    ctx.plan.columns = { L"path", L"media_type", L"status", L"title" };
+    int scanned = 0, skipped = 0;
+
+    for (const auto& rootDir : cfg.sourceDrives) {
+        if (!isDirectory(rootDir)) {
+            log.warning(L"[SCAN] Path not found, skipping: " + rootDir);
+            continue;
+        }
+        log.info(L"[SCAN] Crawling " + rootDir + L" ...");
+        walkFiles(rootDir, [&](const std::wstring& fullPath) -> bool {
+            if (ctx.cancelRequested()) return false;
+            const std::wstring filename = baseNameOf(fullPath);
+            const std::wstring ext = extLowerOf(fullPath);
+            if (!cfg.isKnownMediaExtension(ext)) return true;
+
+            auto existingRows = db.getFiles("file_path = ?", { SqlValue::of(fullPath) });
+            const MediaFile* existing = existingRows.empty() ? nullptr : &existingRows[0];
+
+            const auto sizeOpt = fileSizeOf(fullPath);
+            const auto mtimeOpt = fileMtimeOf(fullPath);
+            if (!sizeOpt || !mtimeOpt) {
+                log.warning(L"[SCAN] Cannot stat " + fullPath);
+                return true;
+            }
+            const long long size = *sizeOpt;
+            const double mtime = *mtimeOpt;
+
+            // Unrecognized media-like extensions: UNKNOWN + quarantine flag, no probe.
+            if (cfg.unrecognizedMediaExtensions.count(ext)) {
+                if (existing && !refreshAll) { ++skipped; return true; }
+                long long id = 0;
+                if (existing) {
+                    db.updateFile(existing->id, {
+                        { "file_size", SqlValue::of(size) },
+                        { "file_mtime", SqlValue::of(mtime) } });
+                    id = existing->id;
+                } else {
+                    ScanRecord rec;
+                    rec.driveRoot = rootDir;
+                    rec.filePath = fullPath;
+                    rec.fileSize = size;
+                    rec.fileMtime = mtime;
+                    rec.mediaType = L"UNKNOWN";
+                    rec.status = status::SCANNED;
+                    rec.quarantineReason = L"Not a recognized file format";
+                    id = db.upsertScannedFile(rec);
+                }
+                log.info(L"[SCAN] Unrecognized format: " + fullPath);
+                ctx.plan.rows.push_back({ fullPath, L"UNKNOWN", status::SCANNED, L"" });
+                ++scanned;
+                static_cast<void>(id);
+                return true;
+            }
+
+            if (existing && !refreshAll && existing->fileSize == size &&
+                std::fabs((existing->fileMtime ? existing->fileMtime : 0.0) - mtime) < 1.0) {
+                ++skipped;
+                return true;
+            }
+
+            const ProbeResult meta = ffprobeInspect(fullPath);
+            const double score = calculateQualityScore(meta, cfg);
+
+            std::wstring qhash;
+            if (meta.ok && size >= cfg.minValidFileSize) {
+                qhash = wideFromUtf8(quickHash(fullPath));
+                if (qhash.empty())
+                    log.warning(L"[SCAN] Could not hash " + fullPath);
+            }
+
+            const ParsedName parsed = parseFilename(db, llm.get(), fullPath, cfg);
+
+            std::wstring statusStr = status::SCANNED;
+            std::wstring quarantineReason;
+            if (!meta.ok) {
+                quarantineReason = meta.error.find(L"ffprobe") != std::wstring::npos
+                                       ? L"ffprobe error" : L"File Corrupt";
+            } else if (size < cfg.minValidFileSize) {
+                quarantineReason = L"File Corrupt";
+            } else if (parsed.needsReview) {
+                statusStr = status::NEEDS_REVIEW;
+            } else {
+                statusStr = status::PARSED;
+            }
+
+            ScanRecord rec;
+            rec.driveRoot = rootDir;
+            rec.filePath = fullPath;
+            rec.fileSize = size;
+            rec.fileMtime = mtime;
+            rec.mediaType = parsed.mediaType;
+            rec.parsedTitle = parsed.title;
+            rec.season = parsed.season;
+            rec.episode = parsed.episode;
+            rec.year = parsed.year;
+            rec.videoHeight = meta.height;
+            rec.bitrate = meta.bitrate;
+            rec.duration = meta.duration;
+            rec.videoCodec = meta.videoCodec;
+            rec.audioLangs = joinWith(meta.audio, L",");
+            rec.subLangs = joinWith(meta.subs, L",");
+            rec.qualityScore = score;
+            rec.quickHash = qhash;
+            rec.parseSource = parsed.source;
+            rec.parseConfidence = parsed.confidence;
+            rec.status = statusStr;
+            rec.quarantineReason = quarantineReason;
+            const long long fileId = db.upsertScannedFile(rec);
+
+            if (statusStr == status::NEEDS_REVIEW) {
+                std::wstring reason = parsed.source == L"NONE"
+                                          ? L"Unparseable filename"
+                                          : L"Low-confidence parse";
+                std::vector<std::pair<std::string, SqlValue>> fields = {
+                    { "status", SqlValue::of(std::wstring(status::NEEDS_REVIEW)) },
+                    { "review_reason", SqlValue::of(reason) },
+                    { "target_path", SqlValue::of(reviewContextJson(L"ffprobe", probeContextJson(meta))) },
+                };
+                db.updateFile(fileId, fields);
+            }
+
+            const std::wstring tag = statusStr == status::PARSED ? L"OK" : statusStr;
+            log.info(L"[SCAN] " + tag + L": " + fullPath +
+                     L" (type=" + parsed.mediaType +
+                     L", title=" + (parsed.title.empty() ? L"None" : L"'" + parsed.title + L"'") +
+                     L", S" + (parsed.season ? std::to_wstring(*parsed.season) : L"") +
+                     L"E" + (parsed.episode ? std::to_wstring(*parsed.episode) : L"") +
+                     L", source=" + parsed.source + L")");
+            ctx.plan.rows.push_back({ fullPath, parsed.mediaType, statusStr, parsed.title });
+            ++scanned;
+            if (scanned % 20 == 0)
+                ctx.report(-1.0, L"Scanned " + std::to_wstring(scanned) + L" files");
+            return true;
+        });
+        if (ctx.cancelRequested())
+            return { false, L"Scan cancelled after " + std::to_wstring(scanned) + L" files" };
+    }
+
+    for (const auto& [key, count] : db.summaryByTypeAndStatus())
+        ctx.stats.emplace_back(key, count);
+    const long long total = db.countFiles();
+    ctx.summary = L"Scan complete: " + std::to_wstring(scanned) + L" processed, " +
+                  std::to_wstring(skipped) + L" skipped (unchanged), " +
+                  std::to_wstring(total) + L" total in inventory.";
+    log.info(ctx.summary);
+    for (const auto& [key, count] : ctx.stats)
+        log.info(L"  " + key + L": " + std::to_wstring(count));
+    return { true, ctx.summary };
+}
+
+// ---------------------------------------------------------------------------
+// Cleanup junk (cleanup_unnecessary.py)
+// ---------------------------------------------------------------------------
+std::wstring classifyJunk(const std::wstring& filename, long long size, const Config& cfg) {
+    const std::wstring lower = toLowerAscii(filename);
+    const std::wstring ext = extLowerOf(lower);
+    const std::wstring stem = lower.substr(0, lower.size() - ext.size());
+
+    if (cfg.junkExtensions.count(ext))
+        return L"temp/partial/backup extension (" + ext + L")";
+    if (cfg.junkFilenames.count(lower))
+        return L"OS/application junk file";
+    for (const auto& pattern : cfg.junkNamePatterns)
+        if (wordContains(stem, toLowerAscii(pattern)))
+            return L"junk name pattern ('" + pattern + L"')";
+    if (cfg.isKnownMediaExtension(ext) && size < cfg.minValidFileSize)
+        return L"media file smaller than " + std::to_wstring(cfg.minValidFileSize) + L" bytes";
+    return L"";
+}
+
+static std::wstring mediaTypeFor(Database& db, const std::wstring& filePath,
+                                 const std::wstring& ext, const Config& cfg) {
+    auto rows = db.getFiles("file_path = ?", { SqlValue::of(filePath) });
+    if (!rows.empty() && (rows[0].mediaType == L"MOVIE" || rows[0].mediaType == L"TV"))
+        return rows[0].mediaType;
+    static_cast<void>(ext);
+    static_cast<void>(cfg);
+    return L"UNKNOWN";
+}
+
+JobOutcome jobCleanupJunk(JobContext& ctx) {
+    const Config& cfg = ctx.cfg;
+    Database& db = *ctx.db;
+    Logger& log = *ctx.log;
+
+    ctx.plan.columns = { L"file_path", L"size", L"media_type", L"reason",
+                         L"action", L"quarantine_reason" };
+    struct JunkHit { std::wstring path; std::wstring mediaType; std::wstring qReason; };
+    std::vector<JunkHit> hits;
+
+    for (const auto& rootDir : cfg.sourceDrives) {
+        if (!isDirectory(rootDir)) {
+            log.warning(L"[CLEAN] Path not found, skipping: " + rootDir);
+            continue;
+        }
+        log.info(L"[CLEAN] Scanning " + rootDir + L" ...");
+        walkFiles(rootDir, [&](const std::wstring& fullPath) -> bool {
+            if (ctx.cancelRequested()) return false;
+            const std::wstring filename = baseNameOf(fullPath);
+            const auto sizeOpt = fileSizeOf(fullPath);
+            if (!sizeOpt) {
+                log.warning(L"[CLEAN] Cannot stat " + fullPath);
+                return true;
+            }
+            const std::wstring reason = classifyJunk(filename, *sizeOpt, cfg);
+            if (reason.empty()) return true;
+            const std::wstring ext = extLowerOf(fullPath);
+            const std::wstring mediaType = mediaTypeFor(db, fullPath, ext, cfg);
+            // Prefer a quarantine reason the scan already assigned.
+            std::wstring qReason = L"Unnecessary file";
+            auto rows = db.getFiles("file_path = ?", { SqlValue::of(fullPath) });
+            if (!rows.empty() && cfg.isQuarantineReason(rows[0].quarantineReason))
+                qReason = rows[0].quarantineReason;
+            ctx.plan.rows.push_back({ fullPath, std::to_wstring(*sizeOpt), mediaType,
+                                      reason, L"quarantine -> " + qReason, qReason });
+            hits.push_back({ fullPath, mediaType, qReason });
+            log.info(L"[CLEAN] Junk: " + fullPath + L" (" + reason + L")");
+            return true;
+        });
+        if (ctx.cancelRequested()) return { false, L"Cleanup cancelled" };
+    }
+
+    if (ctx.plan.rows.empty()) {
+        ctx.summary = L"No junk files found.";
+        log.info(ctx.summary);
+        return { true, ctx.summary };
+    }
+
+    const auto [csvPath, jsonPath] = writePlan(cfg, L"cleanup_unnecessary", L"junk", ctx.plan);
+    log.info(L"Plan written: " + csvPath);
+    log.info(L"              " + jsonPath);
+
+    if (ctx.mode == runmode::APPLY) {
+        int applied = 0, failed = 0;
+        for (const auto& hit : hits) {
+            if (ctx.cancelRequested()) break;
+            auto rows = db.getFiles("file_path = ?", { SqlValue::of(hit.path) });
+            std::optional<long long> id = rows.empty()
+                                              ? std::nullopt : std::optional<long long>(rows[0].id);
+            auto result = moveToQuarantine(db, log, L"cleanup_unnecessary", ctx.mode,
+                                           hit.path, hit.mediaType, hit.qReason, cfg, id);
+            if (result.ok) ++applied;
+            else {
+                ++failed;
+                if (id) db.updateFile(*id, { { "status", SqlValue::of(std::wstring(status::FAILED)) } });
+            }
+            ctx.report(-1.0, L"Quarantined " + std::to_wstring(applied));
+        }
+        removeEmptyDirs(cfg, log);
+        ctx.summary = L"Applied: " + std::to_wstring(applied) + L" quarantined, " +
+                      std::to_wstring(failed) + L" failed.";
+    } else {
+        ctx.summary = L"DRY RUN: " + std::to_wstring(hits.size()) +
+                      L" junk file(s) found, nothing was moved.";
+    }
+    log.info(ctx.summary);
+    return { true, ctx.summary };
+}
+
+// ---------------------------------------------------------------------------
+// Duplicates (find_duplicates.py)
+// ---------------------------------------------------------------------------
+bool dupRankLess(const MediaFile& a, const MediaFile& b) {
+    if (a.qualityScore != b.qualityScore) return a.qualityScore > b.qualityScore;
+    if (a.fileSize != b.fileSize) return a.fileSize > b.fileSize;
+    return a.filePath < b.filePath;
+}
+
+std::vector<DupGroup> buildDuplicateGroups(const std::vector<MediaFile>& rows) {
+    std::vector<DupGroup> groups;
+    std::set<std::wstring> seenPaths;
+
+    auto rankGroup = [](DupGroup& g) {
+        std::sort(g.files.begin(), g.files.end(), dupRankLess);
+    };
+
+    // Pass 1: identical content (size + quick hash).
+    std::map<std::pair<long long, std::wstring>, std::vector<const MediaFile*>> byHash;
+    for (const auto& r : rows)
+        if (!r.quickHash.empty() && r.fileSize)
+            byHash[{ r.fileSize, r.quickHash }].push_back(&r);
+    for (auto& [key, files] : byHash) {
+        if (files.size() < 2) continue;
+        DupGroup g;
+        g.kind = L"HASH";
+        std::wstring hash = key.second;
+        g.key = L"size=" + std::to_wstring(key.first) + L" hash=" +
+                hash.substr(0, std::min<size_t>(16, hash.size())) + L"...";
+        for (const auto* f : files) { g.files.push_back(*f); seenPaths.insert(f->filePath); }
+        rankGroup(g);
+        groups.push_back(std::move(g));
+    }
+
+    // Pass 2: same episode / same movie (skip files already grouped by hash).
+    std::map<std::wstring, std::pair<std::wstring, std::vector<const MediaFile*>>> byName;
+    for (const auto& r : rows) {
+        if (seenPaths.count(r.filePath)) continue;
+        const std::wstring title = r.officialName.empty() ? r.parsedTitle : r.officialName;
+        if (title.empty()) continue;
+        if (r.mediaType == L"TV" && r.season && r.episode) {
+            const std::wstring key = L"TV|" + title + L"|" + std::to_wstring(*r.season) +
+                                     L"|" + std::to_wstring(*r.episode);
+            byName[key].first = L"TV";
+            byName[key].second.push_back(&r);
+        } else if (r.mediaType == L"MOVIE" && r.year) {
+            const std::wstring key = L"MOVIE|" + title + L"|" + std::to_wstring(*r.year);
+            byName[key].first = L"MOVIE";
+            byName[key].second.push_back(&r);
+        }
+    }
+    for (auto& [key, pairVal] : byName) {
+        if (pairVal.second.size() < 2) continue;
+        DupGroup g;
+        g.kind = pairVal.first;
+        // Human key: strip the leading kind token.
+        const size_t firstSep = key.find(L'|');
+        const size_t secondSep = key.find(L'|', firstSep + 1);
+        g.key = key.substr(firstSep + 1, secondSep - firstSep - 1);
+        if (secondSep != std::wstring::npos) {
+            std::wstring tail = key.substr(secondSep + 1);
+            if (pairVal.first == L"TV") {
+                const size_t comma = tail.find(L'|');
+                g.key += L" / S" + tail.substr(0, comma) + L"E" + tail.substr(comma + 1);
+            } else {
+                g.key += L" / " + tail;
+            }
+        }
+        for (const auto* f : pairVal.second) g.files.push_back(*f);
+        rankGroup(g);
+        groups.push_back(std::move(g));
+    }
+    return groups;
+}
+
+JobOutcome jobFindDuplicates(JobContext& ctx) {
+    const Config& cfg = ctx.cfg;
+    Database& db = *ctx.db;
+    Logger& log = *ctx.log;
+
+    auto rows = db.getFiles("status IN (?, ?) AND media_type != ?",
+                            { SqlValue::of(std::wstring(status::PARSED)),
+                              SqlValue::of(std::wstring(status::PLANNED)),
+                              SqlValue::of(std::wstring(L"UNKNOWN")) });
+    std::vector<MediaFile> onDisk;
+    for (const auto& r : rows)
+        if (pathExists(r.filePath)) onDisk.push_back(r);
+    log.info(L"Considering " + std::to_wstring(onDisk.size()) + L" files on disk.");
+
+    auto groups = buildDuplicateGroups(onDisk);
+
+    ctx.plan.columns = { L"group", L"key", L"keep", L"keep_score", L"quarantine",
+                         L"quarantine_count", L"media_type" };
+    int keepCount = 0, quarantineCount = 0;
+    for (auto& g : groups) {
+        std::sort(g.files.begin(), g.files.end(), dupRankLess);
+        const MediaFile& keeper = g.files[0];
+        ++keepCount;
+        quarantineCount += static_cast<int>(g.files.size()) - 1;
+        std::vector<std::wstring> losers;
+        for (size_t i = 1; i < g.files.size(); ++i)
+            losers.push_back(g.files[i].filePath);
+        ctx.plan.rows.push_back({ g.kind, g.key, keeper.filePath,
+                                  wstr(keeper.qualityScore), joinWith(losers, L" | "),
+                                  std::to_wstring(g.files.size() - 1), keeper.mediaType });
+        log.info(L"[PLAN] " + g.kind + L" group '" + g.key + L"': keep " +
+                 keeper.filePath + L" (score " + wstr(keeper.qualityScore) +
+                 L"), quarantine " + std::to_wstring(g.files.size() - 1));
+    }
+
+    if (!ctx.plan.rows.empty()) {
+        const auto [csvPath, jsonPath] = writePlan(cfg, L"find_duplicates", L"duplicates", ctx.plan);
+        log.info(L"Plan written: " + csvPath);
+        log.info(L"              " + jsonPath);
+    } else {
+        log.info(L"No duplicates found.");
+    }
+
+    if (ctx.mode == runmode::APPLY) {
+        int applied = 0, failed = 0;
+        for (const auto& g : groups) {
+            if (ctx.cancelRequested()) break;
+            auto sorted = g.files;
+            std::sort(sorted.begin(), sorted.end(), dupRankLess);
+            for (size_t i = 1; i < sorted.size(); ++i) {
+                const MediaFile& loser = sorted[i];
+                auto result = moveToQuarantine(db, log, L"find_duplicates", ctx.mode,
+                                               loser.filePath, loser.mediaType,
+                                               L"Duplicate", cfg, loser.id);
+                if (result.ok) ++applied;
+                else {
+                    ++failed;
+                    db.updateFile(loser.id, { { "status", SqlValue::of(std::wstring(status::FAILED)) } });
+                }
+            }
+        }
+        removeEmptyDirs(cfg, log);
+        ctx.summary = L"Applied: " + std::to_wstring(applied) + L" quarantined, " +
+                      std::to_wstring(failed) + L" failed.";
+    } else {
+        ctx.summary = L"DRY RUN: " + std::to_wstring(quarantineCount) +
+                      L" duplicate copy(ies) would be quarantined.";
+    }
+    log.info(ctx.summary);
+    return { true, ctx.summary };
+}
+
+// ---------------------------------------------------------------------------
+// Organize TV (organize_tv.py)
+// ---------------------------------------------------------------------------
+JobOutcome jobOrganizeTv(JobContext& ctx) {
+    const Config& cfg = ctx.cfg;
+    Database& db = *ctx.db;
+    Logger& log = *ctx.log;
+    const std::wstring script = L"organize_tv";
+
+    auto rows = db.getFiles(
+        "media_type = ? AND (status IN (?, ?) OR (status = ? AND review_reason = ?))",
+        { SqlValue::of(std::wstring(L"TV")), SqlValue::of(std::wstring(status::PARSED)),
+          SqlValue::of(std::wstring(status::PLANNED)),
+          SqlValue::of(std::wstring(status::NEEDS_REVIEW)),
+          SqlValue::of(std::wstring(L"No TVDB API key")) });
+    std::vector<MediaFile> onDisk;
+    for (const auto& r : rows)
+        if (pathExists(r.filePath)) onDisk.push_back(r);
+    log.info(L"Considering " + std::to_wstring(onDisk.size()) + L" TV files on disk.");
+    if (onDisk.empty()) return { true, L"Nothing to do." };
+
+    // TheTVDB availability.
+    if (cfg.tvdbApiKey.empty() || cfg.tvdbApiKey == L"YOUR_THETVDB_V4_API_KEY_HERE") {
+        log.warning(L"TVDB_API_KEY is not set. All TV files are being placed in the review queue.");
+        for (const auto& r : onDisk) {
+            json c = { { "parsed_title", utf8FromWide(r.parsedTitle) } };
+            db.updateFile(r.id, {
+                { "status", SqlValue::of(std::wstring(status::NEEDS_REVIEW)) },
+                { "review_reason", SqlValue::of(std::wstring(L"No TVDB API key")) },
+                { "target_path", SqlValue::of(wideFromUtf8(c.dump())) } });
+        }
+        const auto [jsonPath, mdPath, count] = generateReviewQueue(db, cfg);
+        log.info(L"Review queue updated (" + std::to_wstring(count) +
+                 L"). Set the key and re-run.");
+        return { true, L"No TVDB API key - " + std::to_wstring(count) +
+                       L" file(s) queued for review." };
+    }
+
+    TvdbClient tvdb(cfg, db);
+    if (!tvdb.loginOk()) {
+        log.error(L"TheTVDB login failed: " + tvdb.lastError());
+        return { false, L"TheTVDB login failed: " + tvdb.lastError() };
+    }
+
+    // Resolve every unique (title, year).
+    std::map<std::pair<std::wstring, int>, std::shared_ptr<TvdbSeriesInfo>> seriesByKey;
+    for (const auto& r : onDisk) {
+        if (ctx.cancelRequested()) return { false, L"TV organize cancelled" };
+        const std::wstring title = r.officialName.empty() ? r.parsedTitle : r.officialName;
+        const int year = r.year.value_or(0);
+        if (title.empty() || seriesByKey.count({ title, year })) continue;
+        TvdbSeriesInfo info = tvdb.lookupSeries(title, r.year);
+        if (info.empty || !info.matched) {
+            std::wstring reason, ctxJson;
+            if (info.empty) {
+                log.warning(L"[TVDB] No match for '" + title + L"' (year=" +
+                            std::to_wstring(year) + L")");
+                reason = L"No metadata match";
+                json c = { { "parsed_title", utf8FromWide(title) },
+                           { "year", year ? json(year) : json(nullptr) } };
+                ctxJson = wideFromUtf8(c.dump());
+            } else {
+                log.warning(L"[TVDB] Ambiguous match for '" + title + L"': candidates");
+                reason = L"Ambiguous metadata match";
+                json c = { { "parsed_title", utf8FromWide(title) },
+                           { "year", year ? json(year) : json(nullptr) },
+                           { "candidates", json::array() } };
+                for (const auto& cand : info.candidates)
+                    c["candidates"].push_back(utf8FromWide(cand));
+                ctxJson = wideFromUtf8(c.dump());
+            }
+            for (const auto& row : onDisk) {
+                const std::wstring rowTitle =
+                    row.officialName.empty() ? row.parsedTitle : row.officialName;
+                if (rowTitle == title && row.year.value_or(0) == year) {
+                    db.updateFile(row.id, {
+                        { "status", SqlValue::of(std::wstring(status::NEEDS_REVIEW)) },
+                        { "review_reason", SqlValue::of(reason) },
+                        { "target_path", SqlValue::of(ctxJson) } });
+                }
+            }
+            seriesByKey[{ title, year }] = nullptr;
+            continue;
+        }
+        seriesByKey[{ title, year }] = std::make_shared<TvdbSeriesInfo>(info);
+        const std::wstring outName = info.engName.empty() ? info.name : info.engName;
+        log.info(L"[TVDB] '" + title + L"' -> " + outName + L" (" +
+                 (info.year ? std::to_wstring(*info.year) : L"?") +
+                 L") tvdb_id=" + std::to_wstring(info.tvdbId));
+        ctx.report(-1.0, L"Resolved " + std::to_wstring(seriesByKey.size()) + L" series");
+    }
+
+    // Group by (tvdb_id, season).
+    std::map<std::pair<long long, int>, std::vector<const MediaFile*>> groups;
+    std::map<std::pair<long long, int>, std::shared_ptr<TvdbSeriesInfo>> groupInfo;
+    for (const auto& r : onDisk) {
+        const std::wstring title = r.officialName.empty() ? r.parsedTitle : r.officialName;
+        auto it = seriesByKey.find({ title, r.year.value_or(0) });
+        if (it == seriesByKey.end() || !it->second || !r.season || !r.episode) continue;
+        const auto key = std::make_pair(it->second->tvdbId, *r.season);
+        groups[key].push_back(&r);
+        groupInfo[key] = it->second;
+    }
+
+    ctx.plan.columns = { L"show", L"year", L"season", L"status", L"have",
+                         L"expected", L"missing_episodes", L"files" };
+    int moves = 0;
+    for (auto& [key, files] : groups) {
+        if (ctx.cancelRequested()) return { false, L"TV organize cancelled" };
+        const auto& info = groupInfo[key];
+        const std::wstring show = info->engName.empty() ? info->name : info->engName;
+        const int year = info->year.value_or(0);
+        const int season = key.second;
+        auto expectedIt = info->seasonCounts.find(season);
+        const std::optional<int> expected =
+            expectedIt != info->seasonCounts.end() ? std::optional<int>(expectedIt->second)
+                                                   : std::nullopt;
+        std::set<int> have;
+        for (const auto* f : files)
+            if (f->episode) have.insert(*f->episode);
+        std::vector<int> missing;
+        if (expected)
+            for (int e = 1; e <= *expected; ++e)
+                if (!have.count(e)) missing.push_back(e);
+        const bool complete = expected.has_value() && missing.empty();
+
+        std::vector<std::wstring> filePaths;
+        for (const auto* f : files) filePaths.push_back(f->filePath);
+
+        if (!complete && !cfg.organizePartialSeasons) {
+            std::vector<std::wstring> missingStr;
+            for (int e : missing) missingStr.push_back(std::to_wstring(e));
+            ctx.plan.rows.push_back({ show, std::to_wstring(year), std::to_wstring(season),
+                                      L"INCOMPLETE - left in place", std::to_wstring(have.size()),
+                                      expected ? std::to_wstring(*expected) : L"",
+                                      joinWith(missingStr, L","), joinWith(filePaths, L" | ") });
+            log.info(L"[PLAN] " + show + L" S" + wstr(season) + L": incomplete (" +
+                     std::to_wstring(have.size()) + L"/" +
+                     (expected ? std::to_wstring(*expected) : L"?") + L"), left in place. Missing: " +
+                     joinWith(missingStr, L","));
+            continue;
+        }
+
+        const int expectedCount = expected.value_or(0);
+        const std::wstring correctName = sanitizeWindowsName(formatTemplate(
+            cfg.tvSeasonDirTemplate,
+            { { L"show", show }, { L"year", std::to_wstring(year) },
+              { L"season", std::to_wstring(season) },
+              { L"ep_count", std::to_wstring(expectedCount) } }));
+
+        // Determine the target season directory.
+        std::wstring targetDir;
+        for (const auto* f : files) {
+            const std::wstring parent = dirNameOf(f->filePath);
+            if (baseNameOf(parent) == correctName) {
+                targetDir = parent;
+                log.info(L"[PLAN] " + show + L" S" + wstr(season) +
+                         L": existing directory verified correct: " + targetDir);
+                break;
+            }
+        }
+        bool renameDir = false;
+        std::wstring oldDir;
+        if (targetDir.empty()) {
+            for (const auto* f : files) {
+                const std::wstring parent = dirNameOf(f->filePath);
+                const auto parsedDir = parseSeasonDirName(baseNameOf(parent));
+                if (!(parsedDir && titlesMatch(parsedDir->show, show))) continue;
+                if (parsedDir->year == year && parsedDir->season == season &&
+                    parsedDir->eps == expectedCount) {
+                    targetDir = parent;
+                    log.info(L"[PLAN] " + show + L" S" + wstr(season) +
+                             L": existing directory verified correct: " + targetDir);
+                } else {
+                    targetDir = joinPath(dirNameOf(parent), correctName);
+                    renameDir = true;
+                    oldDir = parent;
+                    ctx.plan.rows.push_back({ show, std::to_wstring(year), std::to_wstring(season),
+                                              L"RENAME DIRECTORY", std::to_wstring(have.size()),
+                                              expected ? std::to_wstring(*expected) : L"", L"",
+                                              baseNameOf(parent) + L" -> " + correctName });
+                    log.info(L"[PLAN] " + show + L" S" + wstr(season) +
+                             L": directory name wrong ('" + baseNameOf(parent) +
+                             L"'), will rename to '" + correctName + L"'");
+                }
+                break;
+            }
+        }
+        if (targetDir.empty())
+            targetDir = joinPath(cfg.tvDestinationRoot, correctName);
+
+        // In apply mode, perform the in-place directory rename first.
+        if (ctx.mode == runmode::APPLY && !isDirectory(targetDir) && renameDir) {
+            if (renameDirectory(oldDir, targetDir, cfg))
+                log.info(L"[APPLY] Renamed directory: " + oldDir + L" -> " + targetDir);
+            else
+                log.error(L"[APPLY] Directory rename failed: " + oldDir + L" -> " + targetDir);
+        }
+
+        for (const auto* f : files) {
+            const int ep = *f->episode;
+            TvdbEpisode epData;
+            auto epIt = info->episodesMap.find({ season, ep });
+            if (epIt != info->episodesMap.end()) epData = epIt->second;
+            std::wstring epName = f->episodeName;
+            if (epName.empty()) {
+                if (epData.id != 0)
+                    epName = tvdb.getEnglishEpisodeName(epData.id, &epData);
+                else if (iequals(epData.nameLanguage, L"eng"))
+                    epName = epData.name;
+            }
+            const std::wstring ext = fs::path(f->filePath).extension().wstring();
+            const std::wstring newName = sanitizeWindowsName(formatTemplate(
+                cfg.tvEpisodeFileTemplate,
+                { { L"show", show }, { L"season", std::to_wstring(season) },
+                  { L"episode", std::to_wstring(ep) },
+                  { L"episode_name", epName.empty() ? cfg.unknownEpisodeName : epName },
+                  { L"ext", ext } }));
+            const std::wstring dst = joinPath(targetDir, newName);
+            const bool already = dirNameOf(f->filePath) == targetDir &&
+                                 baseNameOf(f->filePath) == newName;
+            ctx.plan.rows.push_back({ show, std::to_wstring(year), std::to_wstring(season),
+                                      already ? L"ALREADY ORGANIZED" : L"MOVE",
+                                      std::to_wstring(have.size()),
+                                      expected ? std::to_wstring(*expected) : L"", L"",
+                                      f->filePath + L" -> " + dst });
+            if (!already) {
+                ++moves;
+                if (ctx.mode == runmode::APPLY) {
+                    auto result = safeMove(db, log, script, ctx.mode, f->filePath,
+                                           targetDir, newName, cfg, f->id);
+                    if (result.ok) {
+                        db.updateFile(f->id, {
+                            { "status", SqlValue::of(std::wstring(status::MOVED)) },
+                            { "file_path", SqlValue::of(result.finalPath) },
+                            { "target_path", SqlValue::of(result.finalPath) },
+                            { "official_name", SqlValue::of(show) },
+                            { "official_year", SqlValue::of(year) },
+                            { "episode_name", SqlValue::fromStr(epName) },
+                            { "tvdb_id", SqlValue::of(info->tvdbId) } });
+                    } else {
+                        db.updateFile(f->id, { { "status", SqlValue::of(std::wstring(status::FAILED)) } });
+                    }
+                }
+            } else {
+                db.updateFile(f->id, {
+                    { "status", SqlValue::of(std::wstring(status::MOVED)) },
+                    { "target_path", SqlValue::of(f->filePath) },
+                    { "official_name", SqlValue::of(show) },
+                    { "official_year", SqlValue::of(year) },
+                    { "episode_name", SqlValue::fromStr(epName) },
+                    { "tvdb_id", SqlValue::of(info->tvdbId) } });
+            }
+            ctx.report(-1.0, L"TV moves: " + std::to_wstring(moves));
+        }
+    }
+
+    if (!ctx.plan.rows.empty()) {
+        const auto [csvPath, jsonPath] = writePlan(cfg, script, L"tv_plan", ctx.plan);
+        log.info(L"Plan written: " + csvPath);
+        log.info(L"              " + jsonPath);
+    }
+
+    if (ctx.mode == runmode::DRY_RUN)
+        ctx.summary = L"DRY RUN: " + std::to_wstring(moves) + L" move(s) planned, nothing was moved.";
+    else {
+        ctx.summary = L"Applied: " + std::to_wstring(moves) + L" move(s) executed.";
+        removeEmptyDirs(cfg, log);
+    }
+    log.info(ctx.summary);
+    return { true, ctx.summary };
+}
+
+// ---------------------------------------------------------------------------
+// Organize movies (organize_movies.py)
+// ---------------------------------------------------------------------------
+JobOutcome jobOrganizeMovies(JobContext& ctx) {
+    const Config& cfg = ctx.cfg;
+    Database& db = *ctx.db;
+    Logger& log = *ctx.log;
+    const std::wstring script = L"organize_movies";
+
+    auto rows = db.getFiles(
+        "media_type = ? AND (status IN (?, ?) OR (status = ? AND review_reason = ?))",
+        { SqlValue::of(std::wstring(L"MOVIE")), SqlValue::of(std::wstring(status::PARSED)),
+          SqlValue::of(std::wstring(status::PLANNED)),
+          SqlValue::of(std::wstring(status::NEEDS_REVIEW)),
+          SqlValue::of(std::wstring(L"No TMDB API key")) });
+    std::vector<MediaFile> onDisk;
+    for (const auto& r : rows)
+        if (pathExists(r.filePath)) onDisk.push_back(r);
+    log.info(L"Considering " + std::to_wstring(onDisk.size()) + L" movie files on disk.");
+    if (onDisk.empty()) return { true, L"Nothing to do." };
+
+    if (cfg.tmdbApiKey.empty() || cfg.tmdbApiKey == L"YOUR_TMDB_API_KEY_HERE") {
+        log.warning(L"TMDB_API_KEY is not set. All movie files are being placed in the review queue.");
+        for (const auto& r : onDisk) {
+            json c = { { "parsed_title", utf8FromWide(r.parsedTitle) } };
+            db.updateFile(r.id, {
+                { "status", SqlValue::of(std::wstring(status::NEEDS_REVIEW)) },
+                { "review_reason", SqlValue::of(std::wstring(L"No TMDB API key")) },
+                { "target_path", SqlValue::of(wideFromUtf8(c.dump())) } });
+        }
+        const auto [jsonPath, mdPath, count] = generateReviewQueue(db, cfg);
+        log.info(L"Review queue updated (" + std::to_wstring(count) +
+                 L"). Set the key and re-run.");
+        return { true, L"No TMDB API key - " + std::to_wstring(count) +
+                       L" file(s) queued for review." };
+    }
+
+    TmdbClient tmdb(cfg);
+    if (!tmdb.ok()) {
+        log.error(L"TMDB setup failed: " + tmdb.lastError());
+        return { false, L"TMDB setup failed: " + tmdb.lastError() };
+    }
+
+    std::map<std::pair<std::wstring, int>, std::shared_ptr<TmdbMovieInfo>> movieByKey;
+    for (const auto& r : onDisk) {
+        if (ctx.cancelRequested()) return { false, L"Movie organize cancelled" };
+        const std::wstring title = r.officialName.empty() ? r.parsedTitle : r.officialName;
+        const int year = r.officialYear ? *r.officialYear : r.year.value_or(0);
+        if (title.empty() || movieByKey.count({ title, year })) continue;
+        TmdbMovieInfo info = tmdb.searchMovie(title, year ? std::optional<int>(year) : std::nullopt);
+        const auto queueAll = [&](const std::wstring& reason, const json& c) {
+            const std::wstring ctxJson = wideFromUtf8(c.dump());
+            for (const auto& row : onDisk) {
+                const std::wstring rowTitle =
+                    row.officialName.empty() ? row.parsedTitle : row.officialName;
+                const int rowYear = row.officialYear ? *row.officialYear : row.year.value_or(0);
+                if (rowTitle == title && rowYear == year) {
+                    db.updateFile(row.id, {
+                        { "status", SqlValue::of(std::wstring(status::NEEDS_REVIEW)) },
+                        { "review_reason", SqlValue::of(reason) },
+                        { "target_path", SqlValue::of(ctxJson) } });
+                }
+            }
+        };
+        if (info.empty) {
+            log.warning(L"[TMDB] No match for '" + title + L"' (year=" +
+                        std::to_wstring(year) + L")");
+            json c = { { "parsed_title", utf8FromWide(title) },
+                       { "year", year ? json(year) : json(nullptr) } };
+            queueAll(L"No metadata match", c);
+            movieByKey[{ title, year }] = nullptr;
+            continue;
+        }
+        if (!titlesMatchStrict(title, info.title,
+                               year ? std::optional<int>(year) : std::nullopt, info.year)) {
+            log.warning(L"[TMDB] Ambiguous match for '" + title + L"'");
+            json c = { { "parsed_title", utf8FromWide(title) },
+                       { "year", year ? json(year) : json(nullptr) },
+                       { "candidates", json::array() } };
+            for (const auto& cand : info.candidates)
+                c["candidates"].push_back(utf8FromWide(cand));
+            queueAll(L"Ambiguous metadata match", c);
+            movieByKey[{ title, year }] = nullptr;
+            continue;
+        }
+        movieByKey[{ title, year }] = std::make_shared<TmdbMovieInfo>(info);
+        log.info(L"[TMDB] '" + title + L"' -> " + info.title + L" (" +
+                 (info.year ? std::to_wstring(*info.year) : L"?") + L")");
+        ctx.report(-1.0, L"Resolved " + std::to_wstring(movieByKey.size()) + L" movies");
+    }
+
+    std::map<std::pair<std::wstring, int>, std::vector<const MediaFile*>> groups;
+    std::map<std::pair<std::wstring, int>, std::shared_ptr<TmdbMovieInfo>> groupInfo;
+    for (const auto& r : onDisk) {
+        const std::wstring title = r.officialName.empty() ? r.parsedTitle : r.officialName;
+        const int year = r.officialYear ? *r.officialYear : r.year.value_or(0);
+        auto it = movieByKey.find({ title, year });
+        if (it == movieByKey.end() || !it->second) continue;
+        const auto key = std::make_pair(it->second->title, it->second->year.value_or(0));
+        groups[key].push_back(&r);
+        groupInfo[key] = it->second;
+    }
+
+    ctx.plan.columns = { L"title", L"year", L"status", L"files" };
+    int moves = 0, quarantined = 0;
+    for (auto& [key, files] : groups) {
+        if (ctx.cancelRequested()) return { false, L"Movie organize cancelled" };
+        const std::wstring& title = key.first;
+        const int year = key.second;
+
+        std::vector<const MediaFile*> sorted = files;
+        std::sort(sorted.begin(), sorted.end(),
+                  [](const MediaFile* a, const MediaFile* b) { return dupRankLess(*a, *b); });
+        const MediaFile* keeper = sorted[0];
+
+        for (size_t i = 1; i < sorted.size(); ++i) {
+            const MediaFile* extra = sorted[i];
+            ctx.plan.rows.push_back({ title, std::to_wstring(year), L"DUPLICATE",
+                                      extra->filePath + L" -> quarantine (Duplicate)" });
+            log.info(L"[PLAN] Duplicate copy: " + extra->filePath);
+            if (ctx.mode == runmode::APPLY) {
+                auto result = moveToQuarantine(db, log, script, ctx.mode, extra->filePath,
+                                               L"MOVIE", L"Duplicate", cfg, extra->id);
+                if (result.ok) ++quarantined;
+                else db.updateFile(extra->id, { { "status", SqlValue::of(std::wstring(status::FAILED)) } });
+            }
+        }
+
+        const std::wstring dirName = sanitizeWindowsName(formatTemplate(
+            cfg.movieDirTemplate, { { L"title", title }, { L"year", std::to_wstring(year) } }));
+        const std::wstring targetDir = joinPath(cfg.movieDestinationRoot, dirName);
+        const std::wstring ext = fs::path(keeper->filePath).extension().wstring();
+        const std::wstring newName = sanitizeWindowsName(formatTemplate(
+            cfg.movieFileTemplate, { { L"title", title }, { L"year", std::to_wstring(year) },
+                                     { L"ext", ext } }));
+        const std::wstring dst = joinPath(targetDir, newName);
+        const bool already = dirNameOf(keeper->filePath) == targetDir &&
+                             baseNameOf(keeper->filePath) == newName;
+        ctx.plan.rows.push_back({ title, std::to_wstring(year),
+                                  already ? L"ALREADY ORGANIZED" : L"MOVE",
+                                  keeper->filePath + L" -> " + dst });
+        if (!already) {
+            ++moves;
+            if (ctx.mode == runmode::APPLY) {
+                auto result = safeMove(db, log, script, ctx.mode, keeper->filePath,
+                                       targetDir, newName, cfg, keeper->id);
+                if (result.ok) {
+                    db.updateFile(keeper->id, {
+                        { "status", SqlValue::of(std::wstring(status::MOVED)) },
+                        { "file_path", SqlValue::of(result.finalPath) },
+                        { "target_path", SqlValue::of(result.finalPath) },
+                        { "official_name", SqlValue::of(title) },
+                        { "official_year", SqlValue::of(year) },
+                        { "tmdb_id", SqlValue::of(groupInfo[key]->tmdbId) } });
+                } else {
+                    db.updateFile(keeper->id, { { "status", SqlValue::of(std::wstring(status::FAILED)) } });
+                }
+            }
+        } else {
+            db.updateFile(keeper->id, {
+                { "status", SqlValue::of(std::wstring(status::MOVED)) },
+                { "target_path", SqlValue::of(keeper->filePath) },
+                { "official_name", SqlValue::of(title) },
+                { "official_year", SqlValue::of(year) },
+                { "tmdb_id", SqlValue::of(groupInfo[key]->tmdbId) } });
+        }
+        ctx.report(-1.0, L"Movie moves: " + std::to_wstring(moves));
+    }
+
+    if (!ctx.plan.rows.empty()) {
+        const auto [csvPath, jsonPath] = writePlan(cfg, script, L"movie_plan", ctx.plan);
+        log.info(L"Plan written: " + csvPath);
+        log.info(L"              " + jsonPath);
+    }
+
+    if (ctx.mode == runmode::DRY_RUN)
+        ctx.summary = L"DRY RUN: " + std::to_wstring(moves) + L" move(s) planned.";
+    else {
+        ctx.summary = L"Applied: " + std::to_wstring(moves) + L" move(s), " +
+                      std::to_wstring(quarantined) + L" duplicate(s) quarantined.";
+        removeEmptyDirs(cfg, log);
+    }
+    log.info(ctx.summary);
+    return { true, ctx.summary };
+}
+
+// ---------------------------------------------------------------------------
+// Review queue (review_queue.py)
+// ---------------------------------------------------------------------------
+JobOutcome jobGenerateReviewQueue(JobContext& ctx) {
+    const auto [jsonPath, mdPath, count] = generateReviewQueue(*ctx.db, ctx.cfg);
+    ctx.plan.columns = { L"id", L"file_path", L"media_type", L"reason" };
+    for (const auto& r : ctx.db->getFiles("status = ?",
+             { SqlValue::of(std::wstring(status::NEEDS_REVIEW)) })) {
+        ctx.plan.rows.push_back({ std::to_wstring(r.id), r.filePath, r.mediaType, r.reviewReason });
+    }
+    ctx.stats.emplace_back(L"queued files", count);
+    ctx.summary = L"Review queue generated: " + std::to_wstring(count) + L" file(s)";
+    ctx.log->info(ctx.summary);
+    ctx.log->info(L"  JSON: " + jsonPath);
+    ctx.log->info(L"  MD:   " + mdPath);
+    return { true, ctx.summary };
+}
+
+// ---------------------------------------------------------------------------
+// Apply decisions (apply_decisions.py)
+// ---------------------------------------------------------------------------
+std::vector<Decision> loadDecisions(const std::wstring& path, std::wstring* errorOut) {
+    std::vector<Decision> out;
+    std::ifstream in(std::filesystem::path(path), std::ios::binary);
+    if (!in) {
+        if (errorOut) *errorOut = L"Decisions file not found: " + path;
+        return out;
+    }
+    json data;
+    try {
+        in >> data;
+    } catch (const json::exception& e) {
+        if (errorOut) *errorOut = L"Invalid JSON: " + wideFromUtf8(e.what());
+        return out;
+    }
+    const json* arr = nullptr;
+    if (data.is_object() && data.contains("decisions") && data["decisions"].is_array())
+        arr = &data["decisions"];
+    else if (data.is_array())
+        arr = &data;
+    if (!arr) {
+        if (errorOut) *errorOut = L"Decisions file must contain a 'decisions' array.";
+        return out;
+    }
+    for (const auto& d : *arr) {
+        if (!d.is_object()) continue;
+        Decision dec;
+        if (d.contains("id") && d["id"].is_number_integer())
+            dec.id = d["id"].get<long long>();
+        if (d.contains("action") && d["action"].is_string())
+            dec.action = toLowerAscii(wideFromUtf8(d["action"].get<std::string>()));
+        if (d.contains("new_title") && d["new_title"].is_string())
+            dec.newTitle = wideFromUtf8(d["new_title"].get<std::string>());
+        auto readInt = [&](const char* k) -> std::optional<int> {
+            if (!d.contains(k) || !d[k].is_number_integer()) return std::nullopt;
+            return d[k].get<int>();
+        };
+        dec.season = readInt("season");
+        dec.episode = readInt("episode");
+        dec.year = readInt("year");
+        if (d.contains("media_type") && d["media_type"].is_string())
+            dec.mediaType = wideFromUtf8(d["media_type"].get<std::string>());
+        if (d.contains("target_path") && d["target_path"].is_string())
+            dec.targetPath = wideFromUtf8(d["target_path"].get<std::string>());
+        if (d.contains("quarantine_reason") && d["quarantine_reason"].is_string())
+            dec.quarantineReason = wideFromUtf8(d["quarantine_reason"].get<std::string>());
+        dec.confirmDelete = d.contains("confirm") && d["confirm"].is_boolean() && d["confirm"].get<bool>();
+        if (d.contains("note") && d["note"].is_string())
+            dec.note = wideFromUtf8(d["note"].get<std::string>());
+        static const std::set<std::wstring> validActions = {
+            L"rename", L"move", L"quarantine", L"delete", L"keep" };
+        dec.valid = dec.id != 0 && validActions.count(dec.action) > 0;
+        out.push_back(std::move(dec));
+    }
+    return out;
+}
+
+std::wstring deriveDecisionName(const Decision& d, const MediaFile& row,
+                                const std::wstring& ext) {
+    const std::wstring title = !d.newTitle.empty() ? d.newTitle
+                             : (!row.parsedTitle.empty() ? row.parsedTitle : L"Unknown");
+    const std::optional<int> season = d.season.has_value() ? d.season : row.season;
+    const std::optional<int> episode = d.episode.has_value() ? d.episode : row.episode;
+    const std::optional<int> year = d.year.has_value() ? d.year : row.year;
+    const std::wstring mediaType = !d.mediaType.empty() ? d.mediaType : row.mediaType;
+
+    std::wstring name;
+    if (mediaType == L"TV" && season && episode)
+        name = title + L" S" + std::wstring(season < 10 ? 1 : 0, L'0') + std::to_wstring(*season) +
+               L"E" + std::wstring(episode < 10 ? 1 : 0, L'0') + std::to_wstring(*episode) + ext;
+    else if (mediaType == L"MOVIE" && year)
+        name = title + L" (" + std::to_wstring(*year) + L")" + ext;
+    else
+        name = title + ext;
+    return sanitizeWindowsName(name);
+}
+
+JobOutcome jobApplyDecisions(JobContext& ctx) {
+    const Config& cfg = ctx.cfg;
+    Database& db = *ctx.db;
+    Logger& log = *ctx.log;
+    const std::wstring script = L"apply_decisions";
+
+    std::wstring err;
+    auto decisions = loadDecisions(cfg.decisionsFile, &err);
+    if (!err.empty()) {
+        log.error(err);
+        return { false, err };
+    }
+
+    ctx.plan.columns = { L"id", L"action", L"from", L"to", L"note" };
+    int applied = 0, skipped = 0, failed = 0;
+    for (const auto& d : decisions) {
+        if (ctx.cancelRequested()) return { false, L"Apply decisions cancelled" };
+        if (!d.valid) {
+            log.warning(L"Skipping invalid decision (id/action).");
+            ++skipped;
+            continue;
+        }
+        MediaFile row;
+        if (!db.getFileById(d.id, row)) {
+            log.warning(L"Decision #" + std::to_wstring(d.id) + L": no such inventory id.");
+            ++skipped;
+            continue;
+        }
+        if (!pathExists(row.filePath)) {
+            log.warning(L"Decision #" + std::to_wstring(d.id) +
+                        L": file no longer exists: " + row.filePath);
+            db.updateFile(d.id, { { "status", SqlValue::of(std::wstring(status::RESOLVED)) } });
+            ++skipped;
+            continue;
+        }
+        log.info(L"Decision #" + std::to_wstring(d.id) + L" [" + d.action + L"] " +
+                 row.filePath + (d.note.empty() ? L"" : L" (" + d.note + L")"));
+        ctx.plan.rows.push_back({ std::to_wstring(d.id), d.action, row.filePath, L"", d.note });
+
+        if (d.action == L"keep") {
+            if (ctx.mode == runmode::APPLY)
+                db.updateFile(d.id, {
+                    { "status", SqlValue::of(std::wstring(status::RESOLVED)) },
+                    { "review_reason", SqlValue::null() } });
+            ++applied;
+            ctx.plan.rows.back()[3] = L"(kept in place)";
+            continue;
+        }
+        if (d.action == L"delete") {
+            if (!d.confirmDelete) {
+                log.error(L"Decision #" + std::to_wstring(d.id) +
+                          L": delete requires \"confirm\": true - skipped.");
+                ++failed;
+                ctx.plan.rows.back()[3] = L"REFUSED (confirm required)";
+                continue;
+            }
+            ctx.plan.rows.back()[3] = L"(delete)";
+            if (ctx.mode == runmode::APPLY) {
+                if (deleteFile(toLongPath(row.filePath, cfg.maxPathLength))) {
+                    db.updateFile(d.id, {
+                        { "status", SqlValue::of(std::wstring(status::RESOLVED)) },
+                        { "review_reason", SqlValue::null() } });
+                    db.logAction(script, ctx.mode, L"DELETE", row.filePath,
+                                 d.note.empty() ? L"confirmed" : d.note, true);
+                    ++applied;
+                } else {
+                    log.error(L"Decision #" + std::to_wstring(d.id) + L": delete failed.");
+                    ++failed;
+                }
+            } else {
+                ++applied;
+            }
+            continue;
+        }
+        if (d.action == L"quarantine") {
+            std::wstring reason = d.quarantineReason.empty() ? L"Unresolved" : d.quarantineReason;
+            if (!cfg.isQuarantineReason(reason)) {
+                log.error(L"Decision #" + std::to_wstring(d.id) +
+                          L": unknown quarantine reason '" + reason + L"'");
+                ++failed;
+                ctx.plan.rows.back()[3] = L"REFUSED (bad reason)";
+                continue;
+            }
+            ctx.plan.rows.back()[3] = L"-> quarantine (" + reason + L")";
+            if (ctx.mode == runmode::APPLY) {
+                auto result = moveToQuarantine(db, log, script, ctx.mode, row.filePath,
+                                               d.mediaType.empty() ? row.mediaType : d.mediaType,
+                                               reason, cfg, d.id);
+                if (result.ok) ++applied; else ++failed;
+            } else {
+                ++applied;
+            }
+            continue;
+        }
+
+        // rename / move
+        std::vector<std::pair<std::string, SqlValue>> fields;
+        if (!d.newTitle.empty()) fields.emplace_back("parsed_title", SqlValue::of(d.newTitle));
+        if (d.season) fields.emplace_back("season", SqlValue::of(*d.season));
+        if (d.episode) fields.emplace_back("episode", SqlValue::of(*d.episode));
+        if (d.year) fields.emplace_back("year", SqlValue::of(*d.year));
+        if (!d.mediaType.empty()) fields.emplace_back("media_type", SqlValue::of(d.mediaType));
+        if (!fields.empty() && ctx.mode == runmode::APPLY)
+            db.updateFile(d.id, fields);
+
+        const std::wstring ext = fs::path(row.filePath).extension().wstring();
+        std::wstring dstDir, newName;
+        if (!d.targetPath.empty()) {
+            dstDir = dirNameOf(d.targetPath);
+            newName = baseNameOf(d.targetPath);
+        } else {
+            dstDir = dirNameOf(row.filePath);
+            newName = deriveDecisionName(d, row, ext);
+        }
+        const std::wstring dst = joinPath(dstDir, newName);
+        ctx.plan.rows.back()[3] = dst;
+        if (ctx.mode == runmode::APPLY) {
+            auto result = safeMove(db, log, script, ctx.mode, row.filePath,
+                                   dstDir, newName, cfg, d.id);
+            if (result.ok) {
+                db.updateFile(d.id, {
+                    { "status", SqlValue::of(std::wstring(status::PARSED)) },
+                    { "review_reason", SqlValue::null() },
+                    { "file_path", SqlValue::of(result.finalPath) },
+                    { "target_path", SqlValue::of(result.finalPath) } });
+                ++applied;
+            } else {
+                db.updateFile(d.id, { { "status", SqlValue::of(std::wstring(status::FAILED)) } });
+                ++failed;
+            }
+        } else {
+            log.info(L"  would move to: " + dst);
+            ++applied;
+        }
+    }
+
+    log.info(L"Decisions: " + std::to_wstring(applied) + L" applied, " +
+             std::to_wstring(skipped) + L" skipped, " + std::to_wstring(failed) +
+             L" failed (mode: " + ctx.mode + L").");
+    if (ctx.mode == runmode::APPLY)
+        removeEmptyDirs(cfg, log);
+    ctx.summary = std::to_wstring(applied) + L" applied, " + std::to_wstring(skipped) +
+                  L" skipped, " + std::to_wstring(failed) + L" failed.";
+    return { true, ctx.summary };
+}
+
+} // namespace mo
