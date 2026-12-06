@@ -17,6 +17,7 @@
 #include <map>
 #include <memory>
 #include <set>
+#include <tuple>
 
 namespace mo {
 
@@ -94,9 +95,53 @@ static std::wstring probeContextJson(const ProbeResult& meta) {
 
 // True when the stored parse is unusable, so re-parsing under a stronger
 // pipeline (an LLM that has just been switched on) is worth the time.
+// Maps the "advanced" config switches onto the parser-side options.
+static SeriesNameOptions seriesOptions(const Config& cfg) {
+    SeriesNameOptions o;
+    o.splitTitles = cfg.matchSplitTitles;
+    o.folderLookup = cfg.matchFolderSeries;
+    o.folderLevels = std::max(0, std::min(5, cfg.matchFolderLevels));
+    o.rawTitleFirst = cfg.matchRawTitleFirst;
+    return o;
+}
+
+// The name a row would be looked up by: the official name once metadata has
+// been applied, otherwise what the file name says.
+static std::wstring rowLookupTitle(const MediaFile& f) {
+    return f.officialName.empty() ? f.parsedTitle : f.officialName;
+}
+
 static bool parseIsStale(const MediaFile& f) {
     return f.mediaType == L"UNKNOWN" || f.parseSource == L"NONE" ||
            f.parseConfidence < 0.5;
+}
+
+// How much of the identity of a file a parse recovered, most important first:
+// a known type, an episode number, no review flag, a year.
+static std::tuple<int, int, int, int> parseRank(const std::wstring& mediaType,
+                                                bool hasSeasonEpisode,
+                                                bool needsReview, bool hasYear) {
+    return { mediaType != L"UNKNOWN" ? 1 : 0, hasSeasonEpisode ? 1 : 0,
+             needsReview ? 0 : 1, hasYear ? 1 : 0 };
+}
+
+// Names are re-parsed on every scan, but a re-parse must never lose what is
+// already known: with the LLM fallback switched back off, the rules alone
+// cannot reproduce 620 rows the fallback resolved (measured on the real
+// library), and dropping them would send files that used to organize back to
+// the review queue. So the better parse of the two wins.
+bool adoptReparse(const ParsedName& parsed, const MediaFile& row) {
+    return parseRank(parsed.mediaType, parsed.season && parsed.episode,
+                     parsed.needsReview, parsed.year.has_value()) >=
+           parseRank(row.mediaType, row.season && row.episode,
+                     row.status == status::NEEDS_REVIEW, row.year.has_value());
+}
+
+// Only rows that have not been through a plan/apply cycle may be re-parsed:
+// re-parsing a PLANNED/MOVED/QUARANTINED row would push it back into the queue.
+static bool reparseCandidate(const MediaFile& f) {
+    return f.status == status::SCANNED || f.status == status::PARSED ||
+           f.status == status::NEEDS_REVIEW;
 }
 
 // Re-run only the name-parsing stage for a row that already has probe data.
@@ -104,6 +149,8 @@ static bool parseIsStale(const MediaFile& f) {
 static bool reparseExisting(Database& db, Logger& log, const Config& cfg,
                             LlmClient* llm, const MediaFile& f) {
     const ParsedName parsed = parseFilename(db, llm, f.filePath, cfg);
+    if (!adoptReparse(parsed, f))
+        return false; // the row already knows more than the rules do now
     if (parsed.mediaType == f.mediaType && parsed.title == f.parsedTitle &&
         parsed.season == f.season && parsed.episode == f.episode &&
         parsed.year == f.year && !parseIsStale(f))
@@ -214,11 +261,12 @@ JobOutcome jobScanInventory(JobContext& ctx, bool refreshAll) {
 
             if (existing && !refreshAll && existing->fileSize == size &&
                 std::fabs((existing->fileMtime ? existing->fileMtime : 0.0) - mtime) < 1.0) {
-                // Unchanged file: normally skipped. But a row that never
-                // parsed becomes worth another look when the LLM fallback has
-                // since been enabled - re-parse it without spending another
-                // ffprobe/hash pass on it.
-                if (llm && llm->available() && parseIsStale(*existing) &&
+                // Unchanged file: no ffprobe/hash pass, but the name is
+                // re-parsed every scan. It is pure string work, and it is how
+                // parser improvements (and the LLM fallback) reach an existing
+                // inventory without --refresh. Rows that already went through
+                // a plan/apply cycle keep their recorded state.
+                if (reparseCandidate(*existing) &&
                     reparseExisting(db, log, cfg, llm.get(), *existing))
                     ++reparsed;
                 else
@@ -435,7 +483,8 @@ bool dupRankLess(const MediaFile& a, const MediaFile& b) {
     return a.filePath < b.filePath;
 }
 
-std::vector<DupGroup> buildDuplicateGroups(const std::vector<MediaFile>& rows) {
+std::vector<DupGroup> buildDuplicateGroups(const std::vector<MediaFile>& rows,
+                                          const Config& cfg) {
     std::vector<DupGroup> groups;
     std::set<std::wstring> seenPaths;
 
@@ -464,9 +513,17 @@ std::vector<DupGroup> buildDuplicateGroups(const std::vector<MediaFile>& rows) {
     std::map<std::wstring, std::pair<std::wstring, std::vector<const MediaFile*>>> byName;
     for (const auto& r : rows) {
         if (seenPaths.count(r.filePath)) continue;
-        const std::wstring title = r.officialName.empty() ? r.parsedTitle : r.officialName;
+        std::wstring title = rowLookupTitle(r);
         if (title.empty()) continue;
         if (r.mediaType == L"TV" && r.season && r.episode) {
+            // Group on the series, not the file title: "Futurama - The Series
+            // Has Landed" and "Futurama S02E10" are the same episode, and with
+            // the raw title they never met (0 TV groups before, 265 after -
+            // docs/engineEvaluation.md).
+            if (cfg.dupesUseSeriesName) {
+                const auto cands = seriesNameCandidates(r.filePath, title, seriesOptions(cfg));
+                if (!cands.empty()) title = cands.front();
+            }
             const std::wstring key = L"TV|" + title + L"|" + std::to_wstring(*r.season) +
                                      L"|" + std::to_wstring(*r.episode);
             byName[key].first = L"TV";
@@ -515,7 +572,7 @@ JobOutcome jobFindDuplicates(JobContext& ctx) {
         if (pathExists(r.filePath)) onDisk.push_back(r);
     log.info(L"Considering " + std::to_wstring(onDisk.size()) + L" files on disk.");
 
-    auto groups = buildDuplicateGroups(onDisk);
+    auto groups = buildDuplicateGroups(onDisk, cfg);
 
     ctx.plan.columns = { L"group", L"key", L"keep", L"keep_score", L"quarantine",
                          L"quarantine_count", L"media_type" };
@@ -617,51 +674,107 @@ JobOutcome jobOrganizeTv(JobContext& ctx) {
         return { false, L"TheTVDB login failed: " + tvdb.lastError() };
     }
 
-    // Resolve every unique (title, year).
-    std::map<std::pair<std::wstring, int>, std::shared_ptr<TvdbSeriesInfo>> seriesByKey;
+    // Resolve every unique series. The query list starts with the *derived*
+    // series name (title before " - ", then the folder chain), not the raw
+    // parsed title: only 38 of the 719 "Show - Episode Title" rows matched
+    // TVDB on the raw title (docs/engineEvaluation.md). Rows whose file names
+    // differ but that resolve to one show also share a single lookup now.
+    struct TvLookup {
+        int year = 0;
+        std::wstring rawTitle;                 // what the file name says
+        std::vector<std::wstring> queries;     // ordered series-name guesses
+        std::vector<const MediaFile*> rows;
+    };
+    constexpr size_t kMaxQueriesPerSeries = 4;
+    const SeriesNameOptions sOpts = seriesOptions(cfg);
+    std::map<std::pair<std::wstring, int>, TvLookup> lookups;
     for (const auto& r : onDisk) {
+        const std::wstring title = rowLookupTitle(r);
+        if (title.empty()) continue;
+        std::vector<std::wstring> cands = seriesNameCandidates(r.filePath, title, sOpts);
+        if (cands.empty()) cands.push_back(title);
+        TvLookup& lk = lookups[{ cands.front(), r.year.value_or(0) }];
+        if (lk.queries.empty()) {
+            lk.year = r.year.value_or(0);
+            lk.rawTitle = title;
+        }
+        for (const auto& c : cands) {
+            if (lk.queries.size() >= kMaxQueriesPerSeries) break;
+            bool dup = false;
+            for (const auto& q : lk.queries)
+                if (iequals(q, c)) { dup = true; break; }
+            if (!dup) lk.queries.push_back(c);
+        }
+        lk.rows.push_back(&r);
+    }
+
+    // One TVDB lookup per series group. The client already caches per
+    // (title, year), so the grouping is what removes the duplicate requests.
+    // A name that appears under several years is still queried per year on
+    // purpose: a match found for one year is never reused for another
+    // ("Ben 10" is not "Ben 10 (2016)").
+    std::map<std::pair<std::wstring, int>, std::shared_ptr<TvdbSeriesInfo>> seriesByKey;
+    for (auto& [key, lk] : lookups) {
         if (ctx.cancelRequested()) return { false, L"TV organize cancelled" };
-        const std::wstring title = r.officialName.empty() ? r.parsedTitle : r.officialName;
-        const int year = r.year.value_or(0);
-        if (title.empty() || seriesByKey.count({ title, year })) continue;
-        TvdbSeriesInfo info = tvdb.lookupSeries(title, r.year);
-        if (info.empty || !info.matched) {
-            std::wstring reason, ctxJson;
-            if (info.empty) {
-                log.warning(L"[TVDB] No match for '" + title + L"' (year=" +
-                            std::to_wstring(year) + L")");
-                reason = L"No metadata match";
-                json c = { { "parsed_title", utf8FromWide(title) },
-                           { "year", year ? json(year) : json(nullptr) } };
-                ctxJson = wideFromUtf8(c.dump());
-            } else {
-                log.warning(L"[TVDB] Ambiguous match for '" + title + L"': candidates");
-                reason = L"Ambiguous metadata match";
-                json c = { { "parsed_title", utf8FromWide(title) },
-                           { "year", year ? json(year) : json(nullptr) },
-                           { "candidates", json::array() } };
+        TvdbSeriesInfo best;
+        std::vector<std::wstring> candidates;
+        std::wstring matchedQuery;
+        bool matched = false, anyResults = false;
+        for (const auto& q : lk.queries) {
+            const std::optional<int> year =
+                lk.year ? std::optional<int>(lk.year) : std::nullopt;
+            TvdbSeriesInfo info = tvdb.lookupSeries(q, year);
+            if (info.matched) {
+                best = info;
+                matched = true;
+                matchedQuery = q;
+                break;
+            }
+            if (!info.empty) {
+                anyResults = true;
                 for (const auto& cand : info.candidates)
+                    if (candidates.size() < 5) candidates.push_back(cand);
+            }
+        }
+
+        if (!matched) {
+            json c = { { "parsed_title", utf8FromWide(lk.rawTitle) },
+                       { "year", lk.year ? json(lk.year) : json(nullptr) },
+                       { "series_candidates", json::array() } };
+            for (const auto& q : lk.queries)
+                c["series_candidates"].push_back(utf8FromWide(q));
+            std::wstring reason;
+            if (!anyResults) {
+                log.warning(L"[TVDB] No match for '" + lk.queries.front() + L"' (year=" +
+                            std::to_wstring(lk.year) + L")");
+                reason = L"No metadata match";
+            } else {
+                log.warning(L"[TVDB] Ambiguous match for '" + lk.queries.front() +
+                            L"': candidates");
+                reason = L"Ambiguous metadata match";
+                c["candidates"] = json::array();
+                for (const auto& cand : candidates)
                     c["candidates"].push_back(utf8FromWide(cand));
-                ctxJson = wideFromUtf8(c.dump());
             }
-            for (const auto& row : onDisk) {
-                const std::wstring rowTitle =
-                    row.officialName.empty() ? row.parsedTitle : row.officialName;
-                if (rowTitle == title && row.year.value_or(0) == year) {
-                    db.updateFile(row.id, {
-                        { "status", SqlValue::of(std::wstring(status::NEEDS_REVIEW)) },
-                        { "review_reason", SqlValue::of(reason) },
-                        { "target_path", SqlValue::of(ctxJson) } });
-                }
+            const std::wstring ctxJson = wideFromUtf8(c.dump());
+            for (const MediaFile* row : lk.rows) {
+                db.updateFile(row->id, {
+                    { "status", SqlValue::of(std::wstring(status::NEEDS_REVIEW)) },
+                    { "review_reason", SqlValue::of(reason) },
+                    { "target_path", SqlValue::of(ctxJson) } });
             }
-            seriesByKey[{ title, year }] = nullptr;
+            seriesByKey[key] = nullptr;
             continue;
         }
-        seriesByKey[{ title, year }] = std::make_shared<TvdbSeriesInfo>(info);
-        const std::wstring outName = info.engName.empty() ? info.name : info.engName;
-        log.info(L"[TVDB] '" + title + L"' -> " + outName + L" (" +
-                 (info.year ? std::to_wstring(*info.year) : L"?") +
-                 L") tvdb_id=" + std::to_wstring(info.tvdbId));
+
+        seriesByKey[key] = std::make_shared<TvdbSeriesInfo>(best);
+        const std::wstring outName = best.engName.empty() ? best.name : best.engName;
+        std::wstring derived;
+        if (!iequals(matchedQuery, lk.rawTitle))
+            derived = L" (series name derived from '" + lk.rawTitle + L"')";
+        log.info(L"[TVDB] '" + matchedQuery + L"' -> " + outName + L" (" +
+                 (best.year ? std::to_wstring(*best.year) : L"?") +
+                 L") tvdb_id=" + std::to_wstring(best.tvdbId) + derived);
         ctx.report(-1.0, L"Resolved " + std::to_wstring(seriesByKey.size()) + L" series");
     }
 
@@ -669,8 +782,10 @@ JobOutcome jobOrganizeTv(JobContext& ctx) {
     std::map<std::pair<long long, int>, std::vector<const MediaFile*>> groups;
     std::map<std::pair<long long, int>, std::shared_ptr<TvdbSeriesInfo>> groupInfo;
     for (const auto& r : onDisk) {
-        const std::wstring title = r.officialName.empty() ? r.parsedTitle : r.officialName;
-        auto it = seriesByKey.find({ title, r.year.value_or(0) });
+        const std::wstring title = rowLookupTitle(r);
+        std::vector<std::wstring> cands = seriesNameCandidates(r.filePath, title, sOpts);
+        const std::wstring primary = cands.empty() ? title : cands.front();
+        auto it = seriesByKey.find({ primary, r.year.value_or(0) });
         if (it == seriesByKey.end() || !it->second || !r.season || !r.episode) continue;
         const auto key = std::make_pair(it->second->tvdbId, *r.season);
         groups[key].push_back(&r);
@@ -933,7 +1048,8 @@ JobOutcome jobOrganizeMovies(JobContext& ctx) {
         }
         movieByKey[{ title, year }] = std::make_shared<TmdbMovieInfo>(info);
         log.info(L"[TMDB] '" + title + L"' -> " + info.title + L" (" +
-                 (info.year ? std::to_wstring(*info.year) : L"?") + L")");
+                 (info.year ? std::to_wstring(*info.year) : L"?") +
+                 L") tmdb_id=" + std::to_wstring(info.tmdbId));
         ctx.report(-1.0, L"Resolved " + std::to_wstring(movieByKey.size()) + L" movies");
     }
 

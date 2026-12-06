@@ -9,9 +9,10 @@ a scriptable CLI.
 - **Safe by default** — everything runs in dry-run mode; destructive
   steps plan, report (CSV + JSON), and require `dry_run: false` /
   `--apply` to act. Every real change is logged to an actions table.
-- **Smart parsing** — rule-based release-name parser, optional
-  LLM fallback (OpenAI-compatible), and a human review queue for
-  everything else.
+- **Smart parsing** — rule-based release-name parser that derives the TV
+  series name from the `Show - Episode` split and the folder chain
+  (switchable under Settings → Advanced), optional LLM fallback
+  (OpenAI-compatible), and a human review queue for everything else.
 - **Real data** — ffprobe quality metadata, SHA-256 duplicate
   detection with quality-ranked keep decisions, TVDB v4 and TMDB
   lookups with persistent caches.
@@ -65,7 +66,7 @@ queue) lives next to the executable and is git-ignored.
 - `docs/implementation.md` — architecture and build internals
 - `docs/tests.md` — test suite
 - `docs/engineEvaluation.md` — measured behaviour on a real 9,478-file library (dry run)
-- `docs/history.md` — version history (current: **0.2.2**)
+- `docs/history.md` - version history (current: **0.2.3**)
 - `specs/` — platform-independent specifications (porting target)
 
 ## Repository layout

@@ -27,9 +27,11 @@ Without a TVDB key the TV job fails with a clear log line; without TMDB
 the movie job still runs but unmatched files go to the review queue;
 without an LLM key the fallback parser is simply skipped.
 
-Turning the LLM fallback on does not require a full re-scan: the next
-**Scan Inventory** pass re-parses the entries that never parsed
-(reusing their stored probe data) and leaves everything else alone.
+Turning the LLM fallback on does not require a full re-scan: every
+**Scan Inventory** pass re-reads the file names it already knows (a cheap
+string pass, no ffprobe or hashing for unchanged files), so parser
+improvements reach an existing inventory by themselves. Files that have
+already been planned, moved or quarantined keep their recorded state.
 
 ## Using the GUI
 
@@ -41,9 +43,9 @@ global and persists immediately.
 | Tab | Purpose |
 |---|---|
 | Dashboard | inventory summary counts by type/status; **Refresh** re-reads the database |
-| Inventory | **Scan Inventory** crawls source drives (probe + parse); files unchanged since the last scan are skipped; grid lists every file |
+| Inventory | **Scan Inventory** crawls source drives (probe + parse); files unchanged since the last scan keep their probe data but their name is re-parsed; grid lists every file |
 | Cleanup | finds junk (`.tmp`, samples, `thumbs.db`, tiny files, fake extensions); grid lists each hit + reason |
-| Duplicates | hashes files, groups exact duplicates and same-title/season/episode candidates; shows which copy is kept and why |
+| Duplicates | hashes files, groups exact duplicates and same-series/same-episode candidates; shows which copy is kept and why |
 | TV | plans (and optionally applies) renames of parsed TV episodes using TVDB |
 | Movies | plans/applies movie renames using TMDB |
 | Review | regenerates `data\review_queue.json` / `.md` for files the parsers couldn't resolve — fix names or add manual entries |
@@ -58,6 +60,53 @@ folder from the shell tree, **Move Up / Move Down** set scan order,
 **Remove Entry** deletes the selected line. Duplicates are ignored.
 **OK** rewrites the field (folders joined with `;`), **Cancel** discards;
 press **Save Settings** afterwards to persist.
+
+### Advanced options (Settings tab)
+
+The right-hand column of the Settings tab holds the **Advanced** block:
+how the TV series name is worked out. TheTVDB only answers when asked
+with the *series* name, and in a real library the file name usually says
+`Show - Episode Title` (or nothing useful at all) — so the name is
+derived from the title and the folder chain before it is looked up.
+Every switch is a plain checkbox; all of them are deterministic (no API,
+no LLM).
+
+| Checkbox | config key | Default | Effect |
+|---|---|---|---|
+| Split 'Show - Episode' titles | `split_titles` | on | the series guess is the part before the first ` - ` |
+| Use folder name as series | `folder_series` | on | fall back to parent folder names (`Show (2001) S02 E24` → `Scrubs`); library folders such as `Unsorted` are ignored |
+| Series folder levels | `folder_levels` | 2 | how many parent folders are consulted (0–5) |
+| Query raw title first | `raw_title_first` | off | try the raw file-name title before the derived names |
+| Duplicates key = series | `dupes_use_series` | on | group same-series/same-episode copies instead of same-file-name copies |
+| Season from season folders | `parse_folder_seasons` | on | a `Show (YYYY) S01 E12` folder supplies the season (and year), so `Episode 07 - Title.mkv` resolves |
+| Remove empty source dirs | `remove_empty_source_dirs` | on | prune source folders emptied by a move |
+| Organize partial seasons | `organize_partial_seasons` | off | plan a season even when episodes are missing |
+
+The same switches live in `config.json` under `"advanced"` (also
+accepted at the top level, see `config.example.json`):
+
+```json
+"advanced": {
+  "split_titles": true,
+  "folder_series": true,
+  "folder_levels": 2,
+  "raw_title_first": false,
+  "dupes_use_series": true,
+  "parse_folder_seasons": true
+}
+```
+
+Up to four different names are tried per series; the log shows which one
+TVDB accepted, e.g.
+
+```
+[TVDB] 'Higehiro - After Being Rejected, I Shaved and Took in a High School Runaway'
+       -> Higehiro: After Being Rejected... (2021) tvdb_id=390306
+       (series name derived from 'Cell Phone')
+```
+
+and a file that still cannot be resolved lists every name it tried in
+`series_candidates` inside the review queue.
 
 Recommended order after any change on disk: **Inventory → Cleanup →
 Duplicates → TV → Movies**, reviewing each grid in dry-run mode, then

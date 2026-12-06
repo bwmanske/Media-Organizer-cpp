@@ -1,4 +1,6 @@
 #include "harness.h"
+#include "core/Config.h"
+#include "core/Database.h"
 #include "core/NameParse.h"
 
 using namespace mo;
@@ -95,6 +97,136 @@ static void t_unresolved() {
     CHECK(p.title.empty() || p.title == L"12345");
 }
 
+static void t_title_edges() {
+    BEGIN_TEST("rule parse: separator and version leftovers");
+    // A separator glued to the next word once SxxExx is removed (134 rows in
+    // this library started their title with '-').
+    auto p = ruleParse(L"S01e01-And You Thought There Is Never a Girl Online.mkv");
+    CHECK_W(p.mediaType, L"TV");
+    CHECK(p.season == 1 && p.episode == 1);
+    CHECK_W(p.title, L"And You Thought There Is Never a Girl Online");
+
+    // Scene version suffix kept in the title (25 rows) - cut off.
+    p = ruleParse(L"KonoSuba - S01E02 - Expulsion Into the Crimson Night - v3.mkv");
+    CHECK_W(p.title, L"KonoSuba - Expulsion Into the Crimson Night");
+}
+
+static void t_series_name_derivation() {
+    BEGIN_TEST("series name derivation: split + folder chain");
+    auto sp = splitShowAndEpisode(L"Futurama - The Series Has Landed");
+    CHECK_W(sp.first, L"Futurama");
+    CHECK_W(sp.second, L"The Series Has Landed");
+
+    // No separated dash: the whole title is the series guess.
+    sp = splitShowAndEpisode(L"Seinfeld");
+    CHECK_W(sp.first, L"Seinfeld");
+    CHECK(sp.second.empty());
+
+    // Leftover edges and a version suffix do not end up in the guess.
+    sp = splitShowAndEpisode(L"-Futurama - The Series Has Landed - v2");
+    CHECK_W(sp.first, L"Futurama");
+    CHECK_W(sp.second, L"The Series Has Landed");
+
+    const std::wstring path =
+        L"Q:\\Video\\Futurama (1999) S04 E24\\Futurama - 4x10 - The Series Has Landed.mkv";
+    const std::wstring raw = L"Futurama - The Series Has Landed";
+    SeriesNameOptions opt; // defaults: split + folder lookup, raw last
+    const auto cands = seriesNameCandidates(path, raw, opt);
+    CHECK(!cands.empty());
+    CHECK_W(cands[0], L"Futurama");
+    bool hasRaw = false;
+    for (const auto& c : cands)
+        if (c == raw) hasRaw = true;
+    CHECK(hasRaw); // the raw title stays in the list, as the last resort
+
+    // Both switches off: only the raw title is queried (pre-0.2.3 behaviour).
+    opt.folderLookup = false;
+    opt.splitTitles = false;
+    const auto off = seriesNameCandidates(path, raw, opt);
+    CHECK(off.size() == 1);
+    CHECK_W(off[0], raw);
+
+    opt.rawTitleFirst = true;
+    opt.splitTitles = true;
+    opt.folderLookup = true;
+    const auto rawFirst = seriesNameCandidates(path, raw, opt);
+    CHECK_W(rawFirst[0], raw);
+
+    // What the season directory says.
+    const FolderHints h = folderHints(path, 2);
+    CHECK(!h.series.empty());
+    CHECK_W(h.series[0], L"Futurama");
+    CHECK(h.season && *h.season == 4);
+    CHECK(h.episodeCount && *h.episodeCount == 24);
+    CHECK(h.year && *h.year == 1999);
+
+    // Library layout folders never become a series name.
+    const FolderHints g = folderHints(L"H:\\Video\\Unsorted\\mystery.mkv", 2);
+    CHECK(g.series.empty());
+    // levels=0 means "do not look at the folders at all".
+    CHECK(folderHints(path, 0).series.empty());
+
+    // A real folder whose name contains both a subtitle dash and the season
+    // markers: "From Bureaucrat to Villainess - Dad's Been Reincarnated!
+    //  (2025) S01 E12 (complete)".
+    const FolderHints b = folderHints(
+        L"H:\\Overflow\\Video\\Anime Series (complete)\\From Bureaucrat to Villainess - "
+        L"Dad's Been Reincarnated! (2025) S01 E12 (complete)\\S01e01-Dad.mkv", 2);
+    CHECK_W(b.series.empty() ? L"-" : b.series.front(),
+            L"From Bureaucrat to Villainess - Dad's Been Reincarnated!");
+    CHECK(b.season && *b.season == 1);
+    CHECK(b.episodeCount && *b.episodeCount == 12);
+    CHECK(b.year && *b.year == 2025);
+}
+
+static void t_folder_season_parse() {
+    BEGIN_TEST("parse: season taken from the folder");
+    Database db;
+    Config cfg; // parse_folder_seasons defaults on
+    CHECK(cfg.parseFolderSeasons);
+
+    // Anime-style episode-only name inside a season directory.
+    auto p = parseFilename(db, nullptr,
+                           L"Q:\\Video\\Futurama (1999) S04 E24\\Futurama - 10.mkv", cfg);
+    CHECK_W(p.mediaType, L"TV");
+    CHECK(p.season == 4 && p.episode == 10);
+    CHECK(!p.needsReview);
+    CHECK(p.year && *p.year == 1999);
+
+    // A bare number inside a season directory is the episode.
+    p = parseFilename(db, nullptr,
+                      L"Q:\\Video\\And You Thought There Is Never a Girl Online! "
+                      L"(2016) S01 E12\\07 - A Cat and a Girl.mkv",
+                      cfg);
+    CHECK_W(p.mediaType, L"TV");
+    CHECK(p.season == 1 && p.episode == 7);
+    CHECK_W(p.title, L"A Cat and a Girl");
+    CHECK(p.confidence >= 0.8);
+
+    // The same with an "Episode NN - Title" name, which the rules alone leave
+    // unresolved (667 of the 684 unparsable files sit in a series folder).
+    p = parseFilename(db, nullptr,
+                      L"Q:\\Video\\And You Thought There Is Never a Girl Online! "
+                      L"(2016) S01 E12\\Episode 11 - I Thought We Could Win.mkv",
+                      cfg);
+    CHECK_W(p.mediaType, L"TV");
+    CHECK(p.season == 1 && p.episode == 11);
+    CHECK_W(p.title, L"I Thought We Could Win");
+    CHECK(!p.needsReview);
+
+    // A season folder alone is not enough to invent an episode.
+    p = parseFilename(db, nullptr,
+                      L"Q:\\Video\\Futurama (1999) S04 E24\\special.mkv", cfg);
+    CHECK(!p.season && !p.episode);
+
+    // Switched off, both stay unresolved as before.
+    cfg.parseFolderSeasons = false;
+    p = parseFilename(db, nullptr,
+                      L"Q:\\Video\\Futurama (1999) S04 E24\\Futurama - 10.mkv", cfg);
+    CHECK_W(p.mediaType, L"UNKNOWN");
+    CHECK(p.needsReview);
+}
+
 static void t_cache_json() {
     BEGIN_TEST("LLM cache JSON");
     ParsedName p;
@@ -122,6 +254,9 @@ void tests_nameparse() {
     t_tv_patterns();
     t_movie_patterns();
     t_release_scrub();
+    t_title_edges();
     t_unresolved();
+    t_series_name_derivation();
+    t_folder_season_parse();
     t_cache_json();
 }

@@ -81,7 +81,7 @@ static void t_dup_groups() {
     m2.parsedTitle = L"Alien"; m2.year = 1979;
     rows.push_back(m1); rows.push_back(m2);
 
-    const auto groups = buildDuplicateGroups(rows);
+    const auto groups = buildDuplicateGroups(rows, Config{});
     CHECK(groups.size() == 3);
 
     // HASH group: exactly the two files with same size AND hash; the best
@@ -109,6 +109,67 @@ static void t_dup_groups() {
         CHECK(movieGroup->files.size() == 2);
         CHECK_W(movieGroup->files[0].filePath, L"Q:\\m2.mkv");
     }
+}
+
+static void t_dup_groups_series_name() {
+    BEGIN_TEST("buildDuplicateGroups: TV key uses the derived series name");
+    std::vector<MediaFile> rows;
+    // Same episode, two file-name shapes: only the derived series name puts
+    // them together (0 TV groups before the fix, 265 after).
+    auto a = mkFile(1,
+                    L"Q:\\Video\\Scrubs (2001) S02 E24\\scrubs - 2x12 - My Golden Girl.mkv",
+                    300, 5000, L"TV");
+    a.parsedTitle = L"Scrubs - My Golden Girl"; a.season = 2; a.episode = 12;
+    auto b = mkFile(2,
+                    L"Q:\\Video\\Scrubs (2001) S02 E24\\Scrubs S02E12.mkv",
+                    200, 4000, L"TV");
+    b.parsedTitle = L"Scrubs"; b.season = 2; b.episode = 12;
+    rows.push_back(a); rows.push_back(b);
+
+    Config cfg; // "advanced".dupes_use_series defaults on
+    CHECK(cfg.dupesUseSeriesName);
+    const auto groups = buildDuplicateGroups(rows, cfg);
+    CHECK(groups.size() == 1);
+    if (!groups.empty()) {
+        CHECK_W(groups[0].kind, L"TV");
+        CHECK_W(groups[0].key, L"Scrubs / S2E12");
+        CHECK(groups[0].files.size() == 2);
+    }
+
+    // Switched off the raw titles differ, so the copies stay ungrouped.
+    cfg.dupesUseSeriesName = false;
+    CHECK(buildDuplicateGroups(rows, cfg).empty());
+}
+
+static void t_adopt_reparse() {
+    BEGIN_TEST("adoptReparse: a re-parse may not downgrade a row");
+    MediaFile row;
+    row.mediaType = L"TV"; row.parsedTitle = L"Berserk";
+    row.season = 1; row.episode = 5; row.year = 1997;
+    row.parseSource = L"LLM"; row.status = status::PARSED;
+
+    // Rules alone, with the LLM fallback switched back off: nothing resolved.
+    ParsedName worse; // mediaType UNKNOWN, no numbers, needsReview
+    CHECK(!adoptReparse(worse, row));
+
+    // A rule parse that recovers the same episode is adopted (it is cheaper
+    // and reproducible than the LLM answer it replaces).
+    ParsedName same;
+    same.mediaType = L"TV"; same.title = L"Berserk";
+    same.season = 1; same.episode = 5; same.year = 1997; same.needsReview = false;
+    CHECK(adoptReparse(same, row));
+
+    // Fixing an unresolved row is always an improvement.
+    MediaFile blank;
+    blank.mediaType = L"UNKNOWN"; blank.parseSource = L"NONE";
+    blank.status = status::NEEDS_REVIEW;
+    CHECK(adoptReparse(same, blank));
+
+    // Known type but still unresolved cannot replace a resolved row.
+    ParsedName partial;
+    partial.mediaType = L"TV"; partial.title = L"Berserk"; partial.needsReview = true;
+    CHECK(!adoptReparse(partial, row));
+    CHECK(adoptReparse(partial, blank));
 }
 
 static void t_derive_name() {
@@ -146,6 +207,8 @@ void tests_scoring() {
     t_quality_score();
     t_dup_rank();
     t_dup_groups();
+    t_dup_groups_series_name();
+    t_adopt_reparse();
     t_derive_name();
     t_review_context();
 }

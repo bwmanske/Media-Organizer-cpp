@@ -6,8 +6,10 @@
 
 #include <nlohmann/json.hpp>
 
+#include <filesystem>
 #include <regex>
 #include <set>
+#include <utility>
 
 namespace mo {
 
@@ -74,6 +76,22 @@ static bool isEncodeMarker(const std::wstring& token) {
     for (const auto& part : splitOn(t, L'-'))
         if (isResolutionToken(part) || kEncodeMarkers.count(part)) return true;
     return false;
+}
+
+// Cuts a name down to a lookup-able string: separator characters at either
+// edge, plus a trailing scene version suffix (" - v3", "v2" - 25 titles in
+// this library still ended in one and were looked up verbatim).
+static bool isEdgeJunk(wchar_t ch) {
+    return ch == L' ' || ch == L'-' || ch == L'\u2013' || ch == L'\u2014' ||
+           ch == L'&' || ch == L',' || ch == L'~' || ch == L'|';
+}
+
+static std::wstring trimTitleEdges(std::wstring s) {
+    static const std::wregex versionRe(LR"([\s\-]*v\d{1,2}$)", std::regex::icase);
+    s = std::regex_replace(s, versionRe, L"");
+    while (!s.empty() && isEdgeJunk(s.front())) s.erase(s.begin());
+    while (!s.empty() && isEdgeJunk(s.back())) s.pop_back();
+    return trimWs(s);
 }
 
 ParsedName ruleParse(const std::wstring& filename) {
@@ -205,17 +223,25 @@ ParsedName ruleParse(const std::wstring& filename) {
     };
     for (const auto& tok : tokens) {
         if (tok.empty()) continue;
+        std::wstring t = tok;
+        // Removing the SxxExx token can leave its separator glued to the next
+        // word ("S01e01-And You Thought..." -> "-And"): 134 titles in this
+        // library started that way and were looked up verbatim.
+        if (title.empty())
+            while (!t.empty() && (t.front() == L'-' || t.front() == L'&' ||
+                                  t.front() == L',' || t.front() == L'~' ||
+                                  t.front() == L'|' || t.front() == L'\u2013' ||
+                                  t.front() == L'\u2014'))
+                t.erase(t.begin());
+        if (t.empty()) continue;
         // Removing year / SxxExx tokens can leave doubled separators
         // ("Show - - Episode Title"); keep only the first.
-        if (isSeparator(tok) && (title.empty() || isSeparator(title.substr(title.size() - 1))))
+        if (isSeparator(t) && (title.empty() || isSeparator(title.substr(title.size() - 1))))
             continue;
         if (!title.empty()) title += L' ';
-        title += tok;
+        title += t;
     }
-    while (!title.empty() && (title.back() == L'-' || title.back() == L'&' ||
-                              title.back() == L',' || title.back() == L'~'))
-        title.pop_back();
-    title = trimWs(title);
+    title = trimTitleEdges(title);
 
     // --- Classification (mirrors the Python contract) ------------------------------
     const bool haveTv = season.has_value() && episode.has_value();
@@ -237,8 +263,178 @@ ParsedName ruleParse(const std::wstring& filename) {
 }
 
 // ---------------------------------------------------------------------------
-// Cache JSON
+// Series-name derivation
 // ---------------------------------------------------------------------------
+
+// Folder names that never carry a series name (library layout, not titles).
+static bool isGenericFolder(const std::wstring& name) {
+    static const std::set<std::wstring> kGeneric = {
+        L"tv", L"tvs", L"tv shows", L"tv-shows", L"tv series", L"tv-series",
+        L"series", L"show", L"shows", L"video", L"videos", L"movie", L"movies",
+        L"film", L"films", L"anime", L"hdtv", L"complete", L"collection",
+        L"season", L"seasons", L"unsorted", L"unsorted videos", L"misc",
+        L"other", L"temp", L"tmp", L"archive", L"media", L"current", L"new",
+        L"to sort", L"to-sort", L"downloads", L"incoming",
+    };
+    return kGeneric.count(toLowerAscii(trimWs(name))) > 0;
+}
+
+static bool hasLetter(const std::wstring& s) {
+    for (wchar_t ch : s) {
+        if ((ch >= L'A' && ch <= L'Z') || (ch >= L'a' && ch <= L'z')) return true;
+        if (ch > 0x7F) return true; // any non-ASCII script counts as a name
+    }
+    return false;
+}
+
+// Strips everything a folder name says *about the season* and returns what is
+// left: the series name. "(2016)" becomes the year, "S01 E12" the season and
+// the expected episode count, "[grp]"/"1080p"/"HDTV" are release noise.
+static std::wstring cleanFolderSeries(const std::wstring& folder,
+                                      std::optional<int>* season,
+                                      std::optional<int>* episodeCount,
+                                      std::optional<int>* year) {
+    std::wstring work;
+    work.reserve(folder.size());
+    for (wchar_t ch : folder)
+        work += (ch == L'.' || ch == L'_') ? L' ' : ch;
+
+    std::wsmatch m;
+    static const std::wregex yearRe(LR"([(\[]((?:19|20)\d{2})[)\]])");
+    static const std::wregex bracketRe(LR"([\[\(][^\]\)]*[\]\)])");
+    static const std::wregex seRe(LR"(\bS(\d{1,2})[\s.\-_]*E(\d{1,3})\b)", std::regex::icase);
+    static const std::wregex sRe(LR"(\bS(\d{1,2})\b)", std::regex::icase);
+    static const std::wregex seasonWordRe(LR"(\bseason[\s.\-_]*(\d{1,2})\b)", std::regex::icase);
+
+    if (std::regex_search(work, m, yearRe)) {
+        if (year) *year = std::stoi(m[1].str());
+        work.replace(m.position(0), m.length(0), L" ");
+    }
+    work = std::regex_replace(work, bracketRe, L" ");
+    if (std::regex_search(work, m, seRe)) {
+        if (season) *season = std::stoi(m[1].str());
+        if (episodeCount) *episodeCount = std::stoi(m[2].str());
+        work.replace(m.position(0), m.length(0), L" ");
+    } else if (std::regex_search(work, m, sRe)) {
+        if (season) *season = std::stoi(m[1].str());
+        work.replace(m.position(0), m.length(0), L" ");
+    } else if (std::regex_search(work, m, seasonWordRe)) {
+        if (season) *season = std::stoi(m[1].str());
+        work = std::regex_replace(work, seasonWordRe, L" ");
+    }
+    // Trailing release noise ("... 1080p HDTV") and a bare episode count.
+    auto toks = splitOn(trimWs(work), L' ');
+    while (toks.size() > 1 && (isEncodeMarker(toks.back()) || isResolutionToken(toks.back())))
+        toks.pop_back();
+    if (toks.size() > 1) {
+        std::wsmatch nm;
+        static const std::wregex countRe(LR"((\d{1,3}))");
+        if (std::regex_match(toks.back(), nm, countRe)) {
+            if (episodeCount && !episodeCount->has_value())
+                *episodeCount = std::stoi(toks.back());
+            toks.pop_back();
+        }
+    }
+    std::wstring rebuilt;
+    for (const auto& tok : toks)
+        if (!tok.empty()) { if (!rebuilt.empty()) rebuilt += L' '; rebuilt += tok; }
+    return trimTitleEdges(rebuilt);
+}
+
+FolderHints folderHints(const std::wstring& filePath, int levels) {
+    FolderHints h;
+    std::filesystem::path p(filePath);
+    p = p.parent_path();
+    for (int i = 0; i < levels && !p.empty(); ++i) {
+        const std::wstring folder = p.filename().wstring();
+        if (folder.empty()) break; // reached a drive root
+        std::optional<int> season, episodeCount, year;
+        const std::wstring name = cleanFolderSeries(folder, &season, &episodeCount, &year);
+        if (!name.empty() && hasLetter(name) && !isGenericFolder(name)) {
+            bool dup = false;
+            for (const auto& s : h.series)
+                if (iequals(s, name)) { dup = true; break; }
+            if (!dup) h.series.push_back(name);
+        }
+        if (season && !h.season) h.season = season;
+        if (episodeCount && !h.episodeCount) h.episodeCount = episodeCount;
+        if (year && !h.year) h.year = year;
+        p = p.parent_path();
+    }
+    return h;
+}
+
+std::pair<std::wstring, std::wstring> splitShowAndEpisode(const std::wstring& title) {
+    const std::wstring clean = trimTitleEdges(title);
+    // The convention is "<Show> - <Episode Title>", so the *first* separated
+    // dash ends the series name. En dashes (retail rips) count too.
+    static const std::wregex sepRe(LR"(\s[-\u2013\u2014]\s)");
+    std::wsmatch m;
+    if (!std::regex_search(clean, m, sepRe)) return {clean, L""};
+    const std::wstring left = trimTitleEdges(clean.substr(0, m.position(0)));
+    const std::wstring right = trimTitleEdges(clean.substr(m.position(0) + m.length(0)));
+    if (left.empty() || right.empty() || !hasLetter(left)) return {clean, L""};
+    return {left, right};
+}
+
+std::vector<std::wstring> seriesNameCandidates(const std::wstring& filePath,
+                                               const std::wstring& title,
+                                               const SeriesNameOptions& opt) {
+    std::vector<std::wstring> out;
+    auto add = [&out](const std::wstring& v) {
+        if (v.empty()) return;
+        for (const auto& s : out)
+            if (iequals(s, v)) return;
+        out.push_back(v);
+    };
+
+    const std::wstring raw = trimTitleEdges(title);
+    if (opt.rawTitleFirst) add(raw);
+    if (opt.splitTitles) {
+        const auto split = splitShowAndEpisode(title);
+        add(split.first);
+    }
+    if (opt.folderLookup)
+        for (const auto& s : folderHints(filePath, opt.folderLevels).series) add(s);
+    if (!opt.rawTitleFirst) add(raw);
+    return out;
+}
+
+// Fills what the file name could not say but the folder can: a season
+// directory ("And You Thought There Is Never a Girl Online! (2016) S01 E12")
+// states the season, and a bare number inside one is the episode. 667 of the
+// 684 files the rules cannot parse sit in a folder that names the series.
+static void applyFolderSeasons(ParsedName& p, const std::wstring& fullPath) {
+    const FolderHints h = folderHints(fullPath, 2);
+    if (!h.season) return;
+
+    if ((p.mediaType == L"TV" || p.mediaType == L"UNKNOWN") && !p.season && p.episode) {
+        p.season = h.season;
+        p.mediaType = L"TV";
+        if (p.confidence < 0.9) p.confidence = 0.9;
+        if (p.title.empty() && !h.series.empty()) p.title = h.series.front();
+        p.needsReview = p.title.empty();
+        return;
+    }
+    if (p.mediaType == L"UNKNOWN" && !p.season && !p.episode && !p.title.empty()) {
+        // Inside a season directory a leading number is the episode, with or
+        // without an "Episode"/"Ep"/"E" prefix ("Episode 11 - My Net Game Wife
+        // Is a Girl Online!", "07 - A Cat and a Girl").
+        static const std::wregex leadNumRe(
+            LR"(^(?:(?:episode|ep|e)[\s._\-]*)?(\d{1,3})\b[\s._\-]*(.*)$)",
+            std::regex::icase);
+        std::wsmatch m;
+        if (!std::regex_match(p.title, m, leadNumRe)) return;
+        p.episode = std::stoi(m[1].str());
+        const std::wstring rest = trimTitleEdges(m[2].str());
+        p.title = rest.empty() && !h.series.empty() ? h.series.front() : rest;
+        p.season = h.season;
+        p.mediaType = L"TV";
+        p.confidence = 0.85;
+        p.needsReview = p.title.empty();
+    }
+}
+
 std::wstring parsedNameToJson(const ParsedName& p) {
     json j;
     if (p.title.empty() && p.mediaType == L"UNKNOWN" && p.confidence == 0.0 &&
@@ -292,9 +488,10 @@ static void applyLlmReviewFlags(ParsedName& p) {
 }
 
 ParsedName parseFilename(Database& db, LlmClient* llm,
-                         const std::wstring& fullPath, const Config& /*cfg*/) {
+                         const std::wstring& fullPath, const Config& cfg) {
     const std::wstring filename = baseNameOf(fullPath);
     ParsedName p = ruleParse(filename);
+    if (cfg.parseFolderSeasons) applyFolderSeasons(p, fullPath);
 
     if (!p.needsReview) {
         // TV: keep a year for metadata disambiguation - prefer the filename,

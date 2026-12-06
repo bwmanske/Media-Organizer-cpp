@@ -8,7 +8,7 @@ build\Debug\mo_tests.exe        # prints "<n> checks, <failures> failures"
 ctest --test-dir build -C Debug # runs the same binary as test "unit_tests"
 ```
 
-Current status: **296 checks, 0 failures**.
+Current status: **359 checks, 0 failures**.
 
 The suite is a tiny dependency-free harness (`tests/harness.h`:
 `CHECK`, `CHECK_EQ`, counters) driven from `tests/test_main.cpp`. No
@@ -21,13 +21,13 @@ tests cover pure logic plus a temp-directory-backed SQLite/file layer.
 |---|---|
 | `test_util.cpp` | UTF-8 ↔ UTF-16 round-trips, string helpers, stamps |
 | `test_textmatch.cpp` | title normalization, similarity thresholds, the documented containment rule (`Breaking Bad` vs `Breaking` matches) |
-| `test_nameparse.cpp` | rule-based parser: `SxxExx` variants (incl. scene version suffixes such as `S01E21v2`), year detection, delimiter cleanup, release-naming scrub (encode markers such as `1080p`, `WEB-DL`, `[Bluray-1080p]` are cut from the title), season-dir regex `^(.+?)\s*\((\d{4})\)\s*S(\d{1,3})\s*E(\d{1,4})$`, ambiguous names → needs-review |
+| `test_nameparse.cpp` | rule-based parser: `SxxExx` variants (incl. scene version suffixes such as `S01E21v2`), year detection, delimiter cleanup, release-naming scrub (encode markers such as `1080p`, `WEB-DL`, `[Bluray-1080p]` are cut from the title), title-edge leftovers (`S01e01-Title` → no leading `-`, trailing ` - v3` cut), season-dir regex `^(.+?)\s*\((\d{4})\)\s*S(\d{1,3})\s*E(\d{1,4})$`, ambiguous names → needs-review; **series-name derivation**: `splitShowAndEpisode`, `folderHints` (series/year/season/episode-count from `Show (1999) S04 E24`, layout folders rejected, `levels = 0` disables, a season directory that carries both a subtitle dash and season markers - `Show - Subtitle (2025) S01 E12 (complete)` - keeps the subtitle in the series name), `seriesNameCandidates` order and the `split_titles`/`folder_series`/`raw_title_first` switches, season/episode taken from a season directory (`Episode 11 - Title`, `07 - Title`) with `parse_folder_seasons` off/on |
 | `test_path.cpp` | sanitizing illegal characters, template rendering, `shortenName` (incl. `keep_extension`), long-path `\\?\` prefix trigger at `min(260, max_path_length)` |
 | `test_hash.cpp` | SHA-256 against canonical vectors: `"abc"`, the 56-byte two-block boundary case (`248d6a61…06c1`), 1,000,000 × `a` (`cdc76e5c…12cd0`) — cross-verified with `Get-FileHash`/`certutil` — plus small-file streaming edge cases |
 | `test_db.cpp` | schema init, upserts, status updates, cache tables, actions log |
 | `test_fileops.cpp` | move/copy with collisions, quarantine layout, empty-dir removal (temp dirs) |
-| `test_scoring.cpp` | duplicate ranking: height/bitrate weights, preferred audio/sub bonuses, keep-winner selection and group sort order |
-| `test_config.cpp` | config load/save round-trip, secrets precedence (env > `config_local.json`), defaults |
+| `test_scoring.cpp` | duplicate ranking: height/bitrate weights, preferred audio/sub bonuses, keep-winner selection and group sort order; duplicate grouping keys, incl. TV rows grouped by the **derived series name** (`Scrubs - My Golden Girl` + `Scrubs` → one `Scrubs / S2E12` group) and that group disappearing with `dupes_use_series` off; `adoptReparse` never downgrading an already-resolved row |
+| `test_config.cpp` | config load/save round-trip, secrets precedence (env > `config_local.json`), defaults, the nested `advanced` block (incl. saving it back) and the flat-key fallback for hand-edited files |
 | `test_tvdb.cpp` | TVDB v4 `/search` payload parsing against a captured live response: string-serialised ids (`"tvdb_id": "73871"`, `"id": "series-73871"`), numeric payloads, missing optional fields, non-object entries |
 
 ## Environment isolation
@@ -117,8 +117,9 @@ library (9,478 video files on two external USB drives: `H:\Overflow\Video`
 and `Q:\Video`): `scan -> cleanup -> duplicates -> tv -> movies -> review`,
 first with the LLM fallback off, then with it on, then the metadata jobs on
 the fixed engine. Measurements and the defect backlog are in
-`docs/engineEvaluation.md`; the fixes they produced are recorded under
-**0.2.1** and **0.2.2** in `docs/history.md`.
+`docs/engineEvaluation.md`, together with the 0.2.3 re-measurement of the
+same library after the series-name fix; the fixes they produced are
+recorded under **0.2.1**, **0.2.2** and **0.2.3** in `docs/history.md`.
 
 Automation notes for re-running it:
 
@@ -147,3 +148,6 @@ Automation notes for re-running it:
 - `duplicates` only considers `PARSED`/`PLANNED`/`UNKNOWN` rows, so its
   result depends on job order: running it after `tv`/`movies` on this
   library dropped the population from 8,788 files to 5,938.
+- Run `scan` first when comparing releases: a scan re-parses file names
+  (0.2.3 onwards), which is how a parser change reaches an existing
+  inventory - 4 s for 9,478 rows with a warm ffprobe cache, no re-probe.

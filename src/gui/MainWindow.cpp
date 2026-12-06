@@ -5,6 +5,7 @@
 #include <shellapi.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cwchar>
 #include <filesystem>
 #include <sstream>
@@ -65,6 +66,16 @@ const wchar_t* MainWindow::tabName(int tab) {
 
 // ------------------------------------------------------------------ lifecycle
 
+// static
+const wchar_t* const* MainWindow::fieldLabels() {
+    static const wchar_t* const labels[kFieldCount] = {
+        L"Source drives (;)", L"TV destination root", L"Movies destination root",
+        L"Quarantine directory", L"LLM base URL", L"LLM model", L"LLM API key",
+        L"TVDB API key", L"TVDB PIN", L"TMDB API key", L"Max path length",
+        L"Max name length", L"Series folder levels"};
+    return labels;
+}
+
 void MainWindow::onCreate() {
     // Create the worker first so Cancel/progress messages route cleanly.
     runner_ = std::make_unique<JobRunner>(hwnd_, cfgMgr_, db_);
@@ -75,17 +86,11 @@ void MainWindow::onCreate() {
     editBrush_ = CreateSolidBrush(RGB(0x25, 0x25, 0x26));
 
     // Native EDIT controls for the Settings tab (hidden until that tab opens).
-    static const wchar_t* labels[kFieldCount] = {
-        L"Source drives (;)", L"TV destination root", L"Movies destination root",
-        L"Quarantine directory", L"LLM base URL", L"LLM model", L"LLM API key",
-        L"TVDB API key", L"TVDB PIN", L"TMDB API key", L"Max path length",
-        L"Max name length"};
     for (int i = 0; i < kFieldCount; ++i) {
         edits_[i] = CreateWindowExW(
             WS_EX_CLIENTEDGE, L"EDIT", L"", WS_CHILD | ES_AUTOHSCROLL, 0, 0, 10, 10,
             hwnd_, nullptr, instance_, nullptr);
         SendMessageW(edits_[i], WM_SETFONT, reinterpret_cast<WPARAM>(uiFont_), TRUE);
-        (void)labels;
     }
 
     // Open the database.
@@ -177,6 +182,15 @@ void MainWindow::buildToolbar() {
     if (tab_ == TAB_SETTINGS) {
         btn(ID_EDIT_DRIVES, L"");
         buttons_.back().icon = Button::kIconPencil;
+        // Advanced switches: drawn in the form body, positioned by
+        // layoutSettingsForm, saved by "Save Settings".
+        chk(ID_ADV_SPLIT_TITLES, L"Split 'Show - Episode' titles", &splitTitles_);
+        chk(ID_ADV_FOLDER_SERIES, L"Use folder name as series", &folderSeries_);
+        chk(ID_ADV_RAW_FIRST, L"Query raw title first", &rawTitleFirst_);
+        chk(ID_ADV_DUPES_SERIES, L"Duplicates key = series", &dupesSeries_);
+        chk(ID_ADV_FOLDER_SEASONS, L"Season from season folders", &folderSeasons_);
+        chk(ID_ADV_REMOVE_EMPTY, L"Remove empty source dirs", &removeEmptyDirs_);
+        chk(ID_ADV_PARTIAL_SEASONS, L"Organize partial seasons", &partialSeasons_);
     }
     // Shared state indicators (drawn after the tab buttons).
     chk(ID_DRYRUN, L"Dry run", &dryRun_);
@@ -215,6 +229,7 @@ void MainWindow::layoutWidgets(RECT client) {
     int cx = W - 120;
     for (auto& c : checks_) {
         if (c.id == ID_REFRESH_ALL && tab_ == TAB_INVENTORY) continue; // in button flow
+        if (c.id >= ID_ADV_SPLIT_TITLES) continue; // Settings > Advanced column
         const int w = 34 + 8 * static_cast<int>(c.label.size());
         c.rc = gp::Rect(std::max(10, cx - w), Theme::kTabHeight + 6, w, 28);
         cx -= w + 10;
@@ -306,16 +321,25 @@ void MainWindow::onPaint() {
 
         // Grid or Settings form.
         if (tab_ == TAB_SETTINGS) {
-            static const wchar_t* labels[kFieldCount] = {
-                L"Source drives (;)", L"TV destination root", L"Movies destination root",
-                L"Quarantine directory", L"LLM base URL", L"LLM model", L"LLM API key",
-                L"TVDB API key", L"TVDB PIN", L"TMDB API key", L"Max path length",
-                L"Max name length"};
+            const wchar_t* const* labels = fieldLabels();
             for (int i = 0; i < kFieldCount; ++i) {
+                if (i == kFieldFolderLevels) continue; // drawn in Advanced
                 const int y = grid_.rc.Y + i * 32;
                 const gp::Rect lr(grid_.rc.X + 4, y, 220, 24);
                 drawText(g, lr, labels[i], *fUi, Theme::kText);
             }
+            // Advanced section: heading only, the widgets are laid out by
+            // layoutSettingsForm (checkboxes plus the folder-levels edit).
+            drawText(g, gp::Rect(advOrigin_.X, advOrigin_.Y, 320, 22), L"Advanced",
+                     *fBold, Theme::kText);
+            gp::Pen sep(Theme::kGridline);
+            const int ruleEnd = std::min(advOrigin_.X + std::max(advWidth_, 320) - 4, w - 8);
+            g.DrawLine(&sep, advOrigin_.X, advOrigin_.Y + 22, ruleEnd, advOrigin_.Y + 22);
+            drawText(g, gp::Rect(advOrigin_.X, advOrigin_.Y + 25, 320, 20),
+                     L"TV series names: lookups + duplicates", *fUi,
+                     Theme::kTextDim);
+            drawText(g, gp::Rect(advOrigin_.X + 4, advFieldY_, 176, 24),
+                     labels[kFieldFolderLevels], *fUi, Theme::kText);
         } else {
             grid_.draw(g, mouse_, *fUi, *fBold);
         }
@@ -464,18 +488,63 @@ void MainWindow::showSettingsForm(bool visible) {
 }
 
 void MainWindow::layoutSettingsForm() {
-    const int w = std::min(560, grid_.rc.Width - 30);
     const int editX = grid_.rc.X + 230;
+    const int formW = grid_.rc.Width - 30;
+
+    // Advanced column: to the right of the path/key fields whenever the window
+    // is wide enough for both, otherwise stacked below them. advOrigin_ also
+    // anchors the heading that onPaint draws, so both places stay in sync.
+    const int advW = advLabelWidth();
+    const bool sideBySide =
+        grid_.rc.Width >= 820 && formW - 230 - 40 - advW >= 220;
+    int w = std::min(std::min(560, formW), formW - 230); // never past the right edge
+    if (sideBySide)
+        w = std::max(220, std::min(w, formW - 230 - 40 - advW));
+    const int advX = sideBySide ? editX + w + 40 : grid_.rc.X + 4;
+    const int advY = sideBySide ? grid_.rc.Y : grid_.rc.Y + (kFieldCount - 1) * 32 + 40;
+    advWidth_ = advW;
+
     // Field 0 (source drives) leaves room on its right for the pencil button.
     const int drivesW = std::max(120, w - 36);
     for (int i = 0; i < kFieldCount; ++i) {
-        if (!edits_[i]) continue;
+        if (!edits_[i] || i == kFieldFolderLevels) continue; // #12 is in Advanced
         MoveWindow(edits_[i], editX, grid_.rc.Y + i * 32, i == 0 ? drivesW : w, 26, TRUE);
     }
     for (auto& b : buttons_) {
         if (b.id == ID_EDIT_DRIVES)
             b.rc = gp::Rect(editX + drivesW + 6, grid_.rc.Y - 1, 30, 28);
     }
+
+    advOrigin_ = gp::Rect(advX, advY, 0, 0);
+    advFieldY_ = advY + 48;
+    if (edits_[kFieldFolderLevels])
+        MoveWindow(edits_[kFieldFolderLevels], advX + 182, advFieldY_, 56, 26, TRUE);
+    int y = advFieldY_ + 34;
+    const int avail = grid_.rc.X + grid_.rc.Width - advX - 4;
+    for (auto& c : checks_) {
+        if (c.id < ID_ADV_SPLIT_TITLES) continue; // toolbar checkboxes stay put
+        c.rc = gp::Rect(advX, y, std::min(advW, avail), 24);
+        y += 26;
+    }
+}
+
+// Width every Advanced checkbox row needs: the box plus the widest label,
+// measured with the same 12 px Segoe UI the widgets draw with. A fixed
+// 8 px-per-character estimate used to clip the longest labels.
+int MainWindow::advLabelWidth() {
+    static int cached = 0;
+    if (cached) return cached;
+    gp::Graphics g(hwnd_);
+    const gp::Font* f = makeFont(g, 12.0f, false);
+    for (const auto& c : checks_) {
+        if (c.id < ID_ADV_SPLIT_TITLES) continue;
+        gp::RectF box;
+        g.MeasureString(c.label.c_str(), static_cast<INT>(c.label.size()), f,
+                        gp::PointF(0.f, 0.f), &box);
+        cached = std::max(cached, static_cast<int>(std::ceil(box.Width)) + 36);
+    }
+    if (!cached) cached = 280; // no Advanced rows to measure: keep the old width
+    return cached;
 }
 
 void MainWindow::loadSettingsForm() {
@@ -500,8 +569,16 @@ void MainWindow::loadSettingsForm() {
     set(9, cfg.tmdbApiKey);
     set(10, std::to_wstring(cfg.maxPathLength));
     set(11, std::to_wstring(cfg.maxNameLength));
+    set(kFieldFolderLevels, std::to_wstring(cfg.matchFolderLevels));
     dryRun_ = cfg.dryRun;
     llmFallback_ = cfg.useLlmFallback;
+    splitTitles_ = cfg.matchSplitTitles;
+    folderSeries_ = cfg.matchFolderSeries;
+    rawTitleFirst_ = cfg.matchRawTitleFirst;
+    dupesSeries_ = cfg.dupesUseSeriesName;
+    folderSeasons_ = cfg.parseFolderSeasons;
+    removeEmptyDirs_ = cfg.removeEmptySourceDirs;
+    partialSeasons_ = cfg.organizePartialSeasons;
 }
 
 static std::vector<std::wstring> splitSemi(const std::wstring& s) {
@@ -542,12 +619,20 @@ void MainWindow::saveSettingsForm() {
     try {
         cfg.maxPathLength = std::max(0, std::stoi(get(10)));
         cfg.maxNameLength = std::max(0, std::stoi(get(11)));
+        cfg.matchFolderLevels = std::max(0, std::min(5, std::stoi(get(kFieldFolderLevels))));
     } catch (...) {
-        addLocalLog(3, L"Max path/name must be numbers.");
+        addLocalLog(3, L"Max path/name and folder levels must be numbers.");
         return;
     }
     cfg.dryRun = dryRun_;
     cfg.useLlmFallback = llmFallback_;
+    cfg.matchSplitTitles = splitTitles_;
+    cfg.matchFolderSeries = folderSeries_;
+    cfg.matchRawTitleFirst = rawTitleFirst_;
+    cfg.dupesUseSeriesName = dupesSeries_;
+    cfg.parseFolderSeasons = folderSeasons_;
+    cfg.removeEmptySourceDirs = removeEmptyDirs_;
+    cfg.organizePartialSeasons = partialSeasons_;
     bool ok = cfgMgr_.save(cfg, &err);
     if (ok) ok = cfgMgr_.saveSecrets(cfg, &err);
     addLocalLog(ok ? 1 : 3, ok ? L"Settings saved." : L"Could not save settings: " + err);

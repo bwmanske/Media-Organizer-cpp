@@ -422,6 +422,56 @@ Still open, with the measured impact:
     auditing is therefore impossible for movies; both jobs should log the
     id.
 
+## Re-measured on 0.2.3 (2026-12-06)
+
+The series-name defect (item 1) and the folder-name defect (item 3) are
+fixed in 0.2.3 by deriving the series name from the `Show - Episode`
+split and from the parent folders; item 9 (title edges / ` - vN`) and
+item 12 (`tmdb_id=` in the log) went with them. Full release notes and
+the before/after table are in `docs/history.md`; the headline numbers,
+same library, dry run, LLM fallback off:
+
+| | v0.2.2 | 0.2.3 |
+|---|---|---|
+| TVDB lookups for the library | 2,268 distinct names, 179 accepted (7.9%) | 360 lookups over 180 distinct names, 255 groups resolved (71%) |
+| of which resolved by a derived series name | 0 (not possible) | 70 |
+| `tv` wall time | 42 min | 5.6 min |
+| duplicate groups / copies | 26 / 26 | 381 / 404 (TV 278, movie 79, hash 24) |
+| TV rows flagged with a metadata failure | 3,089 | 2,982 |
+| TV rows resolved for planning | 3,950 | 4,123 |
+
+Two things this re-measurement added to the backlog:
+
+13. **A scan re-parse can destroy information.** The 0.2.3 change that
+    re-parses names on every scan, run with the LLM fallback switched
+    back off, re-parsed the 620 rows the fallback had resolved and left
+    481 of them `UNKNOWN`/`NONE` - files that used to organize went back
+    to the review queue. Fixed in the same release: `adoptReparse`
+    (`src/core/Jobs.cpp`) only accepts a re-parse that is at least as
+    informative as the stored one (known type -> episode numbers -> not
+    review-flagged -> year), pinned by `t_adopt_reparse`.
+14. **TheTVDB itself is now the binding constraint for TV**, not the
+    parser: of the 360 lookups on now-correct series names, 95 answered
+    with several candidates and 10 with nothing (`Ambiguous match for
+    'Hyperdimension Neptunia - The Animation'`, `No match for 'SoniAni
+    Super Sonico The Animation'`). The candidates are already stored in
+    the review context; a follow-up should try the alias/translation
+    names TVDB exposes (`/search/series?name=` plus the per-series alias
+    list, both already cached in `tvdb_cache`) and prefer a name that
+    matches a known alias over the file-name spelling. Also note the
+    same name is queried once per year value it appears under (12
+    `Hyperdimension Neptunia - The Animation` lookups in one pass): the
+    client cache is keyed on `(name, year)`, so a *year-less retry after
+    a no-result* would cut those requests - but a match found for one
+    year must never be reused for another (`Ben 10` is not `Ben 10 (2016)`).
+
+Item 7 is also largely addressed: names are re-parsed on every scan, so
+a parser improvement now reaches an existing inventory without
+`--refresh` (rows already through a plan/apply cycle still keep their
+parse). Item 10 is unchanged - `duplicates` still only considers
+`PARSED`/`PLANNED`/`UNKNOWN` rows, so the documented job order
+(`scan -> cleanup -> duplicates -> tv -> movies`) still matters.
+
 ## How to re-run this evaluation
 
 See the "Real-library dry run" section of `docs/tests.md` (process

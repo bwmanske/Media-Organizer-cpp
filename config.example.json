@@ -40,5 +40,15 @@
   "tv_episode_file_template": "{show} S{season:02d}E{episode:02d} - {episode_name}{ext}",
   "movie_dir_template": "{title} ({year})",
   "movie_file_template": "{title} ({year}){ext}",
-  "unknown_episode_name": "Unknown Episode"
+  "unknown_episode_name": "Unknown Episode",
+
+  "advanced": {
+    "_comment": "How the TV series name is worked out. TVDB only answers when asked with the series name, so for 'Show - Episode Title' files the series is taken before the ' - ', then from the folder chain; the raw file-name title is queried last. Every switch can also be written at the top level of this file.",
+    "split_titles": true,
+    "folder_series": true,
+    "folder_levels": 2,
+    "raw_title_first": false,
+    "dupes_use_series": true,
+    "parse_folder_seasons": true
+  }
 }

@@ -52,7 +52,7 @@ front ends share behavior exactly.
 | `Http` | minimal WinHTTP GET/POST with header/auth support |
 | `TvdbClient` / `TmdbClient` | TVDB v4 login/series/episode, TMDB search; both cache responses in SQLite |
 | `LlmClient` | OpenAI-compatible chat completions + `llm_cache` table |
-| `NameParse` | rule-based release-name parser (see deviations) |
+| `NameParse` | rule-based release-name parser plus the TV series-name derivation used for metadata lookups (see deviations and *Series-name derivation* below) |
 | `TextMatch` | title normalization/similarity used by TMDB matching and duplicate title grouping |
 | `PathSafety` | illegal-character sanitizing, template rendering, length shortening, long-path (`\\?\`) prefixing |
 | `FileOps` | safe move/copy with collision suffixes, quarantine, empty-dir removal |
@@ -66,16 +66,61 @@ handling and keeps non-ASCII file names safe on Windows ANSI boundaries.
 ### Scan: incremental behaviour
 
 `scan` walks the configured source drives and upserts one row per file.
-A row whose `file_size` and `file_mtime` are unchanged is skipped - no
-ffprobe, no hashing. Two consequences are worth knowing:
+A row whose `file_size` and `file_mtime` are unchanged is not probed or
+hashed again, but its **name is re-parsed on every scan**: that is pure
+string work, and it is how parser fixes and the LLM fallback reach an
+inventory of 9,478 rows without `--refresh`. Two guards matter:
 
-- A parser change is only picked up with `--refresh` (or `--cli scan
-  --refresh`), which re-probes everything.
-- The exception: when the LLM fallback is enabled, rows that never
-  parsed (`parse_source = NONE`, `media_type = UNKNOWN`, or confidence
-  < 0.5) are re-parsed from their cached probe data on the next plain
-  `scan`, so switching the fallback on is a cheap text pass rather than a
-  full re-probe.
+- `--refresh` (or `--cli scan --refresh`) re-probes everything, which is
+  still what a ffprobe/hash change needs.
+- Only rows in `SCANNED`, `PARSED` or `NEEDS_REVIEW` may be re-parsed.
+  Re-parsing a `PLANNED`/`MOVED`/`QUARANTINED` row would push a file that
+  already went through a plan/apply cycle back into the queue, so those
+  rows keep their recorded parse.
+- A re-parse may never *lose* what a row already knows
+  (`adoptReparse`, ranked by known type → episode numbers resolved → not
+  flagged for review → year present). Without that guard, switching the
+  LLM fallback back off re-parsed the 620 rows the fallback had resolved
+  and dropped 481 of them to `UNKNOWN`/`NONE` - files that used to
+  organize went back to the review queue. Pinned by
+  `t_adopt_reparse` in `tests/test_scoring.cpp`.
+
+### Series-name derivation
+
+The TV job asks TheTVDB for a *series*; a real file name is usually
+`Show - Episode Title`, an anime release name, or an episode title with
+the show only in the folder. Measured on the real library
+(`docs/engineEvaluation.md`), looking up the whole parsed title matched
+TVDB for 38 of 719 `Show - Episode` rows (5.3%) and for 0 of the 25 rows
+whose title ends in a scene `- vN` suffix, while 1,860 of the 3,089
+unmatched TV rows sat in a folder that states the series.
+
+`src/core/NameParse.cpp` therefore derives the query name:
+
+- `splitShowAndEpisode(title)` - `Futurama - The Series Has Landed` →
+  (`Futurama`, `The Series Has Landed`); `trimTitleEdges` first drops a
+  separator glued to the first token (`-And You Thought ...`, 134 rows)
+  and a trailing `- v3` version tag.
+- `folderHints(filePath, levels)` - parent directories are cleaned
+  (`Scrubs (2001) S02 E24` → series `Scrubs`, year 2001, season 2, 24
+  episodes); library layout words (`Unsorted`, `TV`, `Anime Series`) are
+  never treated as a series name.
+- `seriesNameCandidates(filePath, title, opt)` - the ordered guess list:
+  split title, then the nearest plausible folder, then the raw title
+  (raw first when `raw_title_first` is on). The order and both sources
+  are the `advanced` config switches, mirrored as Settings checkboxes;
+  `parse_folder_seasons` additionally fills a missing season/year from a
+  `Show (YYYY) S01 E12` directory, which is what turns `Episode 07 -
+  Title.mkv` into a parsed episode.
+
+`jobOrganizeTv` groups rows by `(first candidate, year)`, tries at most
+**4 distinct names per group** (a name that matches ends the loop) and
+reuses one `TvdbSeriesInfo` for every row in the group - different file
+names that resolve to the same show now share a lookup and end up in the
+same `(tvdb_id, season)` plan. `buildDuplicateGroups` keys TV rows on the
+same derived series name when `dupes_use_series` is on (26 TV groups
+before, 265 after on this library). Because the derivation is done at job
+time from `parsed_title` + path, no schema change or re-scan is needed.
 
 ### WinHTTP gotcha
 
@@ -117,11 +162,23 @@ sets `QUARANTINED` and records the reason (`Duplicate`, `File Corrupt`,
 
 ## GUI
 
-One top-level window, no child windows except the twelve Settings EDIT
+One top-level window, no child windows except the thirteen Settings EDIT
 controls (native, colored dark via `WM_CTLCOLOREDIT`). Everything else is
 custom-painted with GDI+ onto a memory DC (manual double buffering) and
 `BitBlt`ed in `WM_PAINT`, so there is no flicker and no control z-order
-problems. Widgets (`src/gui/Widgets.*`): tab strip, buttons, checkbox,
+problems. The Settings tab paints its field labels itself and lays the
+edits out from `layoutSettingsForm`; the **Advanced** column (the
+`advanced` config block, see *Series-name derivation*) is a second column
+to the right of the path/key fields, and drops below them when the client
+is narrower than 820 px or the fields would be squeezed under 220 px. Its
+width comes from `advLabelWidth()`, which measures the checkbox labels
+with the same 12 px Segoe UI the widgets draw with - a fixed
+8 px-per-character estimate clipped `Split 'Show - Episode' titles` at the
+minimum window size (`WM_GETMINMAXINFO` keeps the window at 900x560, so
+the stacked branch only matters if that minimum is ever lowered). The same
+`advOrigin_`/`advFieldY_`/`advWidth_` anchors are used by the paint pass
+and the layout pass so they cannot drift apart.
+Widgets (`src/gui/Widgets.*`): tab strip, buttons, checkbox,
 grid (fixed header, pixel scrollbar drag, column widths per field name),
 log view (word-wrapped, level colors), progress bar. The log view and
 progress bar persist at the bottom across tabs; each tab keeps its own

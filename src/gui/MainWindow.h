@@ -36,6 +36,10 @@ private:
         ID_APPLY, ID_OPEN_DATA, ID_REFRESH, ID_SAVE_SETTINGS, ID_TEST_LLM,
         ID_TEST_TVDB, ID_CANCEL, ID_DRYRUN, ID_REFRESH_ALL, ID_LLMFALLBACK,
         ID_EDIT_DRIVES,
+        // Settings > Advanced (the "advanced" block of config.json)
+        ID_ADV_SPLIT_TITLES, ID_ADV_FOLDER_SERIES, ID_ADV_RAW_FIRST,
+        ID_ADV_DUPES_SERIES, ID_ADV_FOLDER_SEASONS, ID_ADV_REMOVE_EMPTY,
+        ID_ADV_PARTIAL_SEASONS,
     };
 
     // --- message handlers -----------------------------------------------------
@@ -87,6 +91,14 @@ private:
     bool dryRun_ = true;
     bool llmFallback_ = true;
     bool refreshAll_ = false;
+    // Settings > Advanced
+    bool splitTitles_ = true;
+    bool folderSeries_ = true;
+    bool rawTitleFirst_ = false;
+    bool dupesSeries_ = true;
+    bool folderSeasons_ = true;
+    bool removeEmptyDirs_ = true;
+    bool partialSeasons_ = false;
     POINT mouse_{-1, -1};
     std::wstring lastJobMessage_;
     std::wstring lastJobScript_;
@@ -104,8 +116,14 @@ private:
     gp::Rect cancelRect_{0, 0, 0, 0};
 
     // settings form
-    static const int kFieldCount = 12;
+    static const int kFieldCount = 13;
+    static const int kFieldFolderLevels = 12; // lives in the Advanced column
     HWND edits_[kFieldCount] = {};
+    static const wchar_t* const* fieldLabels();
+    gp::Rect advOrigin_{0, 0, 0, 0}; // Advanced column anchor (Settings tab)
+    int advFieldY_ = 0;              // y of the folder-levels field
+    int advWidth_ = 280;             // Advanced column width, from advLabelWidth()
+    int advLabelWidth();             // widest Advanced checkbox label, in pixels
 };
 
 } // namespace mo

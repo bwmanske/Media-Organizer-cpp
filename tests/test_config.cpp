@@ -46,6 +46,9 @@ static void t_roundtrip() {
     cfg.minValidFileSize = 4096;
     cfg.junkNamePatterns.push_back(L"bonus");
     cfg.tvSeasonDirTemplate = L"{show} ({year}) S{season:02d}";
+    cfg.matchRawTitleFirst = true;
+    cfg.matchFolderLevels = 3;
+    cfg.matchFolderSeries = false;
     CHECK(mgr.save(cfg));
 
     const Config back = mgr.load();
@@ -57,6 +60,9 @@ static void t_roundtrip() {
     CHECK(back.minValidFileSize == 4096);
     CHECK(back.junkNamePatterns.size() == 8); // default 7 + "bonus"
     CHECK_W(back.tvSeasonDirTemplate, L"{show} ({year}) S{season:02d}");
+    CHECK(back.matchRawTitleFirst);
+    CHECK(back.matchFolderLevels == 3);
+    CHECK(!back.matchFolderSeries);
     CHECK_W(back.dbPath, tmp.wstring() + L"\\data\\media_inventory.db");
 
     // Secrets file is separate and gitignored.
@@ -91,8 +97,37 @@ static void t_broken_json() {
     fs::remove_all(tmp, ec);
 }
 
+static void t_advanced_section() {
+    BEGIN_TEST("config: advanced switches (nested + flat keys)");
+    const fs::path tmp = fs::temp_directory_path() / (L"mo_cfg3_" + nowReportStamp());
+    fs::create_directories(tmp);
+    {
+        std::ofstream(tmp / "config.json", std::ios::binary)
+            << R"({ "advanced": { "split_titles": false, "folder_levels": 4,)"
+               R"( "raw_title_first": true } })";
+        ConfigManager mgr(tmp.wstring());
+        const Config cfg = mgr.load();
+        CHECK(!cfg.matchSplitTitles);
+        CHECK(cfg.matchFolderSeries);          // untouched default
+        CHECK(cfg.matchFolderLevels == 4);
+        CHECK(cfg.matchRawTitleFirst);
+    }
+    {
+        // The same keys are accepted at the top level, for a hand-edited file.
+        std::ofstream(tmp / "config.json", std::ios::binary)
+            << R"({ "dupes_use_series": false, "parse_folder_seasons": false })";
+        ConfigManager mgr(tmp.wstring());
+        const Config cfg = mgr.load();
+        CHECK(!cfg.dupesUseSeriesName);
+        CHECK(!cfg.parseFolderSeasons);
+    }
+    std::error_code ec;
+    fs::remove_all(tmp, ec);
+}
+
 void tests_config() {
     t_defaults_and_finalize();
     t_roundtrip();
+    t_advanced_section();
     t_broken_json();
 }

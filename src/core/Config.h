@@ -29,6 +29,20 @@ struct Config {
     bool removeEmptySourceDirs = true;
     bool organizePartialSeasons = false;
 
+    // --- 2b. Advanced matching (Settings tab > "Advanced") -------------------
+    // How the TV job builds the series name it sends to TheTVDB, and how TV
+    // duplicates are grouped. Measured on the real library
+    // (docs/engineEvaluation.md): looking the whole parsed title up matched
+    // TVDB for only 38 of the 719 "Show - Episode Title" rows (5.3%), while
+    // 1,860 of the 3,089 unmatched TV rows (60.2%) sit in a folder that states
+    // the series name. All four switches are deterministic - no API or LLM.
+    bool matchSplitTitles = true;    // split "Show - Episode Title" at " - "
+    bool matchFolderSeries = true;   // also try parent-folder names as series
+    int matchFolderLevels = 2;       //   how many parent folders to consider
+    bool matchRawTitleFirst = false; // query the raw title before derived names
+    bool dupesUseSeriesName = true;  // group TV duplicates by series, not title
+    bool parseFolderSeasons = true;  // take a missing season from a season folder
+
     // --- 3. API credentials (resolved: env > config_local.json > empty) ----
     std::wstring tvdbApiKey;
     std::wstring tvdbPin;

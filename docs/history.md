@@ -1,5 +1,79 @@
 # Version History
 
+## 0.2.3 - 2026-12-06 (TV series names derived from titles and folders)
+
+The largest defect in `docs/engineEvaluation.md`: the TV job asked TheTVDB
+with the *whole parsed file-name title*, which is not a series name for
+the majority of a real library. Measured before the fix - only 38 of the
+719 `Show - Episode Title` rows (5.3%) and 2 of 134 rows whose title
+began with a stray `-` matched TVDB, 0 of the 25 rows ending in a scene
+`- vN` tag, and 1,860 of the 3,089 unmatched TV rows (60.2%) sat in a
+folder that states the series name.
+
+- **Series-name derivation** (`src/core/NameParse.h/.cpp`):
+  `splitShowAndEpisode` (title before the first ` - `), `folderHints`
+  (series/year/season/episode-count from parent directories such as
+  `Scrubs (2001) S02 E24`, with library layout folders like `Unsorted`
+  rejected) and `seriesNameCandidates` (ordered guess list: split title,
+  folder chain, raw title). `ruleParse` now also trims title edges
+  (`S01e01-And You Thought...` no longer yields `-And You Thought...`)
+  and cuts a trailing ` - v3` version tag, and `parseFilename` fills a
+  missing season/year from a season directory (`applyFolderSeasons`),
+  which resolves the `Episode 07 - Title.mkv`/`07 - Title.mkv` names.
+- **TV job** (`src/core/Jobs.cpp`): rows are grouped by
+  `(derived series name, year)` instead of raw title, each group is
+  queried with up to 4 distinct names (first match wins) and shares one
+  resolved series, so differently-named copies of the same show now
+  resolve once and land in one `(tvdb_id, season)` plan. Unmatched
+  groups record every name they tried in the review context
+  (`series_candidates`), and the log line names the query that won plus
+  a `(series name derived from '...')` note.
+- **Duplicates job**: TV rows are keyed on the derived series name
+  (`dupes_use_series`), which is what turns `Scrubs - My Golden Girl`
+  and `Scrubs S02E12` into one group.
+- **Scan**: unchanged files are now re-parsed on every scan (string work
+  only - no ffprobe/hash pass), so parser improvements reach an existing
+  inventory without `--refresh`; rows already `PLANNED`/`MOVED`/
+  `QUARANTINED` keep their recorded parse, and a re-parse may never
+  downgrade a row (`adoptReparse`): the first run of the always-re-parse
+  rule, with the LLM fallback off, threw away the 620 parses the fallback
+  had contributed and sent 481 files back to review.
+- **Settings tab > Advanced** (`src/gui/MainWindow.*`): the switches are
+  user-facing - `split_titles`, `folder_series`, `folder_levels` (edit
+  field), `raw_title_first`, `dupes_use_series`, `parse_folder_seasons`,
+  plus `remove_empty_source_dirs` and `organize_partial_seasons`, which
+  had no GUI exposure before. Config layer (`src/core/Config.*`) reads
+  and writes them in a nested `"advanced"` object, and also accepts the
+  same keys at the top level so hand-edited files keep working;
+  `config.example.json` and `specs/configuration.md` document the block.
+- Movie job logging: the `[TMDB] ... -> ...` line now carries `tmdb_id=`
+  like the TVDB line does.
+- New/updated unit tests for the split, the folder hints, the candidate
+  order and its switches, the title-edge/version scrub, the folder-season
+  parse, the `advanced` config round trip, the series-keyed duplicate
+  groups and the re-parse guard. Suite: 359 checks, 0 failures.
+- Real-library re-measurement (dry run, LLM fallback off, 9,478 rows on
+  `H:\Overflow\Video` + `Q:\Video`, DB seeded from the v0.2.2 end state;
+  job order `scan, duplicates, tv, movies, review`):
+
+  | job | v0.2.2 (see `docs/engineEvaluation.md`) | 0.2.3 |
+  |---|---|---|
+  | `scan` | kept the stored parse, never re-parsed | 4 s, 340 rows re-parsed by name |
+  | `duplicates` | 26 groups, 26 copies | 381 groups (TV 278, movie 79, hash 24), 404 copies |
+  | `tv` | 42 min, 2,268 distinct name queries, 179 accepted (7.9%) | 5.6 min, 180 distinct names over 360 lookups, 255 groups resolved (71%), 70 of them by a derived series name |
+  | `movies` | 10.4 min, 1,889 accepted | 7.9 min, 1,910 accepted, 2 with no result |
+
+  TV rows resolved for planning 3,950 -> 4,123, TV rows carrying a
+  metadata-failure review flag 3,089 -> 2,982, `Low-confidence parse`
+  125 -> 59 (the season-folder parse closed most of those). Plans: TV
+  3,125 moves, movies 1,891 moves, 404 duplicate copies; `actions_log`
+  stayed at 0 rows, so nothing moved. Considered counts differ between
+  passes because each job only takes rows still in `PARSED`/`PLANNED`.
+  What is left on the TV side is TheTVDB itself: out of 360 lookups on
+  now-correct series names, 95 answered with several candidates and 10
+  with nothing - tracked as a new backlog item in
+  `docs/engineEvaluation.md`.
+
 ## 0.2.2 - 2026-12-06 (TVDB series ids, live network probe, evaluation report)
 
 Found by the real-library metadata run (full measurements in

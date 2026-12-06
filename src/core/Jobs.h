@@ -5,6 +5,7 @@
 #include "core/Database.h"
 #include "core/Ffprobe.h"
 #include "core/Logger.h"
+#include "core/NameParse.h"
 #include "core/Reports.h"
 
 #include <atomic>
@@ -63,9 +64,15 @@ struct DupGroup {
     std::wstring key;
     std::vector<MediaFile> files;
 };
-std::vector<DupGroup> buildDuplicateGroups(const std::vector<MediaFile>& rows);
+std::vector<DupGroup> buildDuplicateGroups(const std::vector<MediaFile>& rows,
+                                          const Config& cfg);
 // true when a ranks strictly better (kept) than b: score desc, size desc, path asc.
 bool dupRankLess(const MediaFile& a, const MediaFile& b);
+
+// true when a freshly parsed name should replace what a row already stores.
+// A re-parse may never lose information (an LLM-resolved row must not fall
+// back to UNKNOWN just because the fallback was switched off).
+bool adoptReparse(const ParsedName& parsed, const MediaFile& row);
 
 // Quality score from probe metadata (config weights).
 double calculateQualityScore(const ProbeResult& meta, const Config& cfg);

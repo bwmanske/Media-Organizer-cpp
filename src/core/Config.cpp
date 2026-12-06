@@ -110,6 +110,19 @@ Config ConfigManager::load(std::wstring* errorOut) const {
         cfg.removeEmptySourceDirs   = getBool(j, "remove_empty_source_dirs", cfg.removeEmptySourceDirs);
         cfg.organizePartialSeasons  = getBool(j, "organize_partial_seasons", cfg.organizePartialSeasons);
 
+        // The switches below live in a nested "advanced" object; they are also
+        // read from the top level so a hand-edited config keeps working.
+        {
+            const json adv = (j.contains("advanced") && j.at("advanced").is_object())
+                                 ? j.at("advanced") : j;
+            cfg.matchSplitTitles   = getBool(adv, "split_titles", cfg.matchSplitTitles);
+            cfg.matchFolderSeries  = getBool(adv, "folder_series", cfg.matchFolderSeries);
+            cfg.matchFolderLevels  = static_cast<int>(getNum(adv, "folder_levels", cfg.matchFolderLevels));
+            cfg.matchRawTitleFirst = getBool(adv, "raw_title_first", cfg.matchRawTitleFirst);
+            cfg.dupesUseSeriesName = getBool(adv, "dupes_use_series", cfg.dupesUseSeriesName);
+            cfg.parseFolderSeasons = getBool(adv, "parse_folder_seasons", cfg.parseFolderSeasons);
+        }
+
         cfg.useLlmFallback   = getBool(j, "use_llm_fallback", cfg.useLlmFallback);
         cfg.llmBaseUrl       = getStr(j, "llm_base_url", cfg.llmBaseUrl);
         cfg.llmModel         = getStr(j, "llm_model", cfg.llmModel);
@@ -186,6 +199,15 @@ bool ConfigManager::save(const Config& cfg, std::wstring* errorOut) const {
     j["dry_run"]                    = cfg.dryRun;
     j["remove_empty_source_dirs"]   = cfg.removeEmptySourceDirs;
     j["organize_partial_seasons"]   = cfg.organizePartialSeasons;
+
+    j["advanced"] = {
+        { "split_titles",         cfg.matchSplitTitles },
+        { "folder_series",        cfg.matchFolderSeries },
+        { "folder_levels",        cfg.matchFolderLevels },
+        { "raw_title_first",      cfg.matchRawTitleFirst },
+        { "dupes_use_series",     cfg.dupesUseSeriesName },
+        { "parse_folder_seasons", cfg.parseFolderSeasons },
+    };
 
     j["use_llm_fallback"] = cfg.useLlmFallback;
     j["llm_base_url"]     = wideToJson(cfg.llmBaseUrl);

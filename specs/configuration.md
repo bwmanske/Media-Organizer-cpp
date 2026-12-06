@@ -89,7 +89,35 @@ shortened per §5). The season directory is also *parsed* with the regex
 `^(.+?)\s*\((\d{4})\)\s*S(\d{1,3})\s*E(\d{1,4})$` to re-identify
 already-organized files on later scans.
 
-## 8. LLM fallback
+## 8. Metadata lookup endpoints
+
+Not configurable: the TVDB v4 (`https://api4.thetvdb.com/v4`) and TMDB
+(`https://api.themoviedb.org/3`) endpoints are compiled into the clients.
+Only the credentials are configured — `TVDB_API_KEY`, `TVDB_PIN`,
+`TMDB_API_KEY` in `config_local.json` or the environment (§Layers above).
+
+## 9. Advanced: how the TV series name is worked out
+
+Keys live in the nested `"advanced"` object; the same names are also read at
+the top level, so a hand-edited file keeps working. Every one of them is a
+checkbox in the Settings tab.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `split_titles` | `true` | for `Show - Episode Title` names, the series guess is the part before the first ` - ` (the raw title matched TVDB for 38 of 719 such rows) |
+| `folder_series` | `true` | fall back to the parent folder names: `Show (YYYY) S01 E24` yields `Show` |
+| `folder_levels` | 2 | how many parent directories are consulted (0 = never, clamped to 0..5) |
+| `raw_title_first` | `false` | query the raw file-name title before the derived names |
+| `dupes_use_series` | `true` | group TV duplicates by derived series + S/E rather than raw title + S/E (26 TV groups → 265 with this on) |
+| `parse_folder_seasons` | `true` | take the season (and year) from a `Show (YYYY) S01 E24` directory, so episode-only names resolve |
+
+Order of series-name guesses: split title, then the nearest plausible folder
+(`Unsorted`, `TV`, `HDTV`, ... never count as a series), then the raw title —
+up to 4 distinct guesses per (series, year) group, deduplicated. The winning
+query and `tvdb_id=` are logged, and all guesses are recorded in the review
+context (`series_candidates`) when a group needs review.
+
+## 10. LLM fallback
 
 | Key | Default | Meaning |
 |---|---|---|
