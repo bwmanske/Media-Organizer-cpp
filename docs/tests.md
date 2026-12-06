@@ -115,8 +115,10 @@ Automation gotchas discovered (worth keeping in mind for re-runs):
 The engine was evaluated end-to-end in dry-run mode against the real
 library (9,478 video files on two external USB drives: `H:\Overflow\Video`
 and `Q:\Video`): `scan -> cleanup -> duplicates -> tv -> movies -> review`,
-first with the LLM fallback off, then with it on. Findings from that run are
-recorded under **0.2.1** in `docs/history.md`.
+first with the LLM fallback off, then with it on, then the metadata jobs on
+the fixed engine. Measurements and the defect backlog are in
+`docs/engineEvaluation.md`; the fixes they produced are recorded under
+**0.2.1** and **0.2.2** in `docs/history.md`.
 
 Automation notes for re-running it:
 
@@ -126,11 +128,22 @@ Automation notes for re-running it:
   in-proc and piping it into `Select-Object -First N` looks like a hang: the
   shell stops draining the pipe and the child blocks in `WriteFile`.
 - Trust `data\logs\<script>-<stamp>.log` over stdout; stdout only carries
-  progress lines and the final `DONE:`/`FAILED:` line.
+  progress lines and the final `DONE:`/`FAILED:` line, and stdout is written
+  in the console code page, so read the log **files** as UTF-8 before
+  judging any non-ASCII text in them.
 - Sanity-check probe throughput from the scan log cadence: a healthy scan
   logs several files per second (ffprobe itself is ~0.1-0.5s per file). If
   the log advances once per probe timeout, the probe plumbing is deadlocking
   or the disk is thrashing - that is how the ffprobe pipe deadlock surfaced.
 - Drive state can be diffed between runs by copying `data\media_inventory.db`
   aside and comparing `status` / `parse_source` / `review_reason`
-  breakdowns; nothing in dry-run mode touches the media files themselves.
+  breakdowns; nothing in dry-run mode touches the media files themselves
+  (`actions_log` stays empty).
+- Reading a dry-run metadata result: `tvdb_id`, `tmdb_id`, `official_name`
+  and `episode_name` stay NULL, because the engine only writes them when a
+  move is actually applied. Match rates have to come from
+  `status`/`review_reason` and the `[TVDB]`/`[TMDB]` lines in the job log,
+  and the intended actions from `data\reports\organize_*_plan_*.csv`.
+- `duplicates` only considers `PARSED`/`PLANNED`/`UNKNOWN` rows, so its
+  result depends on job order: running it after `tv`/`movies` on this
+  library dropped the population from 8,788 files to 5,938.

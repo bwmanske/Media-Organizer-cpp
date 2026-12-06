@@ -1,5 +1,39 @@
 # Version History
 
+## 0.2.2 - 2026-12-06 (TVDB series ids, live network probe, evaluation report)
+
+Found by the real-library metadata run (full measurements in
+`docs/engineEvaluation.md`):
+
+- **TVDB series ids were parsed as `0`** (`src/core/TvdbClient.cpp`).
+  TVDB v4 serialises ids as strings (`"tvdb_id": "73871"`,
+  `"id": "series-73871"`) and `lookupSeries` only accepted a JSON
+  number, so every matched series ended up with `tvdb_id = 0`:
+  `/series/0/extended` answers 404, so season counts, the
+  `(season, episode)` episode map and official episode names were all
+  empty, `tvdb_id = 0` was written to inventory rows, and the per-series
+  episode cache key collapsed to `(0, season)` for the whole run. Search
+  results are now parsed by `parseTvdbSearchResults()`, which takes the
+  id from `tvdb_id` or `id` as a number or a numeric string, and
+  candidates without a usable id are skipped instead of being cached.
+  Live check: `Futurama` now resolves to `id=73871` with 11 seasons and
+  164 episodes.
+- **New manual network probe** `tests/probe_network.cpp` (CMake target
+  `mo_probe_network`, `MO_BUILD_PROBE`, deliberately not registered with
+  CTest): exercises TVDB login + lookup, TMDB lookup and the LLM
+  endpoint against the live APIs. The TVDB check requires a usable
+  series id **and** a non-empty season/episode map - a name match alone
+  passed while the feature was broken, which is why the unit tests and
+  the first probe run both missed this defect.
+- **New unit tests** `tests/test_tvdb.cpp` pin the captured v4 payload
+  shape (string ids, numeric ids, `id` fallback, non-numeric ids,
+  missing fields). Suite: 296 checks, 0 failures.
+- `docs/engineEvaluation.md`: measured behaviour of the engine over the
+  real 9,478-file library in dry-run mode - parse accuracy with and
+  without the LLM fallback, title cleanliness, throughput, corrupt-file
+  verdicts, duplicate/junk counts, directory-structure findings and the
+  v0.2.2 defect backlog.
+
 ## 0.2.1 - 2026-12-06 (scan + network fixes from the real-library run)
 
 Two defects found while running the engine over ~9,500 real video files

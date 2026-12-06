@@ -1,0 +1,429 @@
+# Engine Evaluation on the Real Library
+
+Evaluation of the ported engine (v0.2.1 + v0.2.2) end-to-end against a
+real media library in **dry-run mode** - no media file was moved, copied
+or renamed (`actions_log` stayed empty for every run).
+
+## Method
+
+| | |
+|---|---|
+| Library | 9,478 video files: `H:\Overflow\Video` (8,487 files, 24 TB external USB HDD) and `Q:\Video` (1,101 files) |
+| Sequence | `scan` → `cleanup` → `duplicates` → `tv` → `movies` → `review`, run as `MediaOrganizer.exe --cli <job> --dry-run` |
+| Passes | 1. before the 0.2.1 fixes; 2. after the fixes, LLM fallback off; 3. re-parse with the LLM fallback on; 4. metadata jobs - aborted, this is where the TVDB id defect showed up; 5. metadata jobs on the 0.2.2 engine; 6. `duplicates` + `cleanup` again, to A/B the title scrub |
+| Measurement | `data\media_inventory.db` copied aside between passes and diffed on `status`, `parse_source`, `media_type`, `review_reason`, `parsed_title`, ids and cache tables; job logs read as UTF-8; the plan reports under `data\reports` |
+| Also measured | title cleanliness (encode markers surviving in `parsed_title`), scan/probe throughput, per-call LLM latency and yield, duplicate grouping before/after the scrub |
+
+Inventory snapshots: `baseline_nollm.db` (before), `evalA_nollm.db`
+(after 0.2.1, LLM off), `evalB_withllm.db` (after 0.2.1, LLM on),
+`evalC_partial_tvdbbug.db` (aborted metadata pass), `evalD_meta.db`
+(metadata jobs on the 0.2.2 engine), `evalE_dups.db` (duplicate re-run).
+
+## Inventory after each parse pass
+
+| metric | before 0.2.1 | 0.2.1, LLM off | 0.2.1, LLM on |
+|---|---|---|---|
+| total files | 9,478 | 9,478 | 9,478 |
+| `PARSED` | 8,788 | 8,852 | **9,322** |
+| `NEEDS_REVIEW` | 684 | 620 | **150** |
+| `SCANNED` (probe failed) | 6 | 6 | 6 |
+| `media_type` TV / MOVIE / UNKNOWN | 6,466 / 2,328 / 684 | 6,598 / 2,260 / 620 | 7,166 / 2,292 / 20 |
+| `parse_source` RULE / LLM / NONE | 8,794 / 0 / 684 | 8,858 / 0 / 620 | 8,858 / 620 / 0 |
+| rows with season **and** episode | - | 6,598 | 7,042 |
+| rows with a year | - | 6,411 | 6,861 |
+
+The parser work alone recovered 132 files that the `S01E21v2` scene version
+suffix had mis-typed (68 had been classed MOVIE, 64 UNKNOWN).
+
+Enabling the LLM fallback for the same 620 rows (re-parse only, no
+re-probe) cleared **470 of them** out of review - but read the accuracy
+analysis below before trusting those 470.
+
+## Title cleanliness
+
+Release naming left in the title is the single biggest cause of failed
+TVDB/TMDB lookups, because the lookup uses `parsed_title`.
+
+| metric | before 0.2.1 | 0.2.1, LLM off | 0.2.1, LLM on |
+|---|---|---|---|
+| titles still containing encode markers | 7,775 (82.0%) | **0 (0.0%)** | 0 (0.0%) |
+| average title length | 55.0 chars | **25.1 chars** | 24.6 chars |
+| distinct MOVIE titles | 2,319 | 2,157 | 2,185 |
+| most common trailing tokens | `H264-2B1C` (1,022), `x265-iVy` (882), `2xFLAC]` (164) | `Bonanza` (367), `VOSTFR` (302), `Kai` (256) | same |
+
+Independent confirmation against the live TMDB API on a 40-title sample
+of titles the scrub would change: **0/40 matched as stored, 33/40 matched
+after cutting at the first encode marker.**
+
+Residual tags still reach the title (`VOSTFR` 302, `MULTI` 497,
+audio tags such as `DD5.1` / `DDP2.0` / `LPCM`), and 134 titles still
+*start* with a separator (`-And You Thought There Is Never a Girl
+Online`), 25 still end in a scene version suffix (`- v2`, `- v3`), see
+the backlog.
+
+## Throughput
+
+| stage | before the fix | after the fix |
+|---|---|---|
+| ffprobe per file | 180 s (pipe deadlock: every probe timed out, files logged as `ffprobe error`) | 78 ms - 0.5 s |
+| full scan, 9,478 files | would have taken ~17 days | **23 min** (~5.1 files/s, cold USB HDD included) |
+| TVDB login | always failed silently (HTTP status 0) | works (verified with `mo_probe_network`) |
+| TVDB lookups, 7,039 rows (2,268 distinct queries) | job aborted | 42 min (0.36 s/row, 1,135 English series names cached) |
+| TMDB lookups, 2,283 rows (2,181 distinct queries) | "No match" for every title | 10.4 min (0.27 s/row) |
+| LLM call | never reached | ~14 s per request on the free model |
+| LLM re-parse pass (no `--refresh`) | not possible | skips ffprobe/hash entirely; 620 rows in 141 min |
+
+## Corrupt files
+
+Six files could not be probed and were labelled `File Corrupt`. Checked
+by hand with `ffprobe -v error -show_format` - the verdict is correct,
+they are not valid Matroska (exit 1, `EBML header parsing failed`,
+`Invalid data found when processing input`):
+
+| file | size | note |
+|---|---|---|
+| `Medalist ... -CRUCiBLE-1.mkv` | 4.4 MB | truncated copy; the 6.5 GB sibling in the same folder is the real file |
+| `Medalist ... -CRUCiBLE.mkv` | 6.5 GB | reports corrupt despite size |
+| `Cinderfella - 1960 .avi` | 878 MB | |
+| `Sing.A.Song.Of.Six.Pants.1947...3D.H-SBS...mkv` | 764 MB | |
+| `Woody.Woodpecker.2017...x265-iVy.mkv` | 3.8 GB | |
+| `Christmas.a.la.Mode.2019...WEB.h264-TBS .mkv` | 3.8 GB | |
+
+## Duplicate and junk detection
+
+`cleanup` (identical in every pass): 2 junk files (`desktop.ini`).
+
+`duplicates` was measured twice, which turns out to be a clean A/B of the
+title scrub (grouping is by title + year, or show + season + episode):
+
+| run | considered | groups | copies to quarantine |
+|---|---|---|---|
+| before 0.2.1 (titles still dirty) | 8,788 | 26 (24 `HASH`, 2 `MOVIE`, **0 `TV`**) | 26 |
+| 0.2.1/0.2.2, scrubbed titles | 5,938 | **366** (24 `HASH`, 77 `MOVIE`, 265 `TV`) | **388** |
+
+The second run sees 2,850 *fewer* files (the metadata pass had already
+moved 3,534 rows into review) and still finds **14x more duplicate
+copies**: with clean titles `12 Angry Men / 1957` on two different drives
+finally groups together, and 265 TV show/season/episode groups appear
+where before there were **none** - the `TV` grouping key is
+show+season+episode, so it cannot fire while the show name is polluted by
+the episode title or the release naming. The `HASH` groups are identical
+(24), i.e. the whole gain is title-based grouping.
+
+Two caveats: a `NEEDS_REVIEW` row is not considered, so a pass order of
+`scan -> duplicates -> tv -> movies` finds more than the reverse; and the
+`TV` groups key on the parsed show name, so the 44% TV title problem
+below also suppresses duplicate detection.
+
+## Directory-structure findings
+
+- Only **728 of 6,466** TV files sit in a folder that
+  `parseSeasonDirName` recognizes (`Show (2019) S01E24`). A further 887
+  fail only because of trailing noise (`Show (2025) S01 E13 (complete)`)
+  or empty year parens (`Dragon Ball Z Kai () S01 E`); 4,851 sit in
+  folders that are not season-shaped at all (`Q:\Video` root 1,370,
+  `Anime Series (unsorted)` 997, `MP4` 367, `extras` 107).
+- **667 of the 684 unparseable files sit in a folder whose name carries
+  the series name**, and 313 of those also carry an episode number in
+  the filename. The parse stage looks at the filename only (same as the
+  Python original, and the LLM prompt is built from the filename only),
+  so the information is available on disk but unused.
+- `llm_cache` is keyed by filename, not path. On this library that is
+  harmless (0 colliding names among the 684 needs-review files, 26
+  identical names library-wide, all of them duplicate copies), but it
+  is a real risk for a library with generic names such as `Episode 03 -
+  X.mkv` in many series folders.
+
+## LLM fallback: measured yield
+
+620 calls over the 620 rows the rules could not resolve. Wall time
+12:43 -> 15:04 (**141 min, ~13.6 s per request** on the free model); the
+whole 620 fit inside the 1,000 free requests/day quota.
+
+Outcome: 470 rows became `PARSED`, 150 stayed in review, `UNKNOWN` went
+from 620 to 20.
+
+**But a third of those "resolutions" are not the series.** Measured
+against the series name the parent folder already states (the ground
+truth the parser ignores):
+
+| bucket | rows | share |
+|---|---|---|
+| title taken from the filename **and** matches the folder | 334 | 53.9% |
+| title taken from the filename but it is the **episode** title, not the series | 257 | 41.5% |
+| series name recalled from the model, matches the folder | 9 | 1.5% |
+| series name recalled from the model, **contradicts** the folder | 20 | 3.2% |
+
+The last two buckets are the dangerous ones: 193 rows ended up `PARSED`
+with confidence >= 0.8 while their title contradicts the folder - e.g.
+`Episode 07 - I Thought If I Went to the Beach...` inside the folder
+"And you thought there is never a girl online (2016)" was labelled
+`The World God Only Knows` with confidence 0.9. Those rows then fail the
+TVDB lookup downstream, which is exactly what the metadata run shows:
+
+```
+[TVDB] No match for '2 5 Dimensional Seduction Cosplay Group Potential' (year=2024)
+[TVDB] No match for 'Loner Life in Another World Reunion' (year=2024)
+```
+
+Confidence is also not being used well: **120 of the 150 rows still in
+review have confidence >= 0.7**, all labelled `Low-confidence parse`,
+because they are really "high confidence but no season/episode".
+
+Cost/benefit on this library: the deterministic fix (read the series
+name from the parent folder, which 667 of the 684 files provide) would
+have resolved most of the 620 rows in milliseconds, correctly, with no
+API calls and no fabricated titles. A second symptom of the same
+fragmentation: distinct `MOVIE` titles went **up** from 2,157 to 2,185
+when the LLM ran, i.e. it names each file individually instead of
+collapsing a show onto one title.
+
+## Metadata jobs (TVDB / TMDB)
+
+### A fourth defect: every TVDB series id came back as 0
+
+The first post-fix `tv` run exposed a defect that the unit tests could
+not see and that made the TV feature useless (read the logs as UTF-8 -
+PowerShell's console code page turns the CJK names into `?`):
+
+```
+[TVDB] 'Love Live! School Idol Project' -> ラブライブ！ School idol project (2013) tvdb_id=0
+[TVDB] 'Lazarus' -> LAZARUS ラザロ (2025) tvdb_id=0
+```
+
+TVDB v4 serialises ids as **strings** (`"tvdb_id": "73871"`,
+`"id": "series-73871"`), but the client read the field only when it was
+a JSON number, so every matched series ended up with `tvdb_id = 0`:
+
+- `/series/0/extended` answers 404, so season counts, the episode map
+  and the official episode names are all empty - plans fall back to the
+  `unknown_episode_name` template;
+- `tvdb_id = 0` is written into the inventory rows;
+- the per-series episode cache key `(tvdb_id, season)` collapses to
+  `(0, season)`, i.e. one shared bucket for the whole run.
+
+In the partial run before it was stopped (408 lookups issued in ~2 min of
+work): 5 series "matched" - all with `tvdb_id=0` - and **749 rows were
+moved into review**: 375 `Ambiguous metadata match`, 374 `No metadata
+match`. No `tvdb_id`, no `official_name`, and both TVDB cache tables
+stayed empty. So the defect did not just fail to enrich the library, it
+actively degraded it, and the only way to recover was a re-scan.
+
+Fixed: ids are read from `tvdb_id` **or** `id`, as a number or a
+numeric string (the live payload is captured in `tests/test_tvdb.cpp`),
+and a candidate without a usable id is skipped rather than cached.
+Verified against the live API with the new probe:
+
+```
+PASS  TVDB lookup: matched 'Futurama' id=73871 seasons=11
+PASS  TMDB lookup: matched 'The Matrix' id=603
+PASS  LLM reachability: endpoint answered https://openrouter.ai/api/v1
+```
+
+Note the console rendering in that same line: non-ASCII official names
+print as `?` in PowerShell because `Logger` writes stdout in the system
+code page, but the log **files** are valid UTF-8 (verified byte-wise) and
+the database keeps the accents, so this is a display artifact, not an
+engine defect.
+
+### Match rates on the 0.2.2 engine (15:09 -> 16:02)
+
+Same library, LLM off, re-using the parse from pass 3 (config restored
+first, DB restored from `evalB_withllm.db`):
+
+| job | wall time | files considered | rows matched | rows queued | plan |
+|---|---|---|---|---|---|
+| `tv` | **42 min** (0.36 s/file) | 7,039 | 3,950 (56.1%) | 3,089 | 2,975 moves, 937 left in place, 1 dir rename |
+| `movies` | **10.4 min** (0.27 s/file) | 2,283 | 1,988 (87.1%) | 295 | 1,891 moves, 97 duplicate |
+| `review` | <1 s | - | - | - | 3,534 file queue |
+
+`matched` is derived from `status`/`review_reason`, because a dry run
+leaves `tvdb_id`, `tmdb_id`, `official_name` and `episode_name` NULL -
+they are written only when a move is applied, as in the Python original.
+The plan reports (`data\reports\organize_*_plan_*.csv/.json`) are the
+artifact to inspect; `actions_log` stayed at 0 rows in every pass,
+confirming nothing moved.
+
+Lookup level (the client caches per `(title, year)`, so log lines are one
+per distinct query):
+
+| | TV | movie |
+|---|---|---|
+| distinct queries | 2,268 | 2,181 |
+| accepted | **179 (7.9%)** | 1,889 (86.6%) |
+| ambiguous | 65 | 134 |
+| nothing found | 2,037 | 158 |
+| distinct ids resolved | 164 series | not logged |
+
+So TVDB resolves one title in eleven, while TMDB resolves six in seven.
+The difference is the query string, not the API: movie filenames carry
+the movie title, anime/TV filenames carry `Show - Episode Title`, and the
+series half of that is what TVDB would need.
+
+TV plan detail: 164 distinct series resolved (115 of them contribute
+moves), largest groups `Bonanza` 323 files, `Bewitched` 254,
+`Law & Order` 113. 83 seasons were reported
+`INCOMPLETE - left in place` (937 files) because `organize_partial_seasons`
+is off; 68 of them list a concrete gap, **1,001 missing episode slots**
+(e.g. `Bonanza S5 have=13 expected=34`, `Love Hina S1 have=17
+expected=24`). Movies: 1,870 distinct titles, all with a year.
+
+TVDB/TMDB caches after the run: 1,135 English series names/aliases,
+2,616 English episode names, 620 LLM answers. A second run of either job
+re-reads those instead of the network.
+
+Note on dry-run inspection: `tvdb_id`, `tmdb_id`, `official_name`,
+`episode_name` stay **NULL after a dry run** - they are only written when
+a move is applied (or when a file is already in the right place), exactly
+as in the Python original. The plan reports
+(`data\reports\organize_*_plan_*.csv/.json`) are the artifact to inspect;
+`actions_log` stayed at 0 rows for every pass, confirming nothing moved.
+
+Review reasons after both jobs: `No metadata match` 2,857,
+`Ambiguous metadata match` 527, `Low-confidence parse` 150.
+
+### Why 44% of the TV rows miss TVDB
+
+The lookups use `parsed_title` verbatim, and that string is usually not a
+series name. Measured outcome by title shape:
+
+| title shape | rows | matched TVDB |
+|---|---|---|
+| contains ` - ` (episode title fused in) | 719 | 38 (5.3%) |
+| starts with a leftover separator (`-Episode`) | 134 | 2 (1.5%) |
+| ends in ` - vN` | 25 | 0 |
+| everything else | 6,313 | 4,037 (63.9%) |
+
+So the 878 rows with a fused/leading episode title are almost a total
+loss, and they are 28.4% of the 3,089 TV misses. The rest is the library
+itself: the series name sits in the parent folder and the parser never
+reads it - 1,860 of the 3,089 unmatched rows (60.2%) sit in a folder that
+names the series, by folder shape:
+
+| folder shape of the unmatched rows | rows |
+|---|---|
+| `Show (YYYY) S01 E12` (loose season folder) | 1,565 |
+| `Show (YYYY) S01 E12` (strict season folder) | 398 |
+| `Show (YYYY)` | 68 |
+| catch-all (`extras`, `Anime Series (unsorted)`) | 44 |
+| other | 1,014 |
+
+Two examples, straight from the `tv` log:
+
+```
+dir   = And You Thought There Is Never a Girl Online! (2016) S01 E12
+title = -I Thought We Couldn't Play Net Games At School      -> No match
+dir   = 2.5 Dimensional Seduction (2024)
+title = 2 5 Dimensional Seduction Cosplay Group Potential    -> No match
+```
+
+Movies have the same weakness in milder form: 87.1% of the rows matched
+because movie filenames usually do carry the title, and the 295 misses
+are dominated by the residual tags in the backlog.
+
+LLM-sourced titles matched *better* than rule-sourced ones, which fits
+the diagnosis (the LLM often produces a bare title, at the cost of
+guessing it):
+
+| parse_source | TV match rate | movie match rate |
+|---|---|---|
+| RULE | 3,635 / 6,598 = 55.1% | 1,968 / 2,260 = 87.1% |
+| LLM | 442 / 568 = 77.8% | 29 / 32 = 90.6% |
+
+A wrong title costs review volume, not misfiled media: of the 185
+LLM-sourced files that did reach a plan entry, all 132 whose folder names
+a series agreed with the plan's show name - TVDB rejects the bad titles
+rather than filing them under the wrong show. (The rule parser had 25
+"contradictions" of 806, all of them apostrophe variants such as
+`An Adventurers Daily Grind` vs `An Adventurer's Daily Grind`.)
+
+For context, the pre-fix run is not a usable baseline for either job:
+`tv` aborted with `TheTVDB login failed:` (empty error, the HTTP status
+bug) and `movies` completed but matched **0 of 2,036 distinct titles**
+(2,043 `No match` lines) for the same reason.
+
+## Defects found and recommended follow-up (v0.2.2 backlog)
+
+Fixed in 0.2.1 (see `docs/history.md`): ffprobe pipe deadlock,
+`WinHttpQueryHeaders` status size, encode markers in titles,
+`S01E21v2`, doubled separators, re-parse without `--refresh`, and the
+TVDB v4 string-serialised series ids.
+
+Still open, with the measured impact:
+
+1. **`parsed_title` mixes the show name with the episode title** for the
+   `Show - Episode Title` pattern, and the TV job looks up that combined
+   string as a series: 719 of the 7,166 TV rows carry ` - ` and only 38
+   of them (5.3%) matched TVDB; of the 134 titles starting with a
+   leftover separator only 2 matched, and none of the 25 ending in
+   ` - vN` did - against 63.9% for the rest. Example: `[TVDB] No match
+   for '2 5 Dimensional Seduction Cosplay Group Potential'`. Those 878
+   rows are 28.4% of the TV misses. The Python original relied on
+   `guessit`, which returned the series and the episode name separately;
+   the rule parser does not, so the TV job cannot match any show whose
+   filename carries the episode name. Needs a separate series name (or a
+   lookup by longest folder/title prefix).
+2. **`review_reason` mislabels structurally incomplete parses** as
+   "Low-confidence parse": 120 of the 150 rows still in review after
+   the LLM pass had confidence >= 0.7. Split the reason into "low
+   confidence" vs "missing season/episode" / "missing year".
+3. **The parse stage ignores folder names.** 667 of the 684 files the
+   rules cannot parse sit in a folder that states the series name, and on
+   the metadata side **1,860 of the 3,089 unmatched TV rows (60.2%)** sit
+   in a folder carrying series + season (`And You Thought There Is Never
+   a Girl Online! (2016) S01 E12`); a looser folder classifier puts it at
+   2,031. Using the parent folder as a fallback series name, and putting
+   the folder chain into the LLM prompt, would fix most of both
+   populations deterministically.
+4. **Season-dir regex is too strict**: 887 more folders would be
+   recognized if trailing `(complete)` noise, empty `()` years and a
+   missing episode count were tolerated; `Bewitched Season 2 1080p h265`
+   style names are not handled at all.
+5. **More encode markers** should be cut: `VOSTFR` (302 titles),
+   `MULTI`/`MULTi` (497), and audio tags with decimal points (`DD5.1`,
+   `DDP2.0`, `LPCM 2.0`), which the marker table only matches in its
+   `dd5`/`ddp5` form.
+6. **`tv` aborts the whole job when TVDB login fails** instead of
+   queueing the affected rows for review, so one credential problem
+   costs an entire run.
+7. **`tv` and `movies` do not retry rows in review** for
+   `Unparseable filename` / `No metadata match`, which is correct for a
+   single pass but means a second pass after a parser improvement needs
+   an explicit re-scan.
+8. **`--cli` stdout uses the system code page** (`Logger::write` writes
+   the console line with `std::wcout`), so non-ASCII text prints as `?`
+   in PowerShell: `An Observation Log of My Fianc?e ... tvdb_id=463583`.
+   Cosmetic only - the log files are valid UTF-8 and the database keeps
+   the accents - but it makes CLI runs unreadable for anime/CJK titles.
+   Setting the console output code page to UTF-8 (or using
+   `WriteConsoleW`) in `--cli` mode would fix it.
+9. **Titles keep leading separators and trailing version suffixes**:
+   134 titles begin with a separator (`-And You Thought There Is Never a
+   Girl Online`, from `S01e01-And You Thought...`) and 25 still end in a
+   scene version suffix (` - v3`). Both are looked up verbatim:
+   `[TVDB] No match for '-I Thought If I Went To The Beach I Would
+   Become A Normie'`. The 0.2.1 separator fix collapsed doubled
+   separators but never trims the leading or trailing edge.
+10. **`duplicates` skips `NEEDS_REVIEW` rows**, so job order changes the
+    answer: run after `tv`/`movies` it saw 5,938 files instead of 8,788
+    and could not group the 3,534 queued files at all, even though those
+    are where the duplicates hide (bad names are usually copied under two
+    different names). Document `scan -> cleanup -> duplicates -> tv ->
+    movies`, or group review rows too.
+11. **A season with no TVDB episode count counts as incomplete.**
+    `complete = expected.has_value() && missing.empty()`
+    (`Jobs::organizeTv`, inherited from `organize_tv.py:472`), so with
+    `organize_partial_seasons=false` those files are silently left in
+    place: 15 of the 83 `INCOMPLETE - left in place` seasons had no
+    expected count at all. They need a third state ("unknown"), not
+    "incomplete".
+12. **`movies` logs a resolved lookup without its id**: `[TMDB] 'Casper'
+    -> Casper (1995)`, while `tv` logs `... tvdb_id=73871`. Log-level id
+    auditing is therefore impossible for movies; both jobs should log the
+    id.
+
+## How to re-run this evaluation
+
+See the "Real-library dry run" section of `docs/tests.md` (process
+launch pattern, log locations, throughput sanity checks) and the
+`mo_probe_network` target for the network preflight.

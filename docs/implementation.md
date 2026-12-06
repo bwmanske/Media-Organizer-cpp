@@ -7,7 +7,8 @@ CMakeLists.txt          CMake >= 3.16, C++17, MSVC on Windows
 src/core/               mo_core static library: all portable logic, no GUI
 src/gui/                Win32 + GDI+ interface (MainWindow, Widgets, Theme, JobRunner)
 src/main.cpp            wWinMain: GUI startup, --cli mode, GDI+ init/shutdown
-tests/                  mo_tests console executable (CTest)
+tests/                  mo_tests console executable (CTest) + probe_network.cpp
+                        (mo_probe_network: manual live-endpoint check, not in CTest)
 third_party/sqlite3/    SQLite amalgamation (compiled into mo_core)
 third_party/nlohmann/   nlohmann/json single header
 Starter Files/          original Python scripts (behavioral reference only)
@@ -84,6 +85,21 @@ requires a 2xx status that single mistake disables TVDB login, TMDB
 matching and LLM reachability at once. `statusSize` must be initialised
 to `sizeof(status)`; the unit tests cannot see this, so the regression
 test is the live-endpoint probe described in `docs/tests.md`.
+
+### TVDB v4 payload gotcha
+
+The v4 `/search` payload serialises ids as **strings**: `"tvdb_id":
+"73871"` and `"id": "series-73871"` (`objectID`/`id` are the Algolia
+record keys). Reading `tvdb_id` only when it is a JSON number left every
+matched series with `tvdb_id = 0` while the name match still looked
+correct in the logs. Consequence: `/series/0/extended` is a 404, so
+season counts, the `(season, episode) -> episode` map and official
+episode names were all empty, `tvdb_id = 0` was written to inventory
+rows, and the per-series episode cache key collapsed to `(0, season)`.
+Ids are therefore read from `tvdb_id` **or** `id`, accepting a number or
+a numeric string (`parseTvdbSearchResults`, pinned by
+`tests/test_tvdb.cpp` against a captured live payload), and a candidate
+without a usable id is skipped rather than matched.
 
 ## Status lifecycle (database)
 
