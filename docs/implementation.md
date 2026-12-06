@@ -46,7 +46,7 @@ front ends share behavior exactly.
 | `common` | UTF-8 ↔ UTF-16 conversion, exe directory, timestamp stamps |
 | `Config` | `config.json` + `config_local.json` load/save; env-var secrets |
 | `Database` | SQLite wrapper, schema, upserts, caches, actions log |
-| `Ffprobe` | `ffprobe -print_format json` subprocess + stream parsing |
+| `Ffprobe` | `ffprobe -print_format json` subprocess + stream parsing; stdout is drained on a helper thread while the process is awaited, because a multi-stream probe JSON (30-100 KB) overflows the default pipe buffer and would otherwise deadlock until the timeout |
 | `Hashing` | SHA-256 over files (hand-written, no OpenSSL) |
 | `Http` | minimal WinHTTP GET/POST with header/auth support |
 | `TvdbClient` / `TmdbClient` | TVDB v4 login/series/episode, TMDB search; both cache responses in SQLite |
@@ -61,6 +61,29 @@ front ends share behavior exactly.
 Paths in C++ are UTF-16 (`std::wstring`) end to end; JSON, HTTP payloads
 and the database use UTF-8. This mirrors the Python original's Unicode
 handling and keeps non-ASCII file names safe on Windows ANSI boundaries.
+
+### Scan: incremental behaviour
+
+`scan` walks the configured source drives and upserts one row per file.
+A row whose `file_size` and `file_mtime` are unchanged is skipped - no
+ffprobe, no hashing. Two consequences are worth knowing:
+
+- A parser change is only picked up with `--refresh` (or `--cli scan
+  --refresh`), which re-probes everything.
+- The exception: when the LLM fallback is enabled, rows that never
+  parsed (`parse_source = NONE`, `media_type = UNKNOWN`, or confidence
+  < 0.5) are re-parsed from their cached probe data on the next plain
+  `scan`, so switching the fallback on is a cheap text pass rather than a
+  full re-probe.
+
+### WinHTTP gotcha
+
+`WinHttpQueryHeaders` takes its buffer size *by value* on input. Passing
+`0` makes the status-code query fail, and because `HttpResponse::ok()`
+requires a 2xx status that single mistake disables TVDB login, TMDB
+matching and LLM reachability at once. `statusSize` must be initialised
+to `sizeof(status)`; the unit tests cannot see this, so the regression
+test is the live-endpoint probe described in `docs/tests.md`.
 
 ## Status lifecycle (database)
 

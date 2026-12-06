@@ -91,6 +91,55 @@ static std::wstring probeContextJson(const ProbeResult& meta) {
 // ---------------------------------------------------------------------------
 // Scan inventory (scan_inventory.py)
 // ---------------------------------------------------------------------------
+
+// True when the stored parse is unusable, so re-parsing under a stronger
+// pipeline (an LLM that has just been switched on) is worth the time.
+static bool parseIsStale(const MediaFile& f) {
+    return f.mediaType == L"UNKNOWN" || f.parseSource == L"NONE" ||
+           f.parseConfidence < 0.5;
+}
+
+// Re-run only the name-parsing stage for a row that already has probe data.
+// Turning on the LLM fallback must not force a full ffprobe re-scan.
+static bool reparseExisting(Database& db, Logger& log, const Config& cfg,
+                            LlmClient* llm, const MediaFile& f) {
+    const ParsedName parsed = parseFilename(db, llm, f.filePath, cfg);
+    if (parsed.mediaType == f.mediaType && parsed.title == f.parsedTitle &&
+        parsed.season == f.season && parsed.episode == f.episode &&
+        parsed.year == f.year && !parseIsStale(f))
+        return false; // nothing learned - keep the row as it was
+
+    const std::wstring statusStr =
+        parsed.needsReview ? std::wstring(status::NEEDS_REVIEW)
+                           : std::wstring(status::PARSED);
+    const std::wstring reason =
+        parsed.needsReview
+            ? (parsed.source == L"NONE" ? L"Unparseable filename"
+                                        : L"Low-confidence parse")
+            : std::wstring();
+    std::vector<std::pair<std::string, SqlValue>> fields = {
+        { "media_type",       SqlValue::fromStr(parsed.mediaType) },
+        { "parsed_title",     SqlValue::fromStr(parsed.title) },
+        { "season",           SqlValue::fromOptInt(parsed.season) },
+        { "episode",          SqlValue::fromOptInt(parsed.episode) },
+        { "year",             SqlValue::fromOptInt(parsed.year) },
+        { "parse_source",     SqlValue::fromStr(parsed.source) },
+        { "parse_confidence", SqlValue::of(parsed.confidence) },
+        { "status",           SqlValue::of(statusStr) },
+        { "review_reason",    SqlValue::fromStr(reason) },
+    };
+    if (!parsed.needsReview)
+        fields.emplace_back("target_path", SqlValue::null()); // drop review context
+    db.updateFile(f.id, fields);
+
+    log.info(L"[SCAN] RE-PARSED: " + f.filePath + L" (type=" + parsed.mediaType +
+             L", title='" + parsed.title + L"'" +
+             (parsed.season ? L", S" + std::to_wstring(*parsed.season) : L"") +
+             (parsed.episode ? L"E" + std::to_wstring(*parsed.episode) : L"") +
+             L", source=" + (parsed.source.empty() ? L"NONE" : parsed.source) + L")");
+    return true;
+}
+
 JobOutcome jobScanInventory(JobContext& ctx, bool refreshAll) {
     const Config& cfg = ctx.cfg;
     Database& db = *ctx.db;
@@ -110,7 +159,7 @@ JobOutcome jobScanInventory(JobContext& ctx, bool refreshAll) {
     }
 
     ctx.plan.columns = { L"path", L"media_type", L"status", L"title" };
-    int scanned = 0, skipped = 0;
+    int scanned = 0, skipped = 0, reparsed = 0;
 
     for (const auto& rootDir : cfg.sourceDrives) {
         if (!isDirectory(rootDir)) {
@@ -165,7 +214,15 @@ JobOutcome jobScanInventory(JobContext& ctx, bool refreshAll) {
 
             if (existing && !refreshAll && existing->fileSize == size &&
                 std::fabs((existing->fileMtime ? existing->fileMtime : 0.0) - mtime) < 1.0) {
-                ++skipped;
+                // Unchanged file: normally skipped. But a row that never
+                // parsed becomes worth another look when the LLM fallback has
+                // since been enabled - re-parse it without spending another
+                // ffprobe/hash pass on it.
+                if (llm && llm->available() && parseIsStale(*existing) &&
+                    reparseExisting(db, log, cfg, llm.get(), *existing))
+                    ++reparsed;
+                else
+                    ++skipped;
                 return true;
             }
 
@@ -251,6 +308,7 @@ JobOutcome jobScanInventory(JobContext& ctx, bool refreshAll) {
         ctx.stats.emplace_back(key, count);
     const long long total = db.countFiles();
     ctx.summary = L"Scan complete: " + std::to_wstring(scanned) + L" processed, " +
+                  std::to_wstring(reparsed) + L" re-parsed, " +
                   std::to_wstring(skipped) + L" skipped (unchanged), " +
                   std::to_wstring(total) + L" total in inventory.";
     log.info(ctx.summary);

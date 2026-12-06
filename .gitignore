@@ -26,3 +26,6 @@ Starter Files/config_local.py
 # Python starter scripts keep their own history; do not commit their caches
 __pycache__/
 *.pyc
+
+# Agent/tooling scratch state
+.codemem/

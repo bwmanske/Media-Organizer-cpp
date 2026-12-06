@@ -64,7 +64,7 @@ queue) lives next to the executable and is git-ignored.
 - `docs/userGuide.md` — how to use it
 - `docs/implementation.md` — architecture and build internals
 - `docs/tests.md` — test suite
-- `docs/history.md` — version history (current: **0.1**)
+- `docs/history.md` — version history (current: **0.2.1**)
 - `specs/` — platform-independent specifications (porting target)
 
 ## Repository layout

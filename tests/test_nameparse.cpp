@@ -44,6 +44,41 @@ static void t_movie_patterns() {
     CHECK(p.year == 2011);
 }
 
+static void t_release_scrub() {
+    BEGIN_TEST("rule parse: release-naming scrub");
+    // Release cruft must not stay in the title: it is what makes TVDB/TMDB
+    // lookups miss on a real library.
+    auto p = ruleParse(L"The.Last.Boy.Scout.1991.1080p.BluRay.x264-CiNEFiLE.mkv");
+    CHECK_W(p.mediaType, L"MOVIE");
+    CHECK(p.year == 1991);
+    CHECK_W(p.title, L"The Last Boy Scout");
+
+    p = ruleParse(L"Mischief.1985.1080p.AMZN.WEBRip.DD5.1.x264-EVO.mkv");
+    CHECK_W(p.title, L"Mischief");
+
+    p = ruleParse(L"2.5.Dimensional.Seduction.2024.S01E09.BDRip-1080p.x265.FLAC.EAC3.Dual.Audio-Freehold.mkv");
+    CHECK(p.season == 1 && p.episode == 9);
+    CHECK_W(p.title, L"2 5 Dimensional Seduction");
+
+    // Mid-title bracket blocks are encode flags, not part of the title.
+    p = ruleParse(L"Chained Soldier (2024) - S01E11v2 - Death Match Aoba Excite [Bluray-1080p][Opus 2.0][Dual Audio].mkv");
+    CHECK_W(p.mediaType, L"TV");
+    CHECK(p.season == 1 && p.episode == 11); // 'v2' suffix must not break SxxExx
+    CHECK_W(p.title, L"Chained Soldier - Death Match Aoba Excite");
+
+    p = ruleParse(L"Kaguya-sama Love Is War - S03E12v2 [BD 1080p HEVC 10bit FLAC] [Dual-Audio].mkv");
+    CHECK_W(p.mediaType, L"TV");
+    CHECK(p.season == 3 && p.episode == 12);
+
+    // Real titles survive: only encode noise is cut away.
+    p = ruleParse(L"300 (2006).mkv");
+    CHECK_W(p.title, L"300");
+    p = ruleParse(L"Reservoir Dogs 1992.mkv");
+    CHECK_W(p.title, L"Reservoir Dogs");
+    p = ruleParse(L"A Knight Alone 2014.mkv");
+    CHECK_W(p.title, L"A Knight Alone");
+}
+
 static void t_unresolved() {
     BEGIN_TEST("rule parse: unresolved inputs");
     auto p = ruleParse(L"some random video file.mkv");
@@ -86,6 +121,7 @@ static void t_cache_json() {
 void tests_nameparse() {
     t_tv_patterns();
     t_movie_patterns();
+    t_release_scrub();
     t_unresolved();
     t_cache_json();
 }

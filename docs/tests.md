@@ -8,7 +8,7 @@ build\Debug\mo_tests.exe        # prints "<n> checks, <failures> failures"
 ctest --test-dir build -C Debug # runs the same binary as test "unit_tests"
 ```
 
-Current status: **263 checks, 0 failures**.
+Current status: **277 checks, 0 failures**.
 
 The suite is a tiny dependency-free harness (`tests/harness.h`:
 `CHECK`, `CHECK_EQ`, counters) driven from `tests/test_main.cpp`. No
@@ -21,7 +21,7 @@ tests cover pure logic plus a temp-directory-backed SQLite/file layer.
 |---|---|
 | `test_util.cpp` | UTF-8 ↔ UTF-16 round-trips, string helpers, stamps |
 | `test_textmatch.cpp` | title normalization, similarity thresholds, the documented containment rule (`Breaking Bad` vs `Breaking` matches) |
-| `test_nameparse.cpp` | rule-based parser: `SxxExx` variants, year detection, delimiter cleanup, season-dir regex `^(.+?)\s*\((\d{4})\)\s*S(\d{1,3})\s*E(\d{1,4})$`, ambiguous names → needs-review |
+| `test_nameparse.cpp` | rule-based parser: `SxxExx` variants (incl. scene version suffixes such as `S01E21v2`), year detection, delimiter cleanup, release-naming scrub (encode markers such as `1080p`, `WEB-DL`, `[Bluray-1080p]` are cut from the title), season-dir regex `^(.+?)\s*\((\d{4})\)\s*S(\d{1,3})\s*E(\d{1,4})$`, ambiguous names → needs-review |
 | `test_path.cpp` | sanitizing illegal characters, template rendering, `shortenName` (incl. `keep_extension`), long-path `\\?\` prefix trigger at `min(260, max_path_length)` |
 | `test_hash.cpp` | SHA-256 against canonical vectors: `"abc"`, the 56-byte two-block boundary case (`248d6a61…06c1`), 1,000,000 × `a` (`cdc76e5c…12cd0`) — cross-verified with `Get-FileHash`/`certutil` — plus small-file streaming edge cases |
 | `test_db.cpp` | schema init, upserts, status updates, cache tables, actions log |
@@ -71,3 +71,28 @@ Automation gotchas discovered (worth keeping in mind for re-runs):
   unreliable; verify state visually via screenshots.
 - The dialog EDIT positions its caret at 0 after `SetWindowTextW`;
   select-all with real Shift+Ctrl+End key events before typing.
+
+## Real-library dry run (manual/scripted)
+
+The engine was evaluated end-to-end in dry-run mode against the real
+library (9,478 video files on two external USB drives: `H:\Overflow\Video`
+and `Q:\Video`): `scan -> cleanup -> duplicates -> tv -> movies -> review`,
+first with the LLM fallback off, then with it on. Findings from that run are
+recorded under **0.2.1** in `docs/history.md`.
+
+Automation notes for re-running it:
+
+- Launch each `--cli` job as its own process:
+  `Start-Process -FilePath MediaOrganizer.exe -ArgumentList '--cli','scan','--dry-run'`
+  `-WindowStyle Hidden -RedirectStandardOutput ... -Wait`. Invoking the exe
+  in-proc and piping it into `Select-Object -First N` looks like a hang: the
+  shell stops draining the pipe and the child blocks in `WriteFile`.
+- Trust `data\logs\<script>-<stamp>.log` over stdout; stdout only carries
+  progress lines and the final `DONE:`/`FAILED:` line.
+- Sanity-check probe throughput from the scan log cadence: a healthy scan
+  logs several files per second (ffprobe itself is ~0.1-0.5s per file). If
+  the log advances once per probe timeout, the probe plumbing is deadlocking
+  or the disk is thrashing - that is how the ffprobe pipe deadlock surfaced.
+- Drive state can be diffed between runs by copying `data\media_inventory.db`
+  aside and comparing `status` / `parse_source` / `review_reason`
+  breakdowns; nothing in dry-run mode touches the media files themselves.

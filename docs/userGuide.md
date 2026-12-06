@@ -27,6 +27,10 @@ Without a TVDB key the TV job fails with a clear log line; without TMDB
 the movie job still runs but unmatched files go to the review queue;
 without an LLM key the fallback parser is simply skipped.
 
+Turning the LLM fallback on does not require a full re-scan: the next
+**Scan Inventory** pass re-parses the entries that never parsed
+(reusing their stored probe data) and leaves everything else alone.
+
 ## Using the GUI
 
 Start `MediaOrganizer.exe`. The tab strip picks a tab; each tab shows
@@ -37,7 +41,7 @@ global and persists immediately.
 | Tab | Purpose |
 |---|---|
 | Dashboard | inventory summary counts by type/status; **Refresh** re-reads the database |
-| Inventory | **Scan Inventory** crawls source drives (probe + parse); grid lists every file |
+| Inventory | **Scan Inventory** crawls source drives (probe + parse); files unchanged since the last scan are skipped; grid lists every file |
 | Cleanup | finds junk (`.tmp`, samples, `thumbs.db`, tiny files, fake extensions); grid lists each hit + reason |
 | Duplicates | hashes files, groups exact duplicates and same-title/season/episode candidates; shows which copy is kept and why |
 | TV | plans (and optionally applies) renames of parsed TV episodes using TVDB |

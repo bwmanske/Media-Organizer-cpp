@@ -1,5 +1,47 @@
 # Version History
 
+## 0.2.1 - 2026-12-06 (scan + network fixes from the real-library run)
+
+Two defects found while running the engine over ~9,500 real video files
+(`H:\Overflow\Video`, `Q:\Video`); both made whole features look dead:
+
+- **ffprobe pipe deadlock** (`src/core/Ffprobe.cpp`): the probe waited for
+  ffprobe to exit *before* draining its stdout pipe. ffprobe's JSON for a
+  multi-stream file is 30-100 KB but the anonymous pipe buffer is ~8 KB, so
+  ffprobe blocked on write and the app blocked in `WaitForSingleObject` -
+  every probe burned the full 180 s timeout and was logged as
+  `ffprobe error` (measured: 1 file / 180 s vs 78 ms). The pipe is now
+  drained on a helper thread while the process is awaited, with a 1 MB
+  buffer requested as a second margin. Throughput: ~5 files/s, 9,478 files
+  scanned in ~22 min.
+- **`WinHttpQueryHeaders` buffer size** (`src/core/Http.cpp`): the size
+  argument was passed in as `0`, so the status-code query always failed and
+  `HttpResponse::status` stayed `0` on *successful* responses. Because
+  `ok()` requires 2xx, this broke every network feature at once: TVDB login
+  aborted with an empty error message, all 1,439 TMDB movie lookups reported
+  "No match", and `LlmClient::available()` judged the LLM unreachable (so
+  the fallback silently never ran). `statusSize` is now initialised to
+  `sizeof(status)` and a failed query surfaces as a transport error.
+
+Name parsing (measured on the real library: 93% of movie titles still carried
+release naming, and TMDB matched 0/40 raw titles versus 33/40 after cutting):
+
+- Titles are now **cut at the first encode marker** - a bracket block
+  (`[Bluray-1080p]`, `[Opus 2.0]`), a resolution (`1080p`), a codec
+  (`x265`, `H.264`), a source (`WEB-DL`, `BluRay`, `REMUX`) or an audio
+  format (`DD5.1`, `EAC3`, `FLAC`) - instead of only trimming tags from the
+  end, so `The.Last.Boy.Scout.1991.1080p.BluRay.x264-CiNEFiLE` yields
+  "The Last Boy Scout".
+- Scene/anime **`S01E21v2` version suffixes** no longer break the `SxxExx`
+  match (132 files in this library were mistyped because of it: 68 as MOVIE,
+  64 as unparseable).
+- Doubled separators left by removing year/`SxxExx` tokens are collapsed
+  ("Show - - Episode Title" -> "Show - Episode Title").
+- **Enabling the LLM fallback no longer requires `--refresh`.** `scan`
+  re-parses rows that never parsed (`parse_source = NONE` or confidence
+  < 0.5) using the cached probe data, so turning the fallback on is a cheap
+  re-parse pass instead of a full ffprobe re-scan.
+
 ## 0.2 - 2026-12-06 (source drives editor)
 
 Settings tab:

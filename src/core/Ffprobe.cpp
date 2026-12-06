@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <set>
+#include <thread>
 
 namespace mo {
 
@@ -30,8 +31,9 @@ bool ffprobeAvailable() {
     return !findOnPath(L"ffprobe").empty();
 }
 
-// Reads a whole handle until EOF (assumes the process has produced output;
-// caller guarantees the process exited).
+// Reads a whole handle until EOF. Safe to call from a helper thread while the
+// producing process is still running: it returns as soon as the write end of
+// the pipe closes (process exit, or the parent closing its duplicate).
 static std::string readHandle(HANDLE h) {
     std::string out;
     char buf[16384];
@@ -59,7 +61,10 @@ ProbeResult ffprobeInspect(const std::wstring& path, int timeoutSeconds) {
     sa.bInheritHandle = TRUE;
 
     HANDLE readPipe = nullptr, writePipe = nullptr;
-    if (!CreatePipe(&readPipe, &writePipe, &sa, 0)) {
+    // Ask for a generous buffer, but never rely on it: the JSON for a file
+    // with many streams routinely exceeds the 8KB default, which is why the
+    // pipe must be drained concurrently with the wait (see below).
+    if (!CreatePipe(&readPipe, &writePipe, &sa, 1u << 20)) {
         bad.error = L"CreatePipe failed";
         return bad;
     }
@@ -75,7 +80,6 @@ ProbeResult ffprobeInspect(const std::wstring& path, int timeoutSeconds) {
 
     PROCESS_INFORMATION pi{};
     std::wstring mutableCmd = cmd; // CreateProcessW may modify
-    std::string stdoutText;
     bool started = CreateProcessW(nullptr, mutableCmd.data(), nullptr, nullptr,
                                   TRUE, CREATE_NO_WINDOW, nullptr, nullptr,
                                   &si, &pi);
@@ -87,18 +91,26 @@ ProbeResult ffprobeInspect(const std::wstring& path, int timeoutSeconds) {
         return bad;
     }
 
+    // Drain the pipe on a helper thread. ffprobe's JSON for a multi-stream
+    // file is routinely 30-100KB, far past the anonymous-pipe capacity, so
+    // waiting for the process first would deadlock: ffprobe blocks writing,
+    // we block waiting for ffprobe, and every probe burns the full timeout.
+    std::string stdoutText;
+    std::thread reader([&] { stdoutText = readHandle(readPipe); });
+
     const DWORD waitMs = static_cast<DWORD>(timeoutSeconds) * 1000u;
     const DWORD wait = WaitForSingleObject(pi.hProcess, waitMs);
     if (wait == WAIT_TIMEOUT) {
         TerminateProcess(pi.hProcess, 1);
         WaitForSingleObject(pi.hProcess, 2000);
+        reader.join(); // write end is gone now, so the reader sees EOF
+        CloseHandle(readPipe);
         CloseHandle(pi.hProcess);
         CloseHandle(pi.hThread);
-        CloseHandle(readPipe);
         bad.error = L"ffprobe timed out after " + std::to_wstring(timeoutSeconds) + L"s";
         return bad;
     }
-    stdoutText = readHandle(readPipe);
+    reader.join();
     CloseHandle(readPipe);
     CloseHandle(pi.hProcess);
     CloseHandle(pi.hThread);

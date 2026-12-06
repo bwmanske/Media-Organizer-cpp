@@ -125,10 +125,18 @@ HttpResponse HttpClient::request(const wchar_t* verb, const std::wstring& url,
         return resp;
     }
 
-    DWORD status = 0, statusSize = 0;
-    WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                        WINHTTP_HEADER_NAME_BY_INDEX, &status, &statusSize,
-                        WINHTTP_NO_HEADER_INDEX);
+    // WinHttpQueryHeaders takes the buffer size BY VALUE on input: passing 0
+    // makes the call fail, which used to leave status 0 on every successful
+    // response and break TVDB login, TMDB lookups and LLM reachability.
+    DWORD status = 0, statusSize = sizeof(status);
+    if (!WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                             WINHTTP_HEADER_NAME_BY_INDEX, &status, &statusSize,
+                             WINHTTP_NO_HEADER_INDEX)) {
+        resp.error = L"WinHttpQueryHeaders failed (" +
+                     std::to_wstring(GetLastError()) + L")";
+        cleanup();
+        return resp;
+    }
     resp.status = static_cast<int>(status);
 
     for (;;) {
