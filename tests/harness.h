@@ -41,3 +41,4 @@ void tests_db();
 void tests_fileops();
 void tests_scoring();
 void tests_config();
+void tests_tvdb();

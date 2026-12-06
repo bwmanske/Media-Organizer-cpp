@@ -110,7 +110,21 @@ add_executable(mo_tests
     tests/test_fileops.cpp
     tests/test_scoring.cpp
     tests/test_config.cpp
+    tests/test_tvdb.cpp
 )
 target_link_libraries(mo_tests PRIVATE mo_core)
 target_include_directories(mo_tests PRIVATE src)
 add_test(NAME unit_tests COMMAND mo_tests)
+
+# -----------------------------------------------------------------------------
+# Manual network probe: exercises TVDB / TMDB / LLM against the live endpoints.
+# Deliberately not registered with CTest - it needs real keys and internet
+# access, and it is the regression test for the silent HTTP status failures the
+# unit tests cannot see (see docs/tests.md).
+# -----------------------------------------------------------------------------
+option(MO_BUILD_PROBE "Build the manual live-endpoint network probe" ON)
+if(MO_BUILD_PROBE)
+    add_executable(mo_probe_network tests/probe_network.cpp)
+    target_link_libraries(mo_probe_network PRIVATE mo_core)
+    target_include_directories(mo_probe_network PRIVATE src)
+endif()

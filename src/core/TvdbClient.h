@@ -33,6 +33,12 @@ struct TvdbSeriesInfo {
     std::vector<std::wstring> candidates;               // top 5 search names
 };
 
+// Parses a v4 /search payload. Separate (and unit-tested) because the API
+// serialises ids as strings - "tvdb_id": "73871" and "id": "series-73871" -
+// and reading them as JSON numbers left every series id at 0, which silently
+// disabled the episode/translation lookups that need it.
+std::vector<SearchResult> parseTvdbSearchResults(const std::string& body);
+
 class TvdbClient {
 public:
     TvdbClient(const Config& cfg, Database& db);

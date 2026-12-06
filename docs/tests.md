@@ -8,7 +8,7 @@ build\Debug\mo_tests.exe        # prints "<n> checks, <failures> failures"
 ctest --test-dir build -C Debug # runs the same binary as test "unit_tests"
 ```
 
-Current status: **277 checks, 0 failures**.
+Current status: **296 checks, 0 failures**.
 
 The suite is a tiny dependency-free harness (`tests/harness.h`:
 `CHECK`, `CHECK_EQ`, counters) driven from `tests/test_main.cpp`. No
@@ -28,6 +28,7 @@ tests cover pure logic plus a temp-directory-backed SQLite/file layer.
 | `test_fileops.cpp` | move/copy with collisions, quarantine layout, empty-dir removal (temp dirs) |
 | `test_scoring.cpp` | duplicate ranking: height/bitrate weights, preferred audio/sub bonuses, keep-winner selection and group sort order |
 | `test_config.cpp` | config load/save round-trip, secrets precedence (env > `config_local.json`), defaults |
+| `test_tvdb.cpp` | TVDB v4 `/search` payload parsing against a captured live response: string-serialised ids (`"tvdb_id": "73871"`, `"id": "series-73871"`), numeric payloads, missing optional fields, non-object entries |
 
 ## Environment isolation
 
@@ -44,6 +45,43 @@ fake `.mp4` text file, driven through `--cli scan / cleanup / duplicates
 switching, job run, grid population). Network-dependent steps (TVDB,
 TMDB, LLM) were exercised against the live APIs; failure paths (invalid
 key) surface as `FAILED:`/warning log lines rather than crashes.
+
+## Network layer (manual, live endpoints)
+
+The WinHTTP layer cannot be covered by the unit tests: the failure mode
+that mattered (`WinHttpQueryHeaders` buffer size passed as `0`) produced
+no error and no crash, it just left `HttpResponse::status` at `0`, which
+silently disabled TVDB login, TMDB matching and the LLM fallback at the
+same time. The regression test is a small program in `tests/probe_network.cpp`, built by
+CMake as `mo_probe_network` (it is **not** registered with CTest, because it
+needs real keys and internet access):
+
+```
+cmake --build build --config Debug --target mo_probe_network
+build\Debug\mo_probe_network.exe        # reads config.json next to the exe
+```
+
+Expected: `PASS` for `TVDB lookup` (matched series with a usable id, a
+season map and episodes), `TMDB lookup` (matched id) and `LLM
+reachability` (endpoint answered). A status of `0` in any line means the
+HTTP layer is broken again, not that the credentials are bad. The TVDB
+check deliberately requires `id>0` **and** a non-empty season/episode
+map: the v4 API serialises `tvdb_id` as a string, and reading it as a
+JSON number matched the right show while leaving `id=0`, so the name
+match alone was not enough to catch it (that is what made every
+`/series/{id}/extended` call a 404). (The retired v3 TVDB endpoint
+answers 401 for valid v4 keys - ignore it.)
+
+## Probe throughput check (manual)
+
+`ffprobe` failures are easy to mistake for corrupt files. Two checks
+separate the two causes:
+
+- scan log cadence: a healthy scan logs several files per second; one
+  line per 180 s means the probe plumbing is deadlocking;
+- run `ffprobe -v error -show_format "\\?\C:\path\to\file.mkv"` by hand -
+  a genuinely broken file reports `EBML header parsing failed` /
+  `Invalid data found` and exits 1 in well under a second.
 
 ## GUI smoke test for the drives editor (manual/scripted)
 

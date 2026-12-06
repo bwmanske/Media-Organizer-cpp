@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <thread>
 
 namespace mo {
@@ -16,6 +17,56 @@ static std::optional<int> parseYear4(const std::wstring& s) {
     for (wchar_t ch : t)
         if (ch < L'0' || ch > L'9') return std::nullopt;
     return std::stoi(t);
+}
+
+// TVDB v4 sends ids as strings, in two shapes: "tvdb_id": "73871" and
+// "id": "series-73871"; older payloads use JSON numbers. The last run of
+// digits covers all three.
+static long long extractId(const std::string& s) {
+    long long last = 0;
+    size_t i = 0;
+    while (i < s.size()) {
+        if (s[i] >= '0' && s[i] <= '9') {
+            size_t j = i;
+            while (j < s.size() && s[j] >= '0' && s[j] <= '9') ++j;
+            last = std::strtoll(s.substr(i, j - i).c_str(), nullptr, 10);
+            i = j;
+        } else {
+            ++i;
+        }
+    }
+    return last;
+}
+
+static long long jsonId(const json& v) {
+    if (v.is_number()) return v.get<long long>();
+    if (v.is_string()) return extractId(v.get<std::string>());
+    return 0;
+}
+
+std::vector<SearchResult> parseTvdbSearchResults(const std::string& body) {
+    std::vector<SearchResult> results;
+    json j;
+    try {
+        j = json::parse(body);
+    } catch (const json::exception&) {
+        return results;
+    }
+    if (!j.contains("data") || !j["data"].is_array()) return results;
+    for (const auto& r : j["data"]) {
+        if (!r.is_object()) continue;
+        SearchResult sr;
+        if (r.contains("tvdb_id")) sr.id = jsonId(r["tvdb_id"]);
+        if (!sr.id && r.contains("id")) sr.id = jsonId(r["id"]);
+        if (r.contains("name") && r["name"].is_string())
+            sr.name = wideFromUtf8(r["name"].get<std::string>());
+        if (r.contains("year") && r["year"].is_string())
+            sr.yearStr = wideFromUtf8(r["year"].get<std::string>());
+        else if (r.contains("year") && r["year"].is_number())
+            sr.yearStr = std::to_wstring(r["year"].get<long long>());
+        results.push_back(std::move(sr));
+    }
+    return results;
 }
 
 TvdbClient::TvdbClient(const Config& cfg, Database& db)
@@ -118,28 +169,7 @@ TvdbSeriesInfo TvdbClient::lookupSeries(const std::wstring& title,
         seriesCache_[cacheKey] = info;
         return info;
     }
-    std::vector<SearchResult> results;
-    try {
-        const json j = json::parse(resp.body);
-        if (j.contains("data") && j["data"].is_array()) {
-            for (const auto& r : j["data"]) {
-                if (!r.is_object()) continue;
-                SearchResult sr;
-                if (r.contains("tvdb_id") && r["tvdb_id"].is_number())
-                    sr.id = r["tvdb_id"].get<long long>();
-                if (r.contains("name") && r["name"].is_string())
-                    sr.name = wideFromUtf8(r["name"].get<std::string>());
-                if (r.contains("year") && r["year"].is_string())
-                    sr.yearStr = wideFromUtf8(r["year"].get<std::string>());
-                else if (r.contains("year") && r["year"].is_number())
-                    sr.yearStr = std::to_wstring(r["year"].get<long long>());
-                results.push_back(std::move(sr));
-            }
-        }
-    } catch (const json::exception&) {
-        seriesCache_[cacheKey] = info;
-        return info;
-    }
+    const std::vector<SearchResult> results = parseTvdbSearchResults(resp.body);
     if (results.empty()) { seriesCache_[cacheKey] = info; return info; }
     info.empty = false;
 
@@ -162,6 +192,9 @@ TvdbSeriesInfo TvdbClient::lookupSeries(const std::wstring& title,
     for (bool exactOnly : { true, false }) {
         for (const auto& cand : ordered) {
             const long long tvdbId = cand.id;
+            if (tvdbId <= 0) continue; // unusable id: nothing to look up, and a
+                                       // (0, season) cache entry would collide
+                                       // across every series in the run
             const std::wstring officialName = cand.name.empty() ? title : cand.name;
             const auto candYear = parseYear4(cand.yearStr);
             const EngInfo& eng = engFor(tvdbId);
