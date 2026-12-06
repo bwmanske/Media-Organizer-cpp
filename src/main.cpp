@@ -25,6 +25,13 @@
 #include "core/Logger.h"
 #include "gui/MainWindow.h"
 
+// Common Controls v6: required for the modern folder-tree picker
+// (SHBrowseForFolder BIF_NEWDIALOGSTYLE) and themed scrollbars.
+#pragma comment(linker,                                                       \
+    "\"/manifestdependency:type='win32' "                                      \
+    "name='Microsoft.Windows.Common-Controls' version='6.0.0.0' "              \
+    "processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
+
 namespace mo {
 
 namespace fs = std::filesystem;

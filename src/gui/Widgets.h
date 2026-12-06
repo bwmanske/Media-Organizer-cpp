@@ -12,12 +12,15 @@
 namespace mo {
 
 struct Button {
+    enum Icon { kIconNone = 0, kIconPencil = 1 };
+
     gp::Rect rc{0, 0, 0, 0};
     std::wstring label;
     int id = 0;
     bool enabled = true;
     bool primary = false;
     bool danger = false;
+    int icon = kIconNone; // drawn instead of the label (see draw)
 
     bool contains(POINT p) const {
         return p.x >= rc.X && p.x < rc.X + rc.Width && p.y >= rc.Y &&

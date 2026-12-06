@@ -46,6 +46,15 @@ global and persists immediately.
 | Apply | executes `data\decisions.json` (your manual decisions file) |
 | Settings | edits `config.json` (paths, extensions, scoring weights, templates); secrets are not shown or saved here |
 
+The **Source drives** field on Settings has a pencil button that opens a
+drives editor: one folder per line, click a line to load it into the
+"Current entry" box (Enter or **Update Entry** applies the change),
+**Add New Entry** appends what you typed, **Add From Folder...** picks a
+folder from the shell tree, **Move Up / Move Down** set scan order,
+**Remove Entry** deletes the selected line. Duplicates are ignored.
+**OK** rewrites the field (folders joined with `;`), **Cancel** discards;
+press **Save Settings** afterwards to persist.
+
 Recommended order after any change on disk: **Inventory → Cleanup →
 Duplicates → TV → Movies**, reviewing each grid in dry-run mode, then
 re-running with **Dry run** unchecked.

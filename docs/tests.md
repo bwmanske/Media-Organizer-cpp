@@ -44,3 +44,30 @@ fake `.mp4` text file, driven through `--cli scan / cleanup / duplicates
 switching, job run, grid population). Network-dependent steps (TVDB,
 TMDB, LLM) were exercised against the live APIs; failure paths (invalid
 key) surface as `FAILED:`/warning log lines rather than crashes.
+
+## GUI smoke test for the drives editor (manual/scripted)
+
+The Settings drives editor (`Edit Source Drives` dialog) was verified by
+driving the real `MediaOrganizer.exe` with synthetic mouse input and
+screenshots (PowerShell + user32 `SetCursorPos`/`mouse_event` +
+`System.Drawing` screen capture). Verified behaviors: pencil button
+opens the modal; row selection loads "Current entry"; Update Entry,
+Add New Entry, duplicate/blank rejection, Move Up/Move Down (with
+edge-button disabling), Remove Entry, Add From Folder picker, OK
+writes the `;`-joined list back into the Settings field, Cancel
+discards, reopening re-parses the field.
+
+Automation gotchas discovered (worth keeping in mind for re-runs):
+
+- Keep display scaling at 100% and move the main window to (0,0);
+  its client origin is then screen (8,31). The pencil sits at screen
+  (791,147) for the Settings tab at a 1500×900 window.
+- Real `mouse_event` clicks are reliable; `SendMessage(WM_LBUTTONDOWN)`
+  works for the main window's custom hit-testing but not for the
+  dialog's child controls.
+- `SetForegroundWindow` fails intermittently (foreground lock); attach
+  to the foreground thread (`AttachThreadInput`) before clicking.
+- Cross-process `LB_GETTEXT`/`WM_GETTEXT` reads on these controls are
+  unreliable; verify state visually via screenshots.
+- The dialog EDIT positions its caret at 0 after `SetWindowTextW`;
+  select-all with real Shift+Ctrl+End key events before typing.

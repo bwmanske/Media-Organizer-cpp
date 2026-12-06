@@ -5,7 +5,7 @@
 # -----------------------------------------------------------------------------
 cmake_minimum_required(VERSION 3.21)
 project(MediaOrganizer
-        VERSION 0.1.0
+        VERSION 0.2.0
         DESCRIPTION "Windows media library organizer (Win32 + GDI+ GUI)"
         LANGUAGES C CXX)
 
@@ -85,6 +85,7 @@ add_executable(MediaOrganizer WIN32
     src/main.cpp
     src/gui/Widgets.cpp
     src/gui/MainWindow.cpp
+    src/gui/DrivesDialog.cpp
     src/gui/JobRunner.cpp
 )
 target_link_libraries(MediaOrganizer PRIVATE

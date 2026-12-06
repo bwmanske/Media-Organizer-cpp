@@ -11,6 +11,7 @@
 
 #include "core/LlmClient.h"
 #include "core/TvdbClient.h"
+#include "gui/DrivesDialog.h"
 #include "gui/Theme.h"
 #include "gui/Widgets.h"
 
@@ -171,6 +172,12 @@ void MainWindow::buildToolbar() {
         btn(ID_TEST_TVDB, L"Test TVDB");
         break;
     }
+    // Pencil button next to the "Source drives" field (positioned by
+    // layoutSettingsForm, drawn/hit-tested with the toolbar buttons).
+    if (tab_ == TAB_SETTINGS) {
+        btn(ID_EDIT_DRIVES, L"");
+        buttons_.back().icon = Button::kIconPencil;
+    }
     // Shared state indicators (drawn after the tab buttons).
     chk(ID_DRYRUN, L"Dry run", &dryRun_);
     if (tab_ == TAB_SETTINGS) chk(ID_LLMFALLBACK, L"Use LLM fallback", &llmFallback_);
@@ -259,6 +266,9 @@ void MainWindow::onPaint() {
         g.SetSmoothingMode(gp::SmoothingModeNone);
 
         layoutWidgets(client);
+        // Settings edits (and the drives pencil button) ride on grid_.rc, so
+        // position them before anything is drawn.
+        if (tab_ == TAB_SETTINGS) layoutSettingsForm();
 
         gp::SolidBrush bkg(Theme::kBkg);
         g.FillRectangle(&bkg, 0, 0, w, h);
@@ -296,7 +306,6 @@ void MainWindow::onPaint() {
 
         // Grid or Settings form.
         if (tab_ == TAB_SETTINGS) {
-            layoutSettingsForm();
             static const wchar_t* labels[kFieldCount] = {
                 L"Source drives (;)", L"TV destination root", L"Movies destination root",
                 L"Quarantine directory", L"LLM base URL", L"LLM model", L"LLM API key",
@@ -456,9 +465,16 @@ void MainWindow::showSettingsForm(bool visible) {
 
 void MainWindow::layoutSettingsForm() {
     const int w = std::min(560, grid_.rc.Width - 30);
+    const int editX = grid_.rc.X + 230;
+    // Field 0 (source drives) leaves room on its right for the pencil button.
+    const int drivesW = std::max(120, w - 36);
     for (int i = 0; i < kFieldCount; ++i) {
         if (!edits_[i]) continue;
-        MoveWindow(edits_[i], grid_.rc.X + 230, grid_.rc.Y + i * 32, w, 26, TRUE);
+        MoveWindow(edits_[i], editX, grid_.rc.Y + i * 32, i == 0 ? drivesW : w, 26, TRUE);
+    }
+    for (auto& b : buttons_) {
+        if (b.id == ID_EDIT_DRIVES)
+            b.rc = gp::Rect(editX + drivesW + 6, grid_.rc.Y - 1, 30, 28);
     }
 }
 
@@ -537,6 +553,22 @@ void MainWindow::saveSettingsForm() {
     addLocalLog(ok ? 1 : 3, ok ? L"Settings saved." : L"Could not save settings: " + err);
     loadSettingsForm();
     InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+// Pencil button next to the source drives field: modal list editor.
+void MainWindow::openDrivesDialog() {
+    wchar_t buf[8192] = L"";
+    if (edits_[0]) GetWindowTextW(edits_[0], buf, 8192);
+    std::vector<std::wstring> drives = splitSemi(buf);
+    if (DrivesDialog::edit(hwnd_, instance_, drives)) {
+        std::wstring joined;
+        for (size_t i = 0; i < drives.size(); ++i) {
+            if (i) joined += L";";
+            joined += drives[i];
+        }
+        if (edits_[0]) SetWindowTextW(edits_[0], joined.c_str());
+        addLocalLog(2, L"Source drives list edited - press \"Save Settings\" to store it.");
+    }
 }
 
 // -------------------------------------------------------------------- input
@@ -742,6 +774,9 @@ void MainWindow::onCommand(WPARAM wParam) {
         break;
     case ID_SAVE_SETTINGS:
         saveSettingsForm();
+        break;
+    case ID_EDIT_DRIVES:
+        openDrivesDialog();
         break;
     case ID_TEST_LLM:
     case ID_TEST_TVDB:

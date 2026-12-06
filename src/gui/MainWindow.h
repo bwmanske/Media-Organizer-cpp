@@ -35,6 +35,7 @@ private:
         ID_SCAN = 1, ID_CLEANUP, ID_DUPES, ID_TV, ID_MOVIES, ID_REVIEW,
         ID_APPLY, ID_OPEN_DATA, ID_REFRESH, ID_SAVE_SETTINGS, ID_TEST_LLM,
         ID_TEST_TVDB, ID_CANCEL, ID_DRYRUN, ID_REFRESH_ALL, ID_LLMFALLBACK,
+        ID_EDIT_DRIVES,
     };
 
     // --- message handlers -----------------------------------------------------
@@ -59,6 +60,7 @@ private:
     void showSettingsForm(bool visible);
     void loadSettingsForm();
     void saveSettingsForm();
+    void openDrivesDialog();
     void runJob(const wchar_t* script, std::function<JobOutcome(JobContext&)> fn);
     void setJobButtonsEnabled(bool enabled);
     void testIntegration(int id);

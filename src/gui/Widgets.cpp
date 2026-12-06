@@ -62,6 +62,30 @@ gp::Font* makeFont(gp::Graphics&, float sizePx, bool bold) {
 
 // ------------------------------------------------------------------- button
 
+// Small pencil glyph (edit affordance): tip bottom-left, eraser top-right.
+static void drawPencil(gp::Graphics& g, const gp::Rect& rc, const gp::Color& ink) {
+    const gp::REAL cx = rc.X + rc.Width / static_cast<gp::REAL>(2);
+    const gp::REAL cy = rc.Y + rc.Height / static_cast<gp::REAL>(2);
+    const gp::REAL ux = static_cast<gp::REAL>(0.7071), uy = static_cast<gp::REAL>(-0.7071);
+    const gp::REAL vx = static_cast<gp::REAL>(0.7071), vy = static_cast<gp::REAL>(0.7071);
+    auto at = [&](gp::REAL along, gp::REAL side) {
+        return gp::PointF(cx + along * ux + side * vx, cy + along * uy + side * vy);
+    };
+    const gp::SmoothingMode old = g.GetSmoothingMode();
+    g.SetSmoothingMode(gp::SmoothingModeAntiAlias);
+    gp::SolidBrush body(ink);
+    const gp::PointF tip[3] = {at(-9.0f, 0.0f), at(-5.5f, 2.0f), at(-5.5f, -2.0f)};
+    g.FillPolygon(&body, tip, 3);
+    const gp::PointF shaft[4] = {at(-5.5f, 2.0f), at(6.0f, 2.0f),
+                                 at(6.0f, -2.0f), at(-5.5f, -2.0f)};
+    g.FillPolygon(&body, shaft, 4);
+    gp::SolidBrush eraser(Theme::kWarn);
+    const gp::PointF band[4] = {at(6.0f, 2.0f), at(9.0f, 2.0f),
+                                at(9.0f, -2.0f), at(6.0f, -2.0f)};
+    g.FillPolygon(&eraser, band, 4);
+    g.SetSmoothingMode(old);
+}
+
 void Button::draw(gp::Graphics& g, POINT mouse) const {
     gp::Color fill = Theme::kPanel;
     if (!enabled) fill = Theme::kDisabledBtn;
@@ -74,7 +98,8 @@ void Button::draw(gp::Graphics& g, POINT mouse) const {
     gp::Pen pen(Theme::kBorder);
     g.DrawRectangle(&pen, rc);
     const gp::Color text = enabled ? Theme::kText : Theme::kDisabledText;
-    drawText(g, rc, label, *makeFont(g, 12.0f, false), text, gp::StringAlignmentCenter);
+    if (icon == kIconPencil) drawPencil(g, rc, text);
+    else drawText(g, rc, label, *makeFont(g, 12.0f, false), text, gp::StringAlignmentCenter);
 }
 
 // ----------------------------------------------------------------- checkbox
@@ -138,6 +163,7 @@ void Grid::scrollDelta(int rowsDelta) {
 
 void Grid::draw(gp::Graphics& g, POINT mouse, const gp::Font& font,
                 const gp::Font& bold) const {
+    static_cast<void>(mouse); // reserved: row hover styling
     // body background
     gp::SolidBrush bkg(Theme::kBkg);
     g.FillRectangle(&bkg, rc);

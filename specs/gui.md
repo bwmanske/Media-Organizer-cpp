@@ -25,6 +25,12 @@ GDI+; any toolkit (Qt, wxWidgets, SwiftUI, web) can satisfy them.
 - Settings tab: form for the non-secret config keys (paths, flags,
   weights, templates, extension/junk lists) with Save; secrets are
   neither shown nor written (they live in env vars / `config_local.json`).
+- The "Source drives" field has a pencil edit button opening a modal
+  list editor: one entry per line, edit the selected line (Update or
+  Enter), add typed entries, add via the shell folder-tree picker,
+  reorder (Move Up / Move Down), remove; case-insensitive duplicate
+  entries are rejected. OK rewrites the `;`-joined field; the edit is
+  only persisted when the user presses Save.
 
 ## Behavior
 

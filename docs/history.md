@@ -1,6 +1,27 @@
 # Version History
 
-## 0.1 — 2026-12-05 (initial C++ release)
+## 0.2 - 2026-12-06 (source drives editor)
+
+Settings tab:
+
+- The "Source drives" field now has a pencil (✎) edit button to its
+  right that opens a modal **Edit Source Drives** dialog
+  (`src/gui/DrivesDialog.cpp`):
+  - one entry per line in a dark owner-draw list box; selecting a line
+    loads it into the "Current entry" edit below;
+  - **Update Entry** (or Enter in the edit) rewrites the selected line;
+  - **Add New Entry** appends the text typed in the edit;
+  - **Add From Folder...** opens the shell folder-tree picker
+    (`SHBrowseForFolder`) to pick a new source directory;
+  - **Move Up / Move Down** reorder entries into scan-preference order;
+  - **Remove Entry** deletes the selected line;
+  - duplicate paths (case-insensitive) and blank entries are ignored;
+  - **OK** replaces the field contents (`;`-joined), **Cancel**
+    discards; press "Save Settings" afterwards to persist.
+- Requires the Common Controls v6 manifest dependency (added in
+  `src/main.cpp`) for the modern folder-tree picker.
+
+## 0.1 - 2026-12-05 (initial C++ release)
 
 Full port of the Python media-organization toolset (`Starter Files/`) to
 C++17 with a native Win32 + GDI+ interface, built with CMake and MSVC.
