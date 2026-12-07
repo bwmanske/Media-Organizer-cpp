@@ -136,7 +136,82 @@ bool anyKnown(const std::vector<std::wstring>& tags) {
     return false;
 }
 
+// '*' matches any run of characters, everything else must match in order.
+bool globMatch(const std::wstring& hay, const std::wstring& pat) {
+    size_t h = 0, p = 0, star = std::wstring::npos, mark = 0;
+    while (h < hay.size()) {
+        if (p < pat.size() && pat[p] == hay[h]) { ++h; ++p; }
+        else if (p < pat.size() && pat[p] == L'*') { star = p++; mark = h; }
+        else if (star != std::wstring::npos) { p = star + 1; h = ++mark; }
+        else return false;
+    }
+    while (p < pat.size() && pat[p] == L'*') ++p;
+    return p == pat.size();
+}
+
+std::wstring leafName(const std::wstring& path) {
+    const size_t sep = path.find_last_of(L"\\/");
+    return sep == std::wstring::npos ? path : path.substr(sep + 1);
+}
+
+// "The.Red.Turtle.2016.1080p.mkv" and "The Red Turtle" are the same title for
+// matching purposes: release names separate words with dots, parsed titles use
+// spaces. Both sides of the comparison go through this.
+std::wstring titleKey(const std::wstring& s) {
+    std::wstring t = toLowerAscii(s);
+    for (auto& ch : t)
+        if (ch == L'.' || ch == L'_' || ch == L'-') ch = L' ';
+    return t;
+}
+
 } // namespace
+
+bool titleMatchesAny(const std::wstring& title,
+                     const std::vector<std::wstring>& patterns) {
+    if (title.empty()) return false;
+    const std::wstring hay = titleKey(title);
+    for (const auto& raw : patterns) {
+        const std::wstring pat = titleKey(trimWs(raw));
+        if (pat.empty()) continue;
+        if (pat.find(L'*') != std::wstring::npos) {
+            if (globMatch(hay, pat)) return true;
+        } else if (hay.find(pat) != std::wstring::npos) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool noDialogueException(const MediaFile& row,
+                         const std::vector<std::wstring>& audioTags,
+                         const Config& cfg) {
+    if (!cfg.languageExemptNoDialogue) return false;
+
+    // Stated by the file itself: zxx is the ISO 639-2 code for "no linguistic
+    // content", so the muxer already said the audio has nothing to understand.
+    for (const auto& t : audioTags)
+        if (t == L"zxx") return true;
+
+    // The silent era: before sound, "the audio language" is meaningless. Only a
+    // known year counts, and 0 in the config turns the test off.
+    if (cfg.languageSilentYearBefore > 0) {
+        int year = 0;
+        if (row.year) year = *row.year;
+        else if (row.officialYear) year = *row.officialYear;
+        if (year > 0 && year < cfg.languageSilentYearBefore) return true;
+    }
+
+    // The user's list: a dialogue-free title is a fact about the film, and only
+    // the owner of the library knows it. Checked against what the row calls the
+    // file - parsed title, the official title a lookup stored, the file name.
+    if (!cfg.languageNoDialogueTitles.empty()) {
+        if (titleMatchesAny(row.parsedTitle, cfg.languageNoDialogueTitles) ||
+            titleMatchesAny(row.officialName, cfg.languageNoDialogueTitles) ||
+            titleMatchesAny(leafName(row.filePath), cfg.languageNoDialogueTitles))
+            return true;
+    }
+    return false;
+}
 
 std::wstring normalizeLanguage(const std::wstring& tag) {
     return foldAlias(tagBase(tag));
@@ -174,6 +249,11 @@ LanguageVerdict classifyLanguages(const MediaFile& row, const Config& cfg) {
         languageList(row.audioLangs, cfg.languageMatchAliasTags);
     const std::vector<std::wstring> subs =
         languageList(row.subLangs, cfg.languageMatchAliasTags);
+
+    // Nothing to say, nothing to misunderstand: a silent-era release, a file
+    // whose audio is tagged zxx, or a title the user listed as dialogue-free is
+    // never in the wrong language.
+    if (noDialogueException(row, audio, cfg)) return LanguageVerdict::Usable;
 
     // Subtitles first: a preferred-language subtitle track rescues a foreign
     // audio track, which is what makes foreign film usable at all.

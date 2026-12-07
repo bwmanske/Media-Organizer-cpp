@@ -1,7 +1,19 @@
 // tests/test_main.cpp - unit test entry point (CTest target: unit_tests)
 #include "harness.h"
 
+#ifdef _DEBUG
+#include <crtdbg.h>
+#endif
+
 int main() {
+    // Unbuffered: a crash mid-suite must still show the checks that ran.
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
+#ifdef _DEBUG
+    // A CRT assertion would otherwise raise a modal dialog and the suite would
+    // just stop with no explanation (exit code 3).
+    _CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_FILE);
+    _CrtSetReportFile(_CRT_ASSERT, _CRTDBG_FILE_STDERR);
+#endif
     std::printf("Media Organizer unit tests\n");
     tests_util();
     tests_textmatch();

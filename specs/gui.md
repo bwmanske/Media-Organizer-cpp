@@ -33,10 +33,12 @@ GDI+; any toolkit (Qt, wxWidgets, SwiftUI, web) can satisfy them.
   names, low-confidence parses, re-probe before moving, then the audio
   language rule under its own sub-caption: wrong audio language,
   preferred subs count, no audio language tag, untagged subs = none,
-  fold language aliases). Each column also holds its one numeric field
-  (series folder levels, max share moved %). The columns sit beside the
-  path/key fields in a wide window and stack under them in a narrow one;
-  nothing is clipped at the minimum size.
+  fold language aliases, no-dialogue exempt). The columns also hold
+  their numeric fields (series folder levels; max share moved % and
+  silent year <), and the no-dialogue title list is a semicolon field
+  in the left-hand form. The columns sit beside the path/key fields in
+  a wide window and stack under them in a narrow one; nothing is
+  clipped at the minimum size.
 - The "Source drives" field has a pencil edit button opening a modal
   list editor: one entry per line, edit the selected line (Update or
   Enter), add typed entries, add via the shell folder-tree picker,

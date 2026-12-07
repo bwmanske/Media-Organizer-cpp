@@ -19,9 +19,10 @@ a scriptable CLI.
 - **Quarantine** — a switch per category: files ffprobe cannot read (each
   confirmed by a second probe), files whose names could never be worked out,
   and — off by default, with its own switches — files whose audio is in a
-  language outside your `preferred_languages` with no subtitle to fall back on
-  all move to reason folders under `quarantine_dir`, with an apply-time cap on
-  how much of the library one run may move.
+  language outside your `preferred_languages` with no subtitle to fall back on,
+  silent and no-dialogue titles excepted. All of it moves to reason folders under
+  `quarantine_dir`, with an apply-time cap on how much of the library one run
+  may move.
 - **Native GUI** — single window, dark theme, custom-drawn grid/log/
   progress, jobs on a worker thread.
 
@@ -73,7 +74,7 @@ queue) lives next to the executable and is git-ignored.
 - `docs/implementation.md` — architecture and build internals
 - `docs/tests.md` — test suite
 - `docs/engineEvaluation.md` — measured behaviour on a real 9,478-file library (dry run)
-- `docs/history.md` - version history (current: **0.4.0**)
+- `docs/history.md` - version history (current: **0.4.1**)
 - `specs/` — platform-independent specifications (porting target)
 
 ## Repository layout

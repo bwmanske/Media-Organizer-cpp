@@ -173,15 +173,22 @@ In order, first match wins:
    never moved: empty language columns there mean the probe never ran, which is
    the unusable rule's question.
 2. `preferred_languages` normalizes to nothing → **unknown**.
-3. A subtitle tag in a preferred language → **usable** (skipped when
+3. No-dialogue exception (`language_exempt_no_dialogue`) → **usable**. A file
+   with nothing to say cannot be in the wrong language. Three signals, any one
+   is enough: an audio tag of `zxx` (ISO 639-2 "no linguistic content", written
+   by the muxer), a known year below `language_silent_year_before` (the silent
+   era), or a title matching `language_no_dialogue_titles` - compared over the
+   parsed title, the official title and the file name, ASCII-folded, with
+   `.`/`_`/`-` treated as spaces and `*` as a wildcard.
+4. A subtitle tag in a preferred language → **usable** (skipped when
    `language_accept_preferred_subs` is off).
-4. An audio tag in a preferred language → **usable**. This is what keeps dubbed
+5. An audio tag in a preferred language → **usable**. This is what keeps dubbed
    anime: `jpn,eng` is usable even though the default track is Japanese.
-5. No audio tag carries a language (`und` / `mis` / `zxx` / `xxx`, or the column
+6. No audio tag carries a language (`und` / `mis` / `zxx` / `xxx`, or the column
    is empty) → **unknown**, or unusable if `language_flag_unknown_audio` is on.
-6. No subtitle tag carries a language and `language_unknown_subs_are_missing` is
+7. No subtitle tag carries a language and `language_unknown_subs_are_missing` is
    off → **unknown** (no evidence about subtitles, leave it alone).
-7. Otherwise → **unusable**: the row knows its audio is a language outside
+8. Otherwise → **unusable**: the row knows its audio is a language outside
    `preferred_languages` and offers nothing in one to read.
 
 Note what "primary audio" deliberately does *not* mean here: the rule asks

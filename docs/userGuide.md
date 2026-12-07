@@ -95,6 +95,9 @@ before it is looked up. Every switch is a plain checkbox.
 | No audio language tag | `language_flag_unknown_audio` | off | also plan files whose audio streams carry no language tag |
 | Untagged subs = none | `language_unknown_subs_are_missing` | on | subtitles with no language tag count as "no subtitles" |
 | Fold language aliases | `language_match_alias_tags` | on | `fre`/`fra`, `ger`/`deu`, `chi`/`zho` and `en`/`eng` are the same tag |
+| No-dialogue exempt | `language_exempt_no_dialogue` | on | silent films and titles with no spoken language are never "wrong language" |
+| Silent year < | `language_silent_year_before` | 1931 | a release dated before this year is treated as silent (0 turns it off) |
+| No-dialogue titles (;) | `language_no_dialogue_titles` | empty | titles you know have no dialogue; matched against the parsed title, the official title and the file name |
 
 The language rule is the one switch that is a matter of taste rather than a
 fact about the file, which is why it is off until you turn it on. It uses
@@ -127,7 +130,11 @@ accepted at the top level, see `config.example.json`):
   "language_accept_preferred_subs": true,
   "language_flag_unknown_audio": false,
   "language_unknown_subs_are_missing": true,
-  "language_match_alias_tags": true
+  "language_match_alias_tags": true,
+
+  "language_exempt_no_dialogue": true,
+  "language_silent_year_before": 1931,
+  "language_no_dialogue_titles": []
 }
 ```
 
@@ -184,6 +191,31 @@ stop cluttering the other plans:
   | No audio language tag | `language_flag_unknown_audio` | off | on: files whose audio has no language tag are planned too |
   | Untagged subs = none | `language_unknown_subs_are_missing` | on | off: files whose subtitles carry no tags are left alone |
   | Fold language aliases | `language_match_alias_tags` | on | off: compare the tags exactly as ffprobe reported them |
+  | No-dialogue exempt | `language_exempt_no_dialogue` | on | off: silent films and no-dialogue titles are judged like any other file |
+
+  **Films with nothing to say.** A file whose audio carries no speech cannot be
+  in the wrong language: silent-era releases, and titles like *The Red Turtle*
+  (2016), avant-garde film or most music video. With *No-dialogue exempt* on,
+  any one of three signals leaves the row alone:
+
+  * its audio is tagged `zxx` - the ISO 639-2 code for "no linguistic content",
+    which some muxers write;
+  * its year is known and below the *Silent year <* field (default 1931). Set
+    the field to 0 to turn that test off, or lower it to about 1929 if you would
+    rather the early talkies be judged;
+  * its title appears in the **No-dialogue titles (;)** field - matched
+    case-insensitively against the parsed title, the official title a lookup
+    stored, and the file name, where `.`/`_`/`-` count as spaces, so
+    `red turtle` also catches `The.Red.Turtle.2016.1080p.mkv`. A `*` works as a
+    wildcard (`koyaanisq*`).
+
+  That list starts empty because only you know which titles in a library have no
+  dialogue, and the automatic signals are rare: on the reference library 10 rows
+  carry a `zxx` audio tag, none of the 1,217 language rows is dated before 1931,
+  and 127 of the 1,217 have no year at all - those 127 are exactly the rows a
+  title list would cover. The exemption is worth 9 rows in the strictest setting
+  (*No audio language tag* on: 1,454 → 1,445), because silent and music-only
+  files usually carry untagged audio.
 
   On the reference library the rule plans 1,217 of 9,478 rows (12.8%) with
   the defaults, while 1,140 files are rescued by an English subtitle track

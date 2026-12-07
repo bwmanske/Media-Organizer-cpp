@@ -550,6 +550,31 @@ also flagging untagged audio → 1,454 (15.3%). That spread - 486 to 2,331 rows
 for the same file set - is exactly why the rule ships off by default with four
 sub-switches rather than as a fixed behaviour.
 
+## The no-dialogue exception (v0.4.1)
+
+The language rule asks "is this something I can watch", and for a film with no
+spoken language the question has no answer: silent-era releases, music video,
+titles like *The Red Turtle* (2016). Their audio is usually tagged `und` or
+nothing at all, which is exactly the population `language_flag_unknown_audio`
+would sweep in. Measured on the same inventory, using the columns the scan
+already has:
+
+| signal | rows |
+|---|---|
+| audio tagged `zxx` ("no linguistic content") anywhere | 10 |
+| ...of those with no preferred-language audio | 0 |
+| rows the rule flags (default settings) | 1,217 |
+| ...dated before 1931 | 0 |
+| ...dated before 1960 | 1 |
+| ...with no year in the name at all | 127 |
+
+So on this library the automatic signals barely move the number - 1,445 vs 1,454
+language rows when untagged audio is being flagged - and the 127 undated rows can
+only be exempted by a title list, which is why the list is a user setting and
+starts empty. With the exemption on and everything else default, the dry run is
+unchanged at **1,307 candidates**, which is the point: the exception exists to
+stop a wrong move, not to plan more of them.
+
 ## How to re-run this evaluation
 
 See the "Real-library dry run" section of `docs/tests.md` (process

@@ -1,5 +1,45 @@
 # Version History
 
+## 0.4.1 - 2026-12-07 (language rule: films with nothing to say)
+
+Asked whether "primary audio language" should mean the *default* track, the
+answer was no: if a file has an English track anywhere, or English subtitles, it
+is watchable - keep it. That leaves the opposite hole, which the first release of
+the rule would have walked straight into: a film with **no spoken language at
+all**. Silent-era releases and titles like *The Red Turtle* (2016) are not in a
+language you do not watch; their audio carries nothing to understand, and it is
+usually tagged `und` or nothing - precisely the rows `language_flag_unknown_audio`
+would sweep in.
+
+- **The no-dialogue exception** (`noDialogueException`, `titleMatchesAny`): a row
+  is usable when any one of three signals says there is nothing to say -
+  * its audio is tagged `zxx` (ISO 639-2 "no linguistic content", as written by
+   the muxer);
+  * its year (or the official year from a lookup) is known and below
+    `language_silent_year_before`, default 1931, 0 turns the test off;
+  * its title is on `language_no_dialogue_titles`, matched case-insensitively
+    against the parsed title, the official title and the file name, with
+    `.`/`_`/`-` folded to spaces (`red turtle` catches
+    `The.Red.Turtle.2016.1080p.mkv`) and `*` as a wildcard.
+- **Three more switches** (`language_exempt_no_dialogue` on, `language_silent_year_before`
+  1931, `language_no_dialogue_titles` empty) as Settings > Advanced controls: a
+  checkbox, a number under the quarantine column, and a `;`-separated field in
+  the form. The list starts empty because only the owner of a library knows which
+  titles have no dialogue.
+- **Measured on the same 9,478 rows**: 10 rows carry a `zxx` audio tag, 0 of the
+  1,217 language rows is dated before 1931 (1 before 1960), and 127 of them have
+  no year at all - so the automatic signals rescue 9 rows in the strictest
+  setting (1,454 → 1,445) and the title list is what covers the undated ones.
+  The default dry run is unchanged at **1,307 candidates**, nothing moved, no
+  `quarantine_dir` created: the exception is there to prevent a wrong move, not
+  to plan more.
+- **Tests**: 569 → **613 checks, 0 failures**. Silent-era boundary (the cutoff is
+  exclusive), `officialYear` fallback, `zxx` beating the unknown-audio switch,
+  title matching over all three fields with dot/dash/wildcard forms, the
+  exemption switch itself, and the round-trip/clamping of the three new keys.
+  The test binary now also sends CRT assertions to stderr instead of a modal
+  dialog, so a crashed suite reports instead of hanging.
+
 ## 0.4.0 - 2026-12-07 (quarantine: the audio language rule)
 
 0.3.0 answers "is this file broken or unfileable". The next question is about

@@ -15,7 +15,9 @@
 //                simply not watchable for this library, so it goes to
 //                quarantine/<type>/Wrong language. Off by default: unlike the
 //                other two, this is a taste judgement, not a fact about the
-//                file.
+//                file. Files with nothing to say - silent-era releases, audio
+//                tagged zxx, titles on the language_no_dialogue_titles list -
+//                are exempt: no spoken language, no wrong language.
 //
 // Unusable candidates are re-probed before anything moves: a file is only
 // quarantined when ffprobe fails a second time, which keeps files that were
@@ -84,6 +86,22 @@ std::vector<std::wstring> parseLanguageList(const std::wstring& column);
 // und / mis / zxx / xxx (undetermined, machine-translated, no linguistic
 // content) - a stream that exists but carries no language information.
 bool isUnknownLanguage(const std::wstring& normalizedTag);
+
+// Does this row look like a file with nothing to say - a silent-era release,
+// or a title the user listed as having no dialogue (Config
+// languageExemptNoDialogue / languageSilentYearBefore /
+// languageNoDialogueTitles)? A file with no spoken language is never in the
+// wrong one, so the language rule leaves such rows alone. `audioTags` are the
+// row's already-normalized audio tags, so the zxx ("no linguistic content")
+// test needs no re-parsing.
+bool noDialogueException(const MediaFile& row,
+                         const std::vector<std::wstring>& audioTags,
+                         const Config& cfg);
+
+// A title matches a pattern list: case-insensitive substring, or a '*' glob
+// when the pattern contains one. Used by the no-dialogue exception.
+bool titleMatchesAny(const std::wstring& title,
+                     const std::vector<std::wstring>& patterns);
 
 // The decision for one row. Unknown means the row says nothing usable (no
 // probe data, no language tags and the unknown switch off, or an empty

@@ -82,6 +82,18 @@ struct Config {
     // ffprobe reports (fre/fra, ger/deu, chi/zho), and expand two-letter codes
     // written in preferred_languages. 2,583 of 9,478 rows use one of them.
     bool languageMatchAliasTags = true;
+    // A file with nothing to say cannot be in the wrong language: silent-era
+    // releases, and titles like "The Red Turtle" (2016) that have no dialogue
+    // at all. Exempt means the language rule leaves the row alone; the row is
+    // still organized like any other. Three signals, any one is enough:
+    // audio tagged zxx ("no linguistic content"), a year below
+    // languageSilentYearBefore, or a title matching languageNoDialogueTitles.
+    bool languageExemptNoDialogue = true;
+    int languageSilentYearBefore = 1931; // 0 turns the silent-era test off
+    // Case-insensitive substrings of the parsed title, the official title or
+    // the file name; '*' works as a wildcard ("koyaanisq*"). Empty by default:
+    // only the user knows which titles in their library have no dialogue.
+    std::vector<std::wstring> languageNoDialogueTitles;
 
     // --- 3. API credentials (resolved: env > config_local.json > empty) ----
     std::wstring tvdbApiKey;

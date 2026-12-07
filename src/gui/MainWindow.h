@@ -45,7 +45,7 @@ private:
         ID_ADV_QUAR_LOWCONF, ID_ADV_QUAR_VERIFY,
         // Settings > Advanced, the language rule
         ID_ADV_LANG, ID_ADV_LANG_SUBS, ID_ADV_LANG_UNKNOWN_AUDIO,
-        ID_ADV_LANG_UNKNOWN_SUBS, ID_ADV_LANG_ALIASES,
+        ID_ADV_LANG_UNKNOWN_SUBS, ID_ADV_LANG_ALIASES, ID_ADV_LANG_NO_DIALOGUE,
     };
 
     // --- message handlers -----------------------------------------------------
@@ -117,6 +117,7 @@ private:
     bool langUnknownAudio_ = false; // rows whose audio carries no language tag
     bool langUnknownSubs_ = true;   // untagged subtitles count as no subtitles
     bool langAliases_ = true;       // fre/fra, ger/deu, chi/zho are the same tag
+    bool langNoDialogue_ = true;    // silent / zxx / listed titles are exempt
     POINT mouse_{-1, -1};
     std::wstring lastJobMessage_;
     std::wstring lastJobScript_;
@@ -134,9 +135,11 @@ private:
     gp::Rect cancelRect_{0, 0, 0, 0};
 
     // settings form
-    static const int kFieldCount = 14;
-    static const int kFieldFolderLevels = 12; // lives in the Advanced column
-    static const int kFieldQuarantineShare = 13; //   ... in that column too
+    static const int kFieldCount = 16;
+    static const int kFieldNoDialogueTitles = 12; // the no-dialogue title list
+    static const int kFieldFolderLevels = 13; // the three numbers below live in
+    static const int kFieldQuarantineShare = 14; //   the Advanced columns, not
+    static const int kFieldSilentYear = 15;      //   beside their own labels
     HWND edits_[kFieldCount] = {};
     static const wchar_t* const* fieldLabels();
     gp::Rect advOrigin_{0, 0, 0, 0}; // Advanced heading anchor (Settings tab)
@@ -146,6 +149,7 @@ private:
     int advColumns_ = 1;             // 1 (stacked) or 2 columns
     int advFieldY_ = 0;              // y of column 1's numeric field
     int advField2Y_ = 0;             // y of column 2's numeric field
+    int advField3Y_ = 0;             // y of column 2's second numeric field
     int advEditOff_ = 182;           // label width before a numeric field
     int advLabelWidth();             // widest Advanced checkbox label, in pixels
     static int advColumn(int id);    // which Advanced column a switch sits in

@@ -151,6 +151,15 @@ stated once.
 | `language_flag_unknown_audio` | `false` | also flag rows whose audio streams carry no language tag (`und`, or nothing at all); off because "the muxer wrote no tag" is far more common than "this is a language I do not watch" |
 | `language_unknown_subs_are_missing` | `true` | subtitle streams with no language tags count as "no subtitles" - as much as ffprobe can tell. Off: such rows are left alone instead |
 | `language_match_alias_tags` | `true` | fold the ISO 639-2/B spellings Matroska carries into the 639-2/T codes ffprobe reports (`fre`→`fra`, `ger`→`deu`, `chi`→`zho`, `dut`→`nld`, ...), and expand two-letter codes written in `preferred_languages` (`en`→`eng`, `fr`→`fra`) |
+| `language_exempt_no_dialogue` | `true` | a file with nothing to say is not in the wrong language: exempt silent-era files, files whose audio is tagged `zxx`, and listed titles |
+| `language_silent_year_before` | 1931 | a row whose year (or official year) is known and below this is treated as silent; 0 turns the test off |
+| `language_no_dialogue_titles` | `[]` | titles with no spoken language - `"The Red Turtle"`, avant-garde film, most music video. Matched case-insensitively against the parsed title, the official title and the file name; `.`/`_`/`-` count as spaces, `*` is a wildcard |
+
+Only the user knows which titles have no dialogue, so that list starts empty:
+the automatic signals are the `zxx` tag the muxer writes and the release year.
+Both are weak in practice - on the reference library 10 rows carry a `zxx`
+audio tag, none of the 1,217 language rows is dated before 1931, and 127 of
+them have no year at all, so those 127 can only be exempted by listing them.
 
 Measured on the same 9,478-row library, rule switched on, other switches at
 their defaults: **1,217 rows (12.8%, 823 GB)** - anime and foreign film with no

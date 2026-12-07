@@ -41,9 +41,11 @@ real change.
   them, confirmed by a second probe), files whose names cannot be worked
   out, and - off by default - files whose audio is in a language outside the
   configured preferred languages with no subtitle to fall back on, into
-  reason folders. Which categories qualify is a per-category switch, the
-  run is dry-run by default, and an apply run that would move more than a
-  configurable share of the inventory is refused.
+  reason folders. Files with no spoken language (silent-era releases, audio
+  tagged "no linguistic content", titles the user lists) are excepted.
+  Which categories qualify is a per-category switch, the run is dry-run by
+  default, and an apply run that would move more than a configurable share
+  of the inventory is refused.
 
 ## Non-functional requirements
 

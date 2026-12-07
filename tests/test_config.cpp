@@ -174,13 +174,32 @@ static void t_advanced_section() {
                R"( "language_accept_preferred_subs": false,)"
                R"( "language_flag_unknown_audio": true,)"
                R"( "language_unknown_subs_are_missing": false,)"
-               R"( "language_match_alias_tags": false } })";
+               R"( "language_match_alias_tags": false,)"
+               R"( "language_exempt_no_dialogue": false,)"
+               R"( "language_silent_year_before": 1950,)"
+               R"( "language_no_dialogue_titles": ["Red Turtle", "koyaanisq*"] } })";
         const Config lang = ConfigManager(tmp.wstring()).load();
         CHECK(lang.quarantineWrongAudioLanguage);
         CHECK(!lang.languageAcceptPreferredSubs);
         CHECK(lang.languageFlagUnknownAudio);
         CHECK(!lang.languageUnknownSubsAreMissing);
         CHECK(!lang.languageMatchAliasTags);
+        CHECK(!lang.languageExemptNoDialogue);
+        CHECK(lang.languageSilentYearBefore == 1950);
+        CHECK(lang.languageNoDialogueTitles.size() == 2);
+        CHECK(lang.languageNoDialogueTitles[0] == L"Red Turtle");
+
+        // The no-dialogue exception is on by default, with the silent-era
+        // cutoff set and no titles listed (only the user knows those).
+        CHECK(def.languageExemptNoDialogue);
+        CHECK(def.languageSilentYearBefore == 1931);
+        CHECK(def.languageNoDialogueTitles.empty());
+        std::ofstream(tmp / "config.json", std::ios::binary)
+            << R"({ "advanced": { "language_silent_year_before": 30000 } })";
+        CHECK(ConfigManager(tmp.wstring()).load().languageSilentYearBefore == 9999);
+        std::ofstream(tmp / "config.json", std::ios::binary)
+            << R"({ "language_no_dialogue_titles": ["the red turtle"] })";
+        CHECK(ConfigManager(tmp.wstring()).load().languageNoDialogueTitles.size() == 1);
 
         // Flat, hand-edited form still works, and the reason the rule files
         // under is part of the default list.
@@ -193,11 +212,17 @@ static void t_advanced_section() {
         Config cfg;
         cfg.quarantineWrongAudioLanguage = true;
         cfg.languageFlagUnknownAudio = true;
+        cfg.languageSilentYearBefore = 1940;
+        cfg.languageNoDialogueTitles = { L"Red Turtle", L"koyaanisq*" };
         CHECK(ConfigManager(tmp.wstring()).save(cfg));
         const Config rt = ConfigManager(tmp.wstring()).load();
         CHECK(rt.quarantineWrongAudioLanguage);
         CHECK(rt.languageFlagUnknownAudio);
         CHECK(rt.languageAcceptPreferredSubs);
+        CHECK(rt.languageExemptNoDialogue);
+        CHECK(rt.languageSilentYearBefore == 1940);
+        CHECK(rt.languageNoDialogueTitles.size() == 2);
+        CHECK(rt.languageNoDialogueTitles[1] == L"koyaanisq*");
     }
     std::error_code ec;
     fs::remove_all(tmp, ec);

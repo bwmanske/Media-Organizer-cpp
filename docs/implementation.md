@@ -125,9 +125,9 @@ time from `parsed_title` + path, no schema change or re-scan is needed.
 
 ### Quarantine: what may leave the library
 
-`src/core/Quarantine.cpp` is a job, not a policy: the *what* lives in eleven
-`advanced` config switches (mirrored as Settings checkboxes), the *how* is
-fixed. Split into pieces that can be tested without touching a disk:
+`src/core/Quarantine.cpp` is a job, not a policy: the *what* lives in fourteen
+`advanced` config switches (mirrored as Settings checkboxes and fields), the
+*how* is fixed. Split into pieces that can be tested without touching a disk:
 
 - `selectQuarantineCandidates(rows, cfg)` - pure selection. Probe-failure
   rows (`quarantine_reason` `File Corrupt` / `ffprobe error`, or no probe
@@ -153,6 +153,14 @@ fixed. Split into pieces that can be tested without touching a disk:
   shared tag handling: ISO 639-1 expanded, ISO 639-2/B folded into 639-2/T,
   `eng-GB` cut to `eng`. Both sides of the comparison are normalized, so a
   `preferred_languages` of `["en","eng"]` matches a tag of `eng` either way.
+- `noDialogueException(row, audioTags, cfg)` / `titleMatchesAny(title, patterns)` -
+  the "nothing to say" exemption. A file with no spoken language cannot be in
+  the wrong one, so `zxx` audio, a year below `language_silent_year_before`, or
+  a title on `language_no_dialogue_titles` makes the row usable. Title matching
+  folds `.`, `_` and `-` to spaces on both sides, so a pattern of `red turtle`
+  catches `The.Red.Turtle.2016.1080p.mkv`; `*` is a wildcard. The list starts
+  empty because that knowledge belongs to the user - the automatic signals cover
+  9 rows of 9,478, and 127 of the language rows have no year to test at all.
 - `pathUnderAny(path, roots)` - case- and separator-insensitive, ignores the
   `\\?\` prefix; used to skip `quarantine_dir`, both destination roots and
   `tmp_work_dir`, so the job never re-processes its own output.
@@ -177,7 +185,10 @@ Measured on the 9,478-row library with defaults: 90 candidates - 6 unusable
 (14.6 GB, all still failing on re-probe, 0 rescued) + 84 ambiguous
 (154.9 GB) - i.e. 0.95% of the inventory, inside the default 25% cap. With
 the language rule on: 1,307 candidates, 1,217 of them language rows
-(823 GB), and the 90 unchanged.
+(823 GB), and the 90 unchanged. Turning on `language_flag_unknown_audio`
+instead takes the language rows to 1,454, of which the no-dialogue exemption
+rescues 9 (10 `zxx` rows and 36 silent-era rows, most of which the rule was
+not flagging anyway).
 
 ### WinHTTP gotcha
 

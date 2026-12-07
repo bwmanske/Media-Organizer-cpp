@@ -24,6 +24,17 @@ Config testConfig() {
     return cfg;
 }
 
+// Only the language rule active: the other rules would pick up rows such as the
+// no-probe one (correctly) and hide what this rule decided.
+Config langOnlyCfg() {
+    Config c = testConfig();
+    c.quarantineUnusable = false;
+    c.quarantineUnrecognized = false;
+    c.quarantineUnparseable = false;
+    c.quarantineLowConfidence = false;
+    return c;
+}
+
 MediaFile row(long long id, const std::wstring& path, const std::wstring& st,
               const std::wstring& qreason = L"", const std::wstring& rreason = L"",
               long long height = 1080, long long bitrate = 5000000,
@@ -304,14 +315,7 @@ static void t_language_rule() {
 
     // Only the language rule under test: the other rules would pick up the
     // no-probe row (correctly) and hide what this rule decided.
-    auto langCfg = [] {
-        Config c = testConfig();
-        c.quarantineUnusable = false;
-        c.quarantineUnrecognized = false;
-        c.quarantineUnparseable = false;
-        c.quarantineLowConfidence = false;
-        return c;
-    };
+    auto langCfg = langOnlyCfg;
     Config off = langCfg();
     CHECK(selectQuarantineCandidates(rows, off).empty());   // the rule is off
 
@@ -396,6 +400,108 @@ static void t_language_rule() {
     CHECK(m.size() == 1);
     CHECK_W(m[0].category, kQuarantineCatUnparseable);
     CHECK_W(m[0].quarantineReason, L"Unresolved");
+}
+
+// --- the no-dialogue exception -----------------------------------------------
+// A file with nothing to say is never in the wrong language: silent-era
+// releases, audio tagged zxx, and titles the user lists as dialogue-free.
+
+static void t_language_no_dialogue() {
+    BEGIN_TEST("quarantine: no-dialogue exception");
+    CHECK(testConfig().languageExemptNoDialogue);        // on by default
+    CHECK(testConfig().languageSilentYearBefore == 1931);
+    CHECK(testConfig().languageNoDialogueTitles.empty());
+
+    auto foreignRow = [](long long id, const std::wstring& name) {
+        // Not under the destination roots: the job skips those whatever the
+        // language says, and the rows would never reach the classifier.
+        MediaFile m = row(id, L"H:\\Video\\" + name + L".mkv", status::PARSED, L"", L"",
+                          1080, 5000000, 1200.0, L"fra", L"deu");
+        m.parsedTitle = name;
+        return m;
+    };
+
+    // Silent era: a known year below the cutoff exempts the row, the same row
+    // with no year does not. officialYear counts when the name had no year.
+    MediaFile silent = foreignRow(1, L"City Lights");
+    silent.year = 1928;
+    CHECK(classifyLanguages(silent, [] {
+        Config c = testConfig();
+        c.quarantineWrongAudioLanguage = true;
+        return c; }()) == LanguageVerdict::Usable);
+    Config on = testConfig();
+    on.quarantineWrongAudioLanguage = true;
+    MediaFile undated = foreignRow(2, L"Breathless");
+    CHECK(classifyLanguages(undated, on) == LanguageVerdict::Unusable);
+    MediaFile official = foreignRow(3, L"Unnamed Film");
+    official.officialYear = 1928;
+    CHECK(classifyLanguages(official, on) == LanguageVerdict::Usable);
+    MediaFile boundary = foreignRow(4, L"A Star Is Born");
+    boundary.year = 1931;                    // the cutoff is exclusive
+    CHECK(classifyLanguages(boundary, on) == LanguageVerdict::Unusable);
+    on.languageSilentYearBefore = 1950;
+    CHECK(classifyLanguages(boundary, on) == LanguageVerdict::Usable);
+    on.languageSilentYearBefore = 0;         // 0 turns the test off
+    CHECK(classifyLanguages(silent, on) == LanguageVerdict::Unusable);
+
+    // The switch itself: off, the silent row moves like any foreign-audio file.
+    Config noExempt = testConfig();
+    noExempt.quarantineWrongAudioLanguage = true;
+    noExempt.languageExemptNoDialogue = false;
+    CHECK(classifyLanguages(silent, noExempt) == LanguageVerdict::Unusable);
+
+    // zxx is the file saying "no linguistic content": a stated fact, and the
+    // stronger signal even when unknown audio is being flagged.
+    Config flagUnknown = testConfig();
+    flagUnknown.quarantineWrongAudioLanguage = true;
+    flagUnknown.languageFlagUnknownAudio = true;
+    MediaFile zxx = row(5, L"H:\\Movies\\Score.mkv", status::PARSED, L"", L"",
+                        1080, 5000000, 1200.0, L"zxx");
+    CHECK(classifyLanguages(zxx, flagUnknown) == LanguageVerdict::Usable);
+    CHECK(classifyLanguages(zxx, [flagUnknown] {
+        Config c = flagUnknown;
+        c.languageExemptNoDialogue = false;
+        return c; }()) == LanguageVerdict::Unusable);
+
+    // The user's list: substring, case-insensitive, over the parsed title, the
+    // official title and the file name; '*' works as a wildcard.
+    Config listed = testConfig();
+    listed.quarantineWrongAudioLanguage = true;
+    listed.languageNoDialogueTitles = { L"Red Turtle", L"koyaanisq*" };
+    MediaFile turtle = foreignRow(6, L"The Red Turtle");
+    CHECK(classifyLanguages(turtle, listed) == LanguageVerdict::Usable);
+    CHECK(titleMatchesAny(L"The Red Turtle", { L"red turtle" }));
+    CHECK(titleMatchesAny(L"The Red Turtle", { L"turtle" }));
+    CHECK(titleMatchesAny(L"red.turtle.2016.1080p", { L"red turtle" })); // dots
+    CHECK(titleMatchesAny(L"The Red Turtle", { L"the-red-turtle" }));    // dashes
+    CHECK(titleMatchesAny(L"Koyaanisqatsi (1982)", { L"koyaanisq*" }));
+    CHECK(titleMatchesAny(L"A Koyaanisqatsi Story", { L"*koyaanisq*" }));
+    CHECK(!titleMatchesAny(L"Koyaanisqatsi", { L"*koyaanisq" }));
+    CHECK(!titleMatchesAny(L"Turtle Power", { L"red turtle" }));
+    CHECK(!titleMatchesAny(L"Anything", {}));
+    CHECK(!titleMatchesAny(L"", { L"red turtle" }));
+    CHECK(!titleMatchesAny(L"Anything", { L"  " }));
+    MediaFile byOfficial = foreignRow(7, L"Something Else");
+    byOfficial.officialName = L"The Red Turtle";
+    CHECK(classifyLanguages(byOfficial, listed) == LanguageVerdict::Usable);
+    MediaFile byName = foreignRow(8, L"red.turtle.2016.1080p");
+    byName.parsedTitle = L"";
+    CHECK(classifyLanguages(byName, listed) == LanguageVerdict::Usable);
+    CHECK(!noDialogueException(turtle, parseLanguageList(L"fra"), [listed] {
+        Config c = listed;
+        c.languageNoDialogueTitles.clear();
+        return c; }()));
+
+    // End to end: the silent and listed rows stay, the foreign one is planned.
+    std::vector<MediaFile> rows = { silent, turtle, undated };
+    Config job = langOnlyCfg();
+    job.quarantineWrongAudioLanguage = true;
+    job.languageNoDialogueTitles = { L"red turtle" };
+    const auto sel = selectQuarantineCandidates(rows, job);
+    CHECK(sel.size() == 1);
+    if (sel.size() == 1) CHECK_W(sel[0].filePath, L"H:\\Video\\Breathless.mkv");
+    CHECK_W(categoryOf(sel, L"H:\\Video\\City Lights.mkv"), L"<not selected>");
+    CHECK_W(categoryOf(sel, L"H:\\Video\\The Red Turtle.mkv"), L"<not selected>");
 }
 
 // --- the share guard rail ----------------------------------------------------
@@ -712,6 +818,7 @@ void tests_quarantine() {
     t_ambiguous();
     t_language_tags();
     t_language_rule();
+    t_language_no_dialogue();
     t_exclusions();
     t_precedence_and_order();
     t_probe_verdicts();

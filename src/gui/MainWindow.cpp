@@ -74,7 +74,8 @@ const wchar_t* const* MainWindow::fieldLabels() {
         L"Source drives (;)", L"TV destination root", L"Movies destination root",
         L"Quarantine directory", L"LLM base URL", L"LLM model", L"LLM API key",
         L"TVDB API key", L"TVDB PIN", L"TMDB API key", L"Max path length",
-        L"Max name length", L"Series folder levels", L"Max share moved %"};
+        L"Max name length", L"No-dialogue titles (;)", L"Series folder levels",
+        L"Max share moved %", L"Silent year <"};
     return labels;
 }
 
@@ -209,6 +210,7 @@ void MainWindow::buildToolbar() {
         chk(ID_ADV_LANG_UNKNOWN_AUDIO, L"No audio language tag", &langUnknownAudio_);
         chk(ID_ADV_LANG_UNKNOWN_SUBS, L"Untagged subs = none", &langUnknownSubs_);
         chk(ID_ADV_LANG_ALIASES, L"Fold language aliases", &langAliases_);
+        chk(ID_ADV_LANG_NO_DIALOGUE, L"No-dialogue exempt", &langNoDialogue_);
     }
     // Shared state indicators (drawn after the tab buttons).
     chk(ID_DRYRUN, L"Dry run", &dryRun_);
@@ -342,8 +344,9 @@ void MainWindow::onPaint() {
         if (tab_ == TAB_SETTINGS) {
             const wchar_t* const* labels = fieldLabels();
             for (int i = 0; i < kFieldCount; ++i) {
-                // The two Advanced numbers carry their own labels.
-                if (i == kFieldFolderLevels || i == kFieldQuarantineShare) continue;
+                // The three Advanced numbers carry their own labels.
+                if (i == kFieldFolderLevels || i == kFieldQuarantineShare ||
+                    i == kFieldSilentYear) continue;
                 const int y = grid_.rc.Y + i * 32;
                 const gp::Rect lr(grid_.rc.X + 4, y, 220, 24);
                 drawText(g, lr, labels[i], *fUi, Theme::kText);
@@ -368,6 +371,8 @@ void MainWindow::onPaint() {
                      labels[kFieldFolderLevels], *fUi, Theme::kText);
             drawText(g, gp::Rect(advCol2X_ + 4, advField2Y_, advEditOff_ - 8, 24),
                      labels[kFieldQuarantineShare], *fUi, Theme::kText);
+            drawText(g, gp::Rect(advCol2X_ + 4, advField3Y_, advEditOff_ - 8, 24),
+                     labels[kFieldSilentYear], *fUi, Theme::kText);
         } else {
             grid_.draw(g, mouse_, *fUi, *fBold);
         }
@@ -535,7 +540,10 @@ void MainWindow::layoutSettingsForm() {
     if (sideBySide)
         w = std::max(220, std::min(w, formW - 230 - 40 - (twoCols ? advAll : advW)));
     const int advX = sideBySide ? editX + w + 40 : grid_.rc.X + 4;
-    const int advY = sideBySide ? grid_.rc.Y : grid_.rc.Y + (kFieldCount - 1) * 32 + 40;
+    // Stacked: below the last visible form row (the Advanced numbers do not
+    // occupy a row of their own).
+    const int advY = sideBySide ? grid_.rc.Y
+                                : grid_.rc.Y + kFieldNoDialogueTitles * 32 + 40;
     advWidth_ = advW;
     advColumns_ = twoCols ? 2 : 1;
     advCol2X_ = twoCols ? advX + advW + 24 : advX;
@@ -543,8 +551,9 @@ void MainWindow::layoutSettingsForm() {
     // Field 0 (source drives) leaves room on its right for the pencil button.
     const int drivesW = std::max(120, w - 36);
     for (int i = 0; i < kFieldCount; ++i) {
-        // The two Advanced numbers follow their column instead of this grid.
-        if (!edits_[i] || i == kFieldFolderLevels || i == kFieldQuarantineShare)
+        // The three Advanced numbers follow their column instead of this grid.
+        if (!edits_[i] || i == kFieldFolderLevels || i == kFieldQuarantineShare ||
+            i == kFieldSilentYear)
             continue;
         MoveWindow(edits_[i], editX, grid_.rc.Y + i * 32, i == 0 ? drivesW : w, 26, TRUE);
     }
@@ -574,11 +583,14 @@ void MainWindow::layoutSettingsForm() {
     advEditOff_ = std::max(96, std::min(182, advW - 64));
     advFieldY_ = y[0] + 6;
     advField2Y_ = advColumns_ == 2 ? y[1] + 6 : advFieldY_ + 32;
+    advField3Y_ = advColumns_ == 2 ? advField2Y_ + 32 : advFieldY_ + 64;
     const int col2X = advColumns_ == 2 ? advCol2X_ : advX;
     if (edits_[kFieldFolderLevels])
         MoveWindow(edits_[kFieldFolderLevels], advX + advEditOff_, advFieldY_, 56, 26, TRUE);
     if (edits_[kFieldQuarantineShare])
         MoveWindow(edits_[kFieldQuarantineShare], col2X + advEditOff_, advField2Y_, 56, 26, TRUE);
+    if (edits_[kFieldSilentYear])
+        MoveWindow(edits_[kFieldSilentYear], col2X + advEditOff_, advField3Y_, 56, 26, TRUE);
 }
 
 // Which Advanced column a switch belongs to: 0 = how names are matched and the
@@ -601,6 +613,7 @@ int MainWindow::advColumn(int id) {
     case ID_ADV_LANG_UNKNOWN_AUDIO:
     case ID_ADV_LANG_UNKNOWN_SUBS:
     case ID_ADV_LANG_ALIASES:
+    case ID_ADV_LANG_NO_DIALOGUE:
         return 1;
     default:
         return 0;
@@ -650,6 +663,13 @@ void MainWindow::loadSettingsForm() {
     set(11, std::to_wstring(cfg.maxNameLength));
     set(kFieldFolderLevels, std::to_wstring(cfg.matchFolderLevels));
     set(kFieldQuarantineShare, std::to_wstring(cfg.quarantineMaxSharePercent));
+    set(kFieldSilentYear, std::to_wstring(cfg.languageSilentYearBefore));
+    std::wstring noDialogue;
+    for (size_t i = 0; i < cfg.languageNoDialogueTitles.size(); ++i) {
+        if (i) noDialogue += L";";
+        noDialogue += cfg.languageNoDialogueTitles[i];
+    }
+    set(kFieldNoDialogueTitles, noDialogue);
     dryRun_ = cfg.dryRun;
     llmFallback_ = cfg.useLlmFallback;
     splitTitles_ = cfg.matchSplitTitles;
@@ -712,8 +732,10 @@ void MainWindow::saveSettingsForm() {
         cfg.matchFolderLevels = std::max(0, std::min(5, std::stoi(get(kFieldFolderLevels))));
         cfg.quarantineMaxSharePercent =
             std::max(0, std::min(100, std::stoi(get(kFieldQuarantineShare))));
+        cfg.languageSilentYearBefore =
+            std::max(0, std::min(9999, std::stoi(get(kFieldSilentYear))));
     } catch (...) {
-        addLocalLog(3, L"Max path/name, folder levels and quarantine share must be numbers.");
+        addLocalLog(3, L"Max path/name, folder levels, quarantine share and silent year must be numbers.");
         return;
     }
     cfg.dryRun = dryRun_;
@@ -735,6 +757,8 @@ void MainWindow::saveSettingsForm() {
     cfg.languageFlagUnknownAudio = langUnknownAudio_;
     cfg.languageUnknownSubsAreMissing = langUnknownSubs_;
     cfg.languageMatchAliasTags = langAliases_;
+    cfg.languageExemptNoDialogue = langNoDialogue_;
+    cfg.languageNoDialogueTitles = splitSemi(get(kFieldNoDialogueTitles));
     bool ok = cfgMgr_.save(cfg, &err);
     if (ok) ok = cfgMgr_.saveSecrets(cfg, &err);
     addLocalLog(ok ? 1 : 3, ok ? L"Settings saved." : L"Could not save settings: " + err);

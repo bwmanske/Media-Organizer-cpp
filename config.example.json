@@ -64,6 +64,11 @@
     "language_accept_preferred_subs": true,
     "language_flag_unknown_audio": false,
     "language_unknown_subs_are_missing": true,
-    "language_match_alias_tags": true
+    "language_match_alias_tags": true,
+
+    "_no_dialogue_comment": "A file with nothing to say is not in the wrong language: silent-era releases, files whose audio is tagged zxx ('no linguistic content'), and titles you list yourself. Any one signal exempts the row. language_silent_year_before exempts films from before that year (0 turns it off); language_no_dialogue_titles are matched case-insensitively against the parsed title, the official title and the file name, dots and dashes count as spaces, and '*' is a wildcard.",
+    "language_exempt_no_dialogue": true,
+    "language_silent_year_before": 1931,
+    "language_no_dialogue_titles": []
   }
 }

@@ -142,6 +142,14 @@ Config ConfigManager::load(std::wstring* errorOut) const {
                 getBool(adv, "language_unknown_subs_are_missing", cfg.languageUnknownSubsAreMissing);
             cfg.languageMatchAliasTags =
                 getBool(adv, "language_match_alias_tags", cfg.languageMatchAliasTags);
+            cfg.languageExemptNoDialogue =
+                getBool(adv, "language_exempt_no_dialogue", cfg.languageExemptNoDialogue);
+            const double silentYear =
+                getNum(adv, "language_silent_year_before",
+                       static_cast<double>(cfg.languageSilentYearBefore));
+            cfg.languageSilentYearBefore = static_cast<int>(std::clamp(silentYear, 0.0, 9999.0));
+            cfg.languageNoDialogueTitles =
+                getStrArray(adv, "language_no_dialogue_titles", cfg.languageNoDialogueTitles);
         }
 
         cfg.useLlmFallback   = getBool(j, "use_llm_fallback", cfg.useLlmFallback);
@@ -239,7 +247,10 @@ bool ConfigManager::save(const Config& cfg, std::wstring* errorOut) const {
         { "language_flag_unknown_audio", cfg.languageFlagUnknownAudio },
         { "language_unknown_subs_are_missing", cfg.languageUnknownSubsAreMissing },
         { "language_match_alias_tags", cfg.languageMatchAliasTags },
+        { "language_exempt_no_dialogue", cfg.languageExemptNoDialogue },
+        { "language_silent_year_before", cfg.languageSilentYearBefore },
     };
+    j["advanced"]["language_no_dialogue_titles"] = toJsonArray(cfg.languageNoDialogueTitles);
 
     j["use_llm_fallback"] = cfg.useLlmFallback;
     j["llm_base_url"]     = wideToJson(cfg.llmBaseUrl);
