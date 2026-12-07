@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <map>
+#include <set>
 
 namespace mo {
 
@@ -12,6 +13,8 @@ const wchar_t* const kQuarantineCatProbeFailed   = L"Probe failed";
 const wchar_t* const kQuarantineCatUnrecognized  = L"Unrecognized format";
 const wchar_t* const kQuarantineCatUnparseable   = L"Unparseable filename";
 const wchar_t* const kQuarantineCatLowConfidence = L"Low-confidence parse";
+const wchar_t* const kQuarantineCatLanguage      = L"Wrong audio language";
+const wchar_t* const kQuarantineReasonLanguage   = L"Wrong language";
 
 namespace {
 
@@ -36,7 +39,157 @@ std::wstring normRoot(std::wstring r) {
     return r;
 }
 
+// ISO 639-2/B -> ISO 639-2/T. ffprobe copies whatever the muxer wrote, so the
+// same language appears as "fre" in one file and "fra" in the next; the real
+// library has both spellings (737 rows say fra, 264 say fre) and a config that
+// lists only one of them would otherwise miss the other.
+const std::map<std::wstring, std::wstring>& langBToT() {
+    static const std::map<std::wstring, std::wstring> m = {
+        { L"alb", L"sqi" }, { L"arm", L"hye" }, { L"baq", L"eus" },
+        { L"bur", L"mya" }, { L"chi", L"zho" }, { L"cze", L"ces" },
+        { L"dut", L"nld" }, { L"fre", L"fra" }, { L"geo", L"kat" },
+        { L"ger", L"deu" }, { L"gre", L"ell" }, { L"ice", L"isl" },
+        { L"mac", L"mkd" }, { L"may", L"msa" }, { L"per", L"fas" },
+        { L"pus", L"pst" }, { L"rum", L"ron" }, { L"slo", L"slk" },
+        { L"tib", L"bod" }, { L"wel", L"cym" },
+    };
+    return m;
+}
+
+// ISO 639-1 -> ISO 639-2/T, so a hand-written preferred_languages of ["en",
+// "fr"] still matches the three-letter tags ffprobe reports.
+const std::map<std::wstring, std::wstring>& langShortToT() {
+    static const std::map<std::wstring, std::wstring> m = {
+        { L"af", L"afr" }, { L"ar", L"ara" }, { L"bg", L"bul" },
+        { L"bn", L"ben" }, { L"bs", L"bos" }, { L"ca", L"cat" },
+        { L"cs", L"ces" }, { L"da", L"dan" }, { L"de", L"deu" },
+        { L"el", L"ell" }, { L"en", L"eng" }, { L"es", L"spa" },
+        { L"et", L"est" }, { L"eu", L"eus" }, { L"fa", L"fas" },
+        { L"fi", L"fin" }, { L"fr", L"fra" }, { L"gl", L"glg" },
+        { L"gu", L"guj" }, { L"he", L"heb" }, { L"hi", L"hin" },
+        { L"hr", L"hrv" }, { L"hu", L"hun" }, { L"id", L"ind" },
+        { L"is", L"isl" }, { L"it", L"ita" }, { L"ja", L"jpn" },
+        { L"ka", L"kat" }, { L"km", L"khm" }, { L"kn", L"kan" },
+        { L"ko", L"kor" }, { L"lo", L"lao" }, { L"lt", L"lit" },
+        { L"lv", L"lav" }, { L"ml", L"mal" }, { L"mr", L"mar" },
+        { L"ms", L"msa" }, { L"my", L"mya" }, { L"nb", L"nob" },
+        { L"ne", L"nep" }, { L"nl", L"nld" }, { L"no", L"nob" },
+        { L"pa", L"pan" }, { L"pl", L"pol" }, { L"pt", L"por" },
+        { L"ro", L"ron" }, { L"ru", L"rus" }, { L"si", L"sin" },
+        { L"sk", L"slk" }, { L"sl", L"slv" }, { L"sq", L"sqi" },
+        { L"sr", L"srp" }, { L"sv", L"swe" }, { L"ta", L"tam" },
+        { L"te", L"tel" }, { L"th", L"tha" }, { L"tr", L"tur" },
+        { L"uk", L"ukr" }, { L"ur", L"urd" }, { L"vi", L"vie" },
+        { L"zh", L"zho" },
+    };
+    return m;
+}
+
+// Tags that mean "this stream exists but names no language".
+bool unknownTag(const std::wstring& t) {
+    return t == L"und" || t == L"mis" || t == L"zxx" || t == L"xxx" || t == L"nol";
+}
+
+// Lower case, first sub-tag of "en-US", at most three letters. No alias table.
+std::wstring tagBase(std::wstring t) {
+    t = trimWs(t);
+    for (wchar_t sep : { L'-', L'_' }) {
+        const size_t cut = t.find(sep);
+        if (cut != std::wstring::npos) t = t.substr(0, cut);
+    }
+    t = toLowerAscii(t);
+    if (t.size() > 3) t = t.substr(0, 3); // "english" -> "eng"
+    return t;
+}
+
+std::wstring foldAlias(const std::wstring& base) {
+    if (base.size() == 2) {
+        const auto it = langShortToT().find(base);
+        if (it != langShortToT().end()) return it->second;
+    }
+    const auto it = langBToT().find(base);
+    return it != langBToT().end() ? it->second : base;
+}
+
+std::vector<std::wstring> languageList(const std::wstring& column, bool aliases) {
+    std::vector<std::wstring> out;
+    for (const auto& part : splitOn(column, L',')) {
+        const std::wstring base = tagBase(part);
+        if (base.empty()) continue;
+        out.push_back(aliases ? foldAlias(base) : base);
+    }
+    std::sort(out.begin(), out.end());
+    out.erase(std::unique(out.begin(), out.end()), out.end());
+    return out;
+}
+
+bool anyPreferred(const std::vector<std::wstring>& tags,
+                  const std::vector<std::wstring>& wanted) {
+    for (const auto& t : tags)
+        if (std::find(wanted.begin(), wanted.end(), t) != wanted.end()) return true;
+    return false;
+}
+
+bool anyKnown(const std::vector<std::wstring>& tags) {
+    for (const auto& t : tags)
+        if (!unknownTag(t)) return true;
+    return false;
+}
+
 } // namespace
+
+std::wstring normalizeLanguage(const std::wstring& tag) {
+    return foldAlias(tagBase(tag));
+}
+
+std::vector<std::wstring> parseLanguageList(const std::wstring& column) {
+    return languageList(column, true);
+}
+
+bool isUnknownLanguage(const std::wstring& normalizedTag) {
+    return unknownTag(normalizedTag);
+}
+
+LanguageVerdict classifyLanguages(const MediaFile& row, const Config& cfg) {
+    // A row with no probe data has empty language columns for the same reason
+    // it has no height or bitrate: the probe never worked. That is the unusable
+    // rule's business, and moving files because of a dead ffprobe is exactly
+    // what this job is built to avoid.
+    if (row.videoHeight == 0 && row.bitrate == 0 && row.duration == 0.0)
+        return LanguageVerdict::Unknown;
+
+    // preferred_languages is the switch: it is what the quality score already
+    // rewards, so "the languages I care about" is stated once, in config.
+    std::vector<std::wstring> wanted;
+    for (const auto& p : cfg.preferredLanguages) {
+        const std::wstring base = tagBase(p);
+        if (base.empty()) continue;
+        wanted.push_back(cfg.languageMatchAliasTags ? foldAlias(base) : base);
+    }
+    std::sort(wanted.begin(), wanted.end());
+    wanted.erase(std::unique(wanted.begin(), wanted.end()), wanted.end());
+    if (wanted.empty()) return LanguageVerdict::Unknown;
+
+    const std::vector<std::wstring> audio =
+        languageList(row.audioLangs, cfg.languageMatchAliasTags);
+    const std::vector<std::wstring> subs =
+        languageList(row.subLangs, cfg.languageMatchAliasTags);
+
+    // Subtitles first: a preferred-language subtitle track rescues a foreign
+    // audio track, which is what makes foreign film usable at all.
+    if (cfg.languageAcceptPreferredSubs && anyPreferred(subs, wanted))
+        return LanguageVerdict::Usable;
+    if (anyPreferred(audio, wanted)) return LanguageVerdict::Usable;
+
+    // Nothing preferred, but does the row actually know that?
+    if (!anyKnown(audio))
+        return cfg.languageFlagUnknownAudio ? LanguageVerdict::Unusable
+                                            : LanguageVerdict::Unknown;
+    if (cfg.languageAcceptPreferredSubs && !anyKnown(subs) &&
+        !cfg.languageUnknownSubsAreMissing)
+        return LanguageVerdict::Unknown; // no subtitle tags: too little evidence
+    return LanguageVerdict::Unusable;
+}
 
 bool pathUnderAny(const std::wstring& path, const std::vector<std::wstring>& roots) {
     const std::wstring p = normPath(path);
@@ -129,7 +282,21 @@ std::vector<QuarantineCandidate> selectQuarantineCandidates(
                 c.category = unparseable ? kQuarantineCatUnparseable : kQuarantineCatLowConfidence;
                 c.quarantineReason = kReasonUnresolved;
                 out.push_back(std::move(c));
+                continue;
             }
+        }
+
+        // 5. Language: the file plays and the name parsed, but it is audio the
+        //    user does not follow and there are no subtitles to rescue it.
+        //    Last, so a row that already has a filing problem keeps that label.
+        if (cfg.quarantineWrongAudioLanguage &&
+            classifyLanguages(r, cfg) == LanguageVerdict::Unusable) {
+            c.category = kQuarantineCatLanguage;
+            // A trimmed quarantine_reasons list still gets the file out of the
+            // way - it just lands under "Unresolved" instead.
+            c.quarantineReason = cfg.isQuarantineReason(kQuarantineReasonLanguage)
+                                     ? kQuarantineReasonLanguage : kReasonUnresolved;
+            out.push_back(std::move(c));
         }
     }
 
@@ -180,9 +347,10 @@ JobOutcome jobQuarantine(JobContext& ctx) {
     const std::wstring script = L"quarantine";
 
     if (!cfg.quarantineUnusable && !cfg.quarantineUnrecognized &&
-        !cfg.quarantineUnparseable && !cfg.quarantineLowConfidence) {
+        !cfg.quarantineUnparseable && !cfg.quarantineLowConfidence &&
+        !cfg.quarantineWrongAudioLanguage) {
         const std::wstring msg =
-            L"All four quarantine rules are switched off (Settings > Advanced).";
+            L"Every quarantine rule is switched off (Settings > Advanced).";
         log.warning(L"[QUARANTINE] " + msg);
         return { false, msg };
     }

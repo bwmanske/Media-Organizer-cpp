@@ -26,14 +26,17 @@ GDI+; any toolkit (Qt, wxWidgets, SwiftUI, web) can satisfy them.
   weights, templates, extension/junk lists) with Save; secrets are
   neither shown nor written (they live in env vars / `config_local.json`).
 - Settings tab, **Advanced** block: every behaviour switch is a checkbox
-  there, grouped in two captioned columns - *TV series names* (split
+  there, grouped in two captioned columns - *Matching & general* (split
   titles, folder series, raw title first, duplicates key, season
-  folders) and *Quarantine rules* (remove empty source dirs, organize
-  partial seasons, unusable files, unrecognized formats, unparseable
-  names, low-confidence parses, re-probe before moving). Each column also
-  holds its one numeric field (series folder levels, max share moved %).
-  The columns sit beside the path/key fields in a wide window and stack
-  under them in a narrow one; nothing is clipped at the minimum size.
+  folders, remove empty source dirs, organize partial seasons) and
+  *Quarantine rules* (unusable files, unrecognized formats, unparseable
+  names, low-confidence parses, re-probe before moving, then the audio
+  language rule under its own sub-caption: wrong audio language,
+  preferred subs count, no audio language tag, untagged subs = none,
+  fold language aliases). Each column also holds its one numeric field
+  (series folder levels, max share moved %). The columns sit beside the
+  path/key fields in a wide window and stack under them in a narrow one;
+  nothing is clipped at the minimum size.
 - The "Source drives" field has a pencil edit button opening a modal
   list editor: one entry per line, edit the selected line (Update or
   Enter), add typed entries, add via the shell folder-tree picker,

@@ -131,6 +131,17 @@ Config ConfigManager::load(std::wstring* errorOut) const {
             const double share = getNum(adv, "quarantine_max_share_percent",
                                         static_cast<double>(cfg.quarantineMaxSharePercent));
             cfg.quarantineMaxSharePercent = static_cast<int>(std::clamp(share, 0.0, 100.0));
+
+            cfg.quarantineWrongAudioLanguage =
+                getBool(adv, "quarantine_wrong_audio_language", cfg.quarantineWrongAudioLanguage);
+            cfg.languageAcceptPreferredSubs =
+                getBool(adv, "language_accept_preferred_subs", cfg.languageAcceptPreferredSubs);
+            cfg.languageFlagUnknownAudio =
+                getBool(adv, "language_flag_unknown_audio", cfg.languageFlagUnknownAudio);
+            cfg.languageUnknownSubsAreMissing =
+                getBool(adv, "language_unknown_subs_are_missing", cfg.languageUnknownSubsAreMissing);
+            cfg.languageMatchAliasTags =
+                getBool(adv, "language_match_alias_tags", cfg.languageMatchAliasTags);
         }
 
         cfg.useLlmFallback   = getBool(j, "use_llm_fallback", cfg.useLlmFallback);
@@ -223,6 +234,11 @@ bool ConfigManager::save(const Config& cfg, std::wstring* errorOut) const {
         { "quarantine_low_confidence", cfg.quarantineLowConfidence },
         { "verify_probe",         cfg.verifyProbeBeforeQuarantine },
         { "quarantine_max_share_percent", cfg.quarantineMaxSharePercent },
+        { "quarantine_wrong_audio_language", cfg.quarantineWrongAudioLanguage },
+        { "language_accept_preferred_subs", cfg.languageAcceptPreferredSubs },
+        { "language_flag_unknown_audio", cfg.languageFlagUnknownAudio },
+        { "language_unknown_subs_are_missing", cfg.languageUnknownSubsAreMissing },
+        { "language_match_alias_tags", cfg.languageMatchAliasTags },
     };
 
     j["use_llm_fallback"] = cfg.useLlmFallback;

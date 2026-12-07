@@ -84,17 +84,20 @@ keep}; `delete` additionally requires `confirm: true`. Execute with the
 same safe file operations; update status (`RESOLVED` for keep/applied)
 and log. Missing ids and invalid entries are skipped with warnings.
 
-## quarantine (unusable + ambiguous)
+## quarantine (unusable, ambiguous, wrong language)
 
 The only job that moves files *out* of the library without a metadata match.
 Switch-driven (configuration §10), dry run by default:
 
 1. Select candidates from the inventory: rows with a probe failure
    (`File Corrupt`, `ffprobe error`, or no probe data), optionally
-   `Not a recognized file format`, and `NEEDS_REVIEW` rows with review reason
-   `Unparseable filename` and/or `Low-confidence parse`. Finished rows
-   (`MOVED`, `QUARANTINED`, `RESOLVED`) and anything already under the
-   quarantine, destination or temp roots are skipped.
+   `Not a recognized file format`, `NEEDS_REVIEW` rows with review reason
+   `Unparseable filename` and/or `Low-confidence parse`, and - off by default -
+   rows whose stored stream languages show no preferred-language audio and no
+   preferred-language subtitle. Finished rows (`MOVED`, `QUARANTINED`,
+   `RESOLVED`) and anything already under the quarantine, destination or temp
+   roots are skipped. The language check is a pure lookup of the `audio_langs` /
+   `sub_langs` columns the scan wrote, so it costs no probing.
 2. Re-probe the unusable ones (unless `verify_probe` is off). The file is only
    a candidate if ffprobe fails again *for a file reason*; a tool-side failure
    (missing/unrunnable ffprobe, timeout) aborts the run. A file that now
@@ -102,7 +105,9 @@ Switch-driven (configuration §10), dry run by default:
 3. Plan columns: `id, file_path, size, media_type, reason, action,
    quarantine_reason, to`.
 4. Guard rail: in apply mode, refuse the run when the plan exceeds
-   `quarantine_max_share_percent` of the inventory.
+   `quarantine_max_share_percent` of the inventory. With the language rule on,
+   this is the switch that matters most: on the reference library the rule alone
+   plans 1,217 of 9,478 rows (12.8%), and its strict variants reach 24.6%.
 5. Apply: move to `<quarantine_dir>\<TV|Movies|Other>\<reason>\<name>`, set
    status `QUARANTINED`, keep the reason, clear `review_reason`, and prune
    source directories that the move emptied.

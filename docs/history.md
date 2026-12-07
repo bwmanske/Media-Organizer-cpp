@@ -1,5 +1,63 @@
 # Version History
 
+## 0.4.0 - 2026-12-07 (quarantine: the audio language rule)
+
+0.3.0 answers "is this file broken or unfileable". The next question is about
+content: audio in a language this library is not kept for, with no subtitle to
+fall back on. Measured in the 9,478-row inventory before writing code: 2,617
+rows carry no English audio track at all, 1,463 of those have no English
+subtitle track either, and 3,367 rows carry English audio *next to* another
+language (dubbed anime) - so the wording "primary audio language" decides
+whether the rule touches 1,463 files or 4,830.
+
+- **"Any track counts" is the rule** (`src/core/Quarantine.cpp`:
+  `classifyLanguages`, category `Wrong audio language`, reason folder `Wrong
+  language`, switch `quarantine_wrong_audio_language`, **default off** - the
+  only quarantine rule that is a taste judgement rather than a fact about the
+  file). A row is selected only when the inventory positively knows its audio
+  languages, none of them is in `preferred_languages`, and no subtitle track is
+  either. Sampling 40 dual-language files showed ffprobe marks the *default*
+  disposition Japanese in 16 and the first stream Japanese in all 40, and the
+  inventory does not store dispositions at all - a default-track reading would
+  need a schema change plus a re-scan, and would flag 48% of the library.
+- **Four sub-switches for the judgement calls**, all user-visible:
+  `language_accept_preferred_subs` (on: a preferred-language subtitle track
+  rescues the file), `language_flag_unknown_audio` (off: audio streams tagged
+  `und`/nothing are not evidence), `language_unknown_subs_are_missing` (on:
+  untagged subtitles count as no subtitles), `language_match_alias_tags` (on:
+  `fre`/`fra`, `ger`/`deu`, `chi`/`zho`, `en`/`eng` are one tag).
+- **Tag handling** (`normalizeLanguage` / `parseLanguageList` /
+  `isUnknownLanguage`): ISO 639-1 expanded, ISO 639-2/B folded into 639-2/T,
+  `eng-GB` cut to `eng`, both sides of the comparison normalized - 2,583 of
+  9,478 rows use at least one legacy spelling, so folding is not cosmetic.
+- **`Unknown` is a first-class verdict**: a row with no probe data, or with
+  audio that only says `und`, is never moved by this rule; the probe-data case
+  belongs to the unusable rule.
+- **No probing needed**: the decision reads the `audio_langs` / `sub_langs`
+  columns the scan already wrote, so a whole-library pass is one query and the
+  job's runtime is unchanged.
+- **Guard rails unchanged**: the 25% share cap and the dry-run default are what
+  keep a content judgement safe - the rule's strict settings reach 24.6% of the
+  library, where an apply run is refused before anything moves.
+- **Interfaces**: five more checkboxes under Settings > Advanced, in the
+  *Quarantine rules* column under their own *Audio language rule* caption; the
+  two columns were re-balanced (*Matching & general* / *Quarantine rules*) and
+  verified unclipped at the 1000x740 minimum.
+- **Measured on the real library (dry run, rule on, sub-switches default)**:
+  1,307 candidates from 9,478 rows - 1,217 language rows (823 GB) plus the 90
+  from 0.3.0 - 13.8% of the inventory, inside the cap, nothing moved, no
+  `quarantine_dir` created. Re-deriving the selection from the inventory found
+  0 wrongly selected rows, and the rescues are measurable: 1,140 rows kept for
+  their English subtitles, 893 for their English dub. Strict variants: subtitles
+  ignored 2,331 (24.6%), untagged subtitles left alone 486 (5.1%), untagged
+  audio also flagged 1,454 (15.3%).
+- **Tests**: 474 → **569 checks, 0 failures**. Language tag normalization, the
+  classifier per row and per switch, precedence (name problem beats language),
+  a trimmed `quarantine_reasons` falling back to `Unresolved`, a 4th end-to-end
+  scratch-tree run (planned in dry run with category/reason/destination checked,
+  moved to `TV\Wrong language` in apply mode while dubbed and subtitled rows
+  stay put), and config round-trip of the five new keys.
+
 ## 0.3.0 - 2026-12-06 (quarantine job: unusable and ambiguous files)
 
 The library had two kinds of row that no job could deal with. Measured on the

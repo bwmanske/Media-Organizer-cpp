@@ -69,8 +69,10 @@ Derived anchors (not configurable): `<root>/data/` holds
 
 `quarantine_reasons` (default): `Duplicate`, `File Corrupt`,
 `ffprobe error`, `Not a recognized file format`, `Unnecessary file`,
-`Unresolved`, `Name too long`. Jobs only use these values; the list is
-configurable for localized deployments.
+`Unresolved`, `Name too long`, `Wrong language`. Jobs only use these values;
+the list is configurable for localized deployments, and a reason is also the
+sub-folder name under `quarantine_dir` - so a trimmed list means the job falls
+back to `Unresolved` rather than inventing a folder.
 
 ## 7. Name templates
 
@@ -132,9 +134,43 @@ here lets a job write in dry run.
 | `verify_probe` | `true` | re-run ffprobe on every unusable candidate first; move it only if the probe fails again, and repair the inventory row if it now succeeds |
 | `quarantine_max_share_percent` | 25 | refuse an **apply** run that would move more than this share of the inventory (clamped to 0..100; 0 disables the guard). Dry runs are never blocked |
 
+### The language rule
+
+The three switches above ask something about the file (was it readable, did the
+name parse). The next five ask something about the *content*: is this something
+the user can watch. That is why `quarantine_wrong_audio_language` is the only
+rule that defaults off. A row is selected when the inventory **positively knows**
+its audio languages and none of them is in `preferred_languages` - the same list
+`score_bonus_preferred_audio` already rewards, so "the languages I care about" is
+stated once.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `quarantine_wrong_audio_language` | `false` | enable the rule: move rows with no preferred-language audio **and** no preferred-language subtitle track, into `<quarantine_dir>\<TV\|Movies\|Other>\Wrong language\` |
+| `language_accept_preferred_subs` | `true` | a subtitle track in a preferred language rescues the file (foreign film stays where it is) |
+| `language_flag_unknown_audio` | `false` | also flag rows whose audio streams carry no language tag (`und`, or nothing at all); off because "the muxer wrote no tag" is far more common than "this is a language I do not watch" |
+| `language_unknown_subs_are_missing` | `true` | subtitle streams with no language tags count as "no subtitles" - as much as ffprobe can tell. Off: such rows are left alone instead |
+| `language_match_alias_tags` | `true` | fold the ISO 639-2/B spellings Matroska carries into the 639-2/T codes ffprobe reports (`fre`→`fra`, `ger`→`deu`, `chi`→`zho`, `dut`→`nld`, ...), and expand two-letter codes written in `preferred_languages` (`en`→`eng`, `fr`→`fra`) |
+
+Measured on the same 9,478-row library, rule switched on, other switches at
+their defaults: **1,217 rows (12.8%, 823 GB)** - anime and foreign film with no
+English audio and no English subtitles. The two rescues carry their weight:
+1,140 rows were left alone because an English subtitle track exists, 893 because
+an English dub track exists. The strict settings move a lot more, which is why
+they are switches: `language_accept_preferred_subs: false` gives 2,331 rows
+(24.6%, 3.2 TB, right at the share cap), `language_unknown_subs_are_missing:
+false` gives 486 (5.1%), `language_flag_unknown_audio: true` gives 1,454 (15.3%).
+Only 271 of 9,478 rows carry an `und` audio tag and 2,583 use at least one legacy
+alias spelling, so `language_match_alias_tags` matters on a library like this one.
+
+The rule needs no extra probing: the scan already stores `audio_langs` /
+`sub_langs`, so a full-library pass is a database query. It also means the
+inventory has to be scanned with a working ffprobe - a row with no probe data at
+all is judged by the unusable rule, never by this one.
+
 Rules that cannot be switched:
 
-* Only `SCANNED`, `PARSED`, `NEEDS_REVIEW`, `UNKNOWN` and `PLANNED` rows are
+* Only `SCANNED`, `PARSED`, `NEEDS_REVIEW`, `PLANNED` and `FAILED` rows are
   candidates; already moved / quarantined / resolved rows are left alone.
 * Anything under `quarantine_dir`, `tv_destination_root`,
   `movie_destination_root` or `tmp_work_dir` is skipped, so the job never
@@ -145,9 +181,13 @@ Rules that cannot be switched:
 * Ambiguous moves get the quarantine reason `Unresolved`; unusable ones keep
   the reason the scan recorded (`File Corrupt`, `ffprobe error`, `Not a
   recognized file format`), which is also the sub-folder name under
-  `<quarantine_dir>\<TV|Movies|Other>\`.
+  `<quarantine_dir>\<TV|Movies|Other>\`. Language-rule moves get `Wrong
+  language`, so if `quarantine_reasons` has been trimmed by hand, add that entry
+  or those files land under `Unresolved` instead (`moveToQuarantine` refuses any
+  reason that is not in the list).
 * A row that fails the name rules *and* the probe rules counts once, as
-  unusable.
+  unusable. A row that fails the name rules *and* the language rules counts
+  once, as the name problem: that is the one that blocks filing it.
 
 Measured on the 9,478-row library, defaults on: 90 candidates - 6 unusable
 (14.6 GB, all 6 still failing ffprobe when re-probed) and 84 ambiguous

@@ -125,7 +125,7 @@ time from `parsed_title` + path, no schema change or re-scan is needed.
 
 ### Quarantine: what may leave the library
 
-`src/core/Quarantine.cpp` is a job, not a policy: the *what* lives in six
+`src/core/Quarantine.cpp` is a job, not a policy: the *what* lives in eleven
 `advanced` config switches (mirrored as Settings checkboxes), the *how* is
 fixed. Split into pieces that can be tested without touching a disk:
 
@@ -133,14 +133,26 @@ fixed. Split into pieces that can be tested without touching a disk:
   rows (`quarantine_reason` `File Corrupt` / `ffprobe error`, or no probe
   data at all) and, when switched on, `Not a recognized file format`;
   `NEEDS_REVIEW` rows with review reason `Unparseable filename` /
-  `Low-confidence parse`. Each row matches at most one category (unusable
-  wins, because a broken file makes the review reason irrelevant) and the
-  result is sorted by path, so two runs produce the same plan.
+  `Low-confidence parse`; and, when switched on, the language rule below.
+  Each row matches at most one category, in that order (unusable wins,
+  because a broken file makes the review reason irrelevant; the language
+  question is last, because a file that cannot be named cannot be filed
+  whatever language it is in) and the result is sorted by path, so two runs
+  produce the same plan.
 - `classifyProbeFailure(probe)` - `ProbeVerdict::Usable` / `Unusable` /
   `ToolUnavailable`. Only a *file* failure may justify a move: `ffprobe not
   found on PATH`, `CreatePipe failed`, `ffprobe launch failed` and
   `ffprobe timed out after Ns` are tool problems, so one of them aborts the
   whole run instead of quarantining thousands of healthy files.
+- `classifyLanguages(row, cfg)` - `LanguageVerdict::Usable` / `Unusable` /
+  `Unknown`, reading only the `audio_langs` / `sub_langs` columns the scan
+  wrote (no probing, so a whole-library decision is one query). `Unknown` is
+  a first-class answer: a row whose audio carries only `und`, or one that has
+  no probe data at all, is not evidence about language and is never moved.
+  `normalizeLanguage` / `parseLanguageList` / `isUnknownLanguage` are the
+  shared tag handling: ISO 639-1 expanded, ISO 639-2/B folded into 639-2/T,
+  `eng-GB` cut to `eng`. Both sides of the comparison are normalized, so a
+  `preferred_languages` of `["en","eng"]` matches a tag of `eng` either way.
 - `pathUnderAny(path, roots)` - case- and separator-insensitive, ignores the
   `\\?\` prefix; used to skip `quarantine_dir`, both destination roots and
   `tmp_work_dir`, so the job never re-processes its own output.
@@ -157,11 +169,15 @@ into correct data rather than a wrong move. Everything else moves through
 gets status `QUARANTINED`, keeps its reason, and loses `review_reason` so it
 leaves the review queue. `probeContextJson` was un-static'd in `Jobs.cpp`
 and declared in `Jobs.h` so the refreshed row records the same probe JSON as
-a scan does.
+a scan does. Because `moveToQuarantine` refuses a reason that is not in
+`quarantine_reasons`, a deployment that trimmed that list still gets
+language-rule files moved - they just land under `Unresolved`.
 
 Measured on the 9,478-row library with defaults: 90 candidates - 6 unusable
 (14.6 GB, all still failing on re-probe, 0 rescued) + 84 ambiguous
-(154.9 GB) - i.e. 0.95% of the inventory, inside the default 25% cap.
+(154.9 GB) - i.e. 0.95% of the inventory, inside the default 25% cap. With
+the language rule on: 1,307 candidates, 1,217 of them language rows
+(823 GB), and the 90 unchanged.
 
 ### WinHTTP gotcha
 

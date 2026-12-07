@@ -160,6 +160,45 @@ static void t_advanced_section() {
         CHECK(!back.quarantineUnparseable);
         CHECK(back.quarantineMaxSharePercent == 10);
     }
+    {
+        // The language rule: off by default, every sub-switch on by default.
+        const Config def = ConfigManager(tmp.wstring()).load();
+        CHECK(!def.quarantineWrongAudioLanguage);
+        CHECK(def.languageAcceptPreferredSubs);
+        CHECK(!def.languageFlagUnknownAudio);
+        CHECK(def.languageUnknownSubsAreMissing);
+        CHECK(def.languageMatchAliasTags);
+
+        std::ofstream(tmp / "config.json", std::ios::binary)
+            << R"({ "advanced": { "quarantine_wrong_audio_language": true,)"
+               R"( "language_accept_preferred_subs": false,)"
+               R"( "language_flag_unknown_audio": true,)"
+               R"( "language_unknown_subs_are_missing": false,)"
+               R"( "language_match_alias_tags": false } })";
+        const Config lang = ConfigManager(tmp.wstring()).load();
+        CHECK(lang.quarantineWrongAudioLanguage);
+        CHECK(!lang.languageAcceptPreferredSubs);
+        CHECK(lang.languageFlagUnknownAudio);
+        CHECK(!lang.languageUnknownSubsAreMissing);
+        CHECK(!lang.languageMatchAliasTags);
+
+        // Flat, hand-edited form still works, and the reason the rule files
+        // under is part of the default list.
+        std::ofstream(tmp / "config.json", std::ios::binary)
+            << R"({ "quarantine_wrong_audio_language": true })";
+        const Config flat = ConfigManager(tmp.wstring()).load();
+        CHECK(flat.quarantineWrongAudioLanguage);
+        CHECK(def.isQuarantineReason(L"Wrong language"));
+
+        Config cfg;
+        cfg.quarantineWrongAudioLanguage = true;
+        cfg.languageFlagUnknownAudio = true;
+        CHECK(ConfigManager(tmp.wstring()).save(cfg));
+        const Config rt = ConfigManager(tmp.wstring()).load();
+        CHECK(rt.quarantineWrongAudioLanguage);
+        CHECK(rt.languageFlagUnknownAudio);
+        CHECK(rt.languageAcceptPreferredSubs);
+    }
     std::error_code ec;
     fs::remove_all(tmp, ec);
 }

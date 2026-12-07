@@ -202,6 +202,13 @@ void MainWindow::buildToolbar() {
         chk(ID_ADV_QUAR_NAMES, L"Unparseable names", &quarNames_);
         chk(ID_ADV_QUAR_LOWCONF, L"Low-confidence parses", &quarLowConf_);
         chk(ID_ADV_QUAR_VERIFY, L"Re-probe before moving", &quarVerify_);
+        // The language rule: audio in no preferred language, no subtitles to
+        // rescue it. Its switches sit under the rules they belong to.
+        chk(ID_ADV_LANG, L"Wrong audio language", &langRule_);
+        chk(ID_ADV_LANG_SUBS, L"Preferred subs count", &langSubs_);
+        chk(ID_ADV_LANG_UNKNOWN_AUDIO, L"No audio language tag", &langUnknownAudio_);
+        chk(ID_ADV_LANG_UNKNOWN_SUBS, L"Untagged subs = none", &langUnknownSubs_);
+        chk(ID_ADV_LANG_ALIASES, L"Fold language aliases", &langAliases_);
     }
     // Shared state indicators (drawn after the tab buttons).
     chk(ID_DRYRUN, L"Dry run", &dryRun_);
@@ -351,10 +358,12 @@ void MainWindow::onPaint() {
             g.DrawLine(&sep, advOrigin_.X, advOrigin_.Y + 22, ruleEnd, advOrigin_.Y + 22);
             const int capW = advColumns_ == 2 ? advWidth_ : std::max(advSpan, 320);
             drawText(g, gp::Rect(advOrigin_.X, advOrigin_.Y + 25, capW, 20),
-                     L"TV series names", *fUi, Theme::kTextDim);
+                     L"Matching & general", *fUi, Theme::kTextDim);
             if (advColumns_ == 2)
                 drawText(g, gp::Rect(advCol2X_, advOrigin_.Y + 25, capW, 20),
                          L"Quarantine rules", *fUi, Theme::kTextDim);
+            if (advSubCaption_.Width > 0)
+                drawText(g, advSubCaption_, L"Audio language rule", *fUi, Theme::kTextDim);
             drawText(g, gp::Rect(advOrigin_.X + 4, advFieldY_, advEditOff_ - 8, 24),
                      labels[kFieldFolderLevels], *fUi, Theme::kText);
             drawText(g, gp::Rect(advCol2X_ + 4, advField2Y_, advEditOff_ - 8, 24),
@@ -546,10 +555,17 @@ void MainWindow::layoutSettingsForm() {
 
     advOrigin_ = gp::Rect(advX, advY, 0, 0);
     int y[2] = { advY + 52, advY + 52 };              // heading + column caption
+    advSubCaption_ = gp::Rect(0, 0, 0, 0);
     for (auto& c : checks_) {
         if (c.id < ID_ADV_SPLIT_TITLES) continue;     // toolbar checkboxes stay put
         const int col = advColumns_ == 2 ? advColumn(c.id) : 0;
         const int x = col ? advCol2X_ : advX;
+        if (c.id == ID_ADV_LANG) {
+            // The language rule has its own switches under the quarantine ones:
+            // give the group a caption so "Preferred subs count" is readable.
+            advSubCaption_ = gp::Rect(x, y[col], advW, 16);
+            y[col] += 22;
+        }
         c.rc = gp::Rect(x, y[col],
                         std::min(advW, grid_.rc.X + grid_.rc.Width - x - 4), 24);
         y[col] += 26;
@@ -565,18 +581,26 @@ void MainWindow::layoutSettingsForm() {
         MoveWindow(edits_[kFieldQuarantineShare], col2X + advEditOff_, advField2Y_, 56, 26, TRUE);
 }
 
-// Which Advanced column a switch belongs to: 0 = building series names,
-// 1 = what a job is allowed to move.
+// Which Advanced column a switch belongs to: 0 = how names are matched and the
+// general organizing flags, 1 = what a job is allowed to move. The language
+// switches follow the rule they configure, so the caption above a column stays
+// true for everything under it.
 // static
 int MainWindow::advColumn(int id) {
     switch (id) {
     case ID_ADV_REMOVE_EMPTY:
     case ID_ADV_PARTIAL_SEASONS:
+        return 0;
     case ID_ADV_QUAR_UNUSABLE:
     case ID_ADV_QUAR_UNRECOGNIZED:
     case ID_ADV_QUAR_NAMES:
     case ID_ADV_QUAR_LOWCONF:
     case ID_ADV_QUAR_VERIFY:
+    case ID_ADV_LANG:
+    case ID_ADV_LANG_SUBS:
+    case ID_ADV_LANG_UNKNOWN_AUDIO:
+    case ID_ADV_LANG_UNKNOWN_SUBS:
+    case ID_ADV_LANG_ALIASES:
         return 1;
     default:
         return 0;
@@ -640,6 +664,11 @@ void MainWindow::loadSettingsForm() {
     quarNames_ = cfg.quarantineUnparseable;
     quarLowConf_ = cfg.quarantineLowConfidence;
     quarVerify_ = cfg.verifyProbeBeforeQuarantine;
+    langRule_ = cfg.quarantineWrongAudioLanguage;
+    langSubs_ = cfg.languageAcceptPreferredSubs;
+    langUnknownAudio_ = cfg.languageFlagUnknownAudio;
+    langUnknownSubs_ = cfg.languageUnknownSubsAreMissing;
+    langAliases_ = cfg.languageMatchAliasTags;
 }
 
 static std::vector<std::wstring> splitSemi(const std::wstring& s) {
@@ -701,6 +730,11 @@ void MainWindow::saveSettingsForm() {
     cfg.quarantineUnparseable = quarNames_;
     cfg.quarantineLowConfidence = quarLowConf_;
     cfg.verifyProbeBeforeQuarantine = quarVerify_;
+    cfg.quarantineWrongAudioLanguage = langRule_;
+    cfg.languageAcceptPreferredSubs = langSubs_;
+    cfg.languageFlagUnknownAudio = langUnknownAudio_;
+    cfg.languageUnknownSubsAreMissing = langUnknownSubs_;
+    cfg.languageMatchAliasTags = langAliases_;
     bool ok = cfgMgr_.save(cfg, &err);
     if (ok) ok = cfgMgr_.saveSecrets(cfg, &err);
     addLocalLog(ok ? 1 : 3, ok ? L"Settings saved." : L"Could not save settings: " + err);

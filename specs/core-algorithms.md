@@ -156,16 +156,52 @@ Candidate rules, each with its own switch:
 | unrecognized | `quarantine_reason` = `Not a recognized file format` (default off) | `Not a recognized file format` |
 | ambiguous names | status `NEEDS_REVIEW` and `review_reason` = `Unparseable filename` | `Unresolved` |
 | ambiguous parse | status `NEEDS_REVIEW` and `review_reason` = `Low-confidence parse` | `Unresolved` |
+| audio language | no preferred-language audio track and no preferred-language subtitle track (default off) | `Wrong language` |
+
+### The language decision
+
+Reads only the `audio_langs` / `sub_langs` columns the scan wrote - no probe,
+so a whole-library decision costs one query. Both sides of every comparison go
+through one normalizer: trim, cut at `-`/`_` (`eng-GB` → `eng`), lower case,
+truncate to three letters (`english` → `eng`), expand ISO 639-1 (`en` → `eng`),
+fold ISO 639-2/B into 639-2/T (`fre` → `fra`, `ger` → `deu`, `chi` → `zho`); the
+`language_match_alias_tags` switch controls the last two steps only.
+
+In order, first match wins:
+
+1. Row has no probe data (no height, no bitrate, no duration) → **unknown**,
+   never moved: empty language columns there mean the probe never ran, which is
+   the unusable rule's question.
+2. `preferred_languages` normalizes to nothing → **unknown**.
+3. A subtitle tag in a preferred language → **usable** (skipped when
+   `language_accept_preferred_subs` is off).
+4. An audio tag in a preferred language → **usable**. This is what keeps dubbed
+   anime: `jpn,eng` is usable even though the default track is Japanese.
+5. No audio tag carries a language (`und` / `mis` / `zxx` / `xxx`, or the column
+   is empty) → **unknown**, or unusable if `language_flag_unknown_audio` is on.
+6. No subtitle tag carries a language and `language_unknown_subs_are_missing` is
+   off → **unknown** (no evidence about subtitles, leave it alone).
+7. Otherwise → **unusable**: the row knows its audio is a language outside
+   `preferred_languages` and offers nothing in one to read.
+
+Note what "primary audio" deliberately does *not* mean here: the rule asks
+whether *any* audio track is in a preferred language, not whether the
+default-flagged track is. ffprobe reports a `default` disposition per stream,
+but the inventory does not store it, and the difference is large - 3,367 rows in
+this library carry English audio next to another language, so a stricter rule
+would flag 4,584 rows (48% of the inventory) where this one flags 1,217 (12.8%).
 
 Exclusions and invariants:
 
-* Only unfinished rows (`SCANNED`, `PARSED`, `NEEDS_REVIEW`, `UNKNOWN`,
-  `PLANNED`) are candidates.
+* Only unfinished rows (`SCANNED`, `PARSED`, `NEEDS_REVIEW`, `PLANNED`,
+  `FAILED`) are candidates.
 * A path under `quarantine_dir`, either destination root or `tmp_work_dir`
   is never a candidate (path comparison case- and separator-insensitive,
   `\\?\` ignored).
-* One row produces at most one candidate; a probe problem outranks a name
-  problem. Output order is by path, so a plan is reproducible.
+* One row produces at most one candidate, checked in the order above: a probe
+  problem outranks a name problem, which outranks the language question - the
+  earlier ones are what block filing the file. Output order is by path, so a
+  plan is reproducible.
 * Unusable candidates are re-probed (unless verification is switched off)
   and only move when the probe fails again **for a file reason**; a tool
   failure (ffprobe missing, launch/pipe error, timeout) aborts the run. A

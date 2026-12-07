@@ -66,8 +66,8 @@ press **Save Settings** afterwards to persist.
 ### Advanced options (Settings tab)
 
 The right-hand side of the Settings tab holds the **Advanced** block, in two
-captioned columns - *TV series names* (how a series name is worked out before
-it is looked up) and *Quarantine rules* (which files a job is allowed to
+captioned columns - *Matching & general* (how a name is derived and what a job
+may clean up) and *Quarantine rules* (which files a job is allowed to
 move). In a narrow window the two columns stack under the path/key fields
 instead. TheTVDB only answers when asked with the *series* name, and in a
 real library the file name usually says `Show - Episode Title` (or nothing
@@ -90,6 +90,19 @@ before it is looked up. Every switch is a plain checkbox.
 | Low-confidence parses | `quarantine_low_confidence` | on | quarantine files whose title is only a weak guess |
 | Re-probe before moving | `verify_probe` | on | run ffprobe a second time; only move a file that fails again |
 | Max share moved % | `quarantine_max_share_percent` | 25 | refuse an apply run that would move more than this share of the library (0 = no limit) |
+| Wrong audio language | `quarantine_wrong_audio_language` | off | quarantine files with no preferred-language audio **and** no preferred-language subtitles |
+| Preferred subs count | `language_accept_preferred_subs` | on | a subtitle track in a preferred language makes the file watchable |
+| No audio language tag | `language_flag_unknown_audio` | off | also plan files whose audio streams carry no language tag |
+| Untagged subs = none | `language_unknown_subs_are_missing` | on | subtitles with no language tag count as "no subtitles" |
+| Fold language aliases | `language_match_alias_tags` | on | `fre`/`fra`, `ger`/`deu`, `chi`/`zho` and `en`/`eng` are the same tag |
+
+The language rule is the one switch that is a matter of taste rather than a
+fact about the file, which is why it is off until you turn it on. It uses
+`preferred_languages` (top level of `config.json`, default `["en","eng"]`) - the
+same list that decides the audio/subtitle bonus in the quality score - and the
+inventory columns the scan already wrote, so it needs no extra probing. See
+*Quarantining files that will not organize* for what each switch does to a real
+library.
 
 The same switches live in `config.json` under `"advanced"` (also
 accepted at the top level, see `config.example.json`):
@@ -108,7 +121,13 @@ accepted at the top level, see `config.example.json`):
   "quarantine_unparseable_names": true,
   "quarantine_low_confidence": true,
   "verify_probe": true,
-  "quarantine_max_share_percent": 25
+  "quarantine_max_share_percent": 25,
+
+  "quarantine_wrong_audio_language": false,
+  "language_accept_preferred_subs": true,
+  "language_flag_unknown_audio": false,
+  "language_unknown_subs_are_missing": true,
+  "language_match_alias_tags": true
 }
 ```
 
@@ -133,7 +152,7 @@ file finishes first.
 
 ### Quarantining files that will not organize
 
-The **Quarantine** tab moves two kinds of file out of the library so they
+The **Quarantine** tab moves three kinds of file out of the library so they
 stop cluttering the other plans:
 
 * **unusable** - the inventory says ffprobe could not read the file
@@ -147,10 +166,36 @@ stop cluttering the other plans:
 * **ambiguous** - the file may play perfectly; its *name* just never
   produced a title (`Unparseable filename`, `Low-confidence parse`).
   These land in `...\Unresolved\` where you can look at them in one place.
+* **wrong language** (off by default) - the file plays, the name parses, but
+  the audio is in a language you do not watch and there are no subtitles to
+  rescue it. It lands in `...\Wrong language\`. The rule reads the
+  `audio_langs` / `sub_langs` the scan already stored, so it costs no extra
+  probing. What counts as "your" languages is the same
+  `preferred_languages` list the quality score uses - by default English,
+  and `en`/`eng`, `fre`/`fra`, `ger`/`deu` are all understood as the same
+  tag. A file with an English dub track *or* an English subtitle track is
+  left alone; only files with neither are planned. Switches for every
+  judgement call in it:
+
+  | Checkbox | config key | Default | Off/on means |
+  |---|---|---|---|
+  | Wrong audio language | `quarantine_wrong_audio_language` | off | the rule runs at all |
+  | Preferred subs count | `language_accept_preferred_subs` | on | off: subtitles are ignored, only audio decides |
+  | No audio language tag | `language_flag_unknown_audio` | off | on: files whose audio has no language tag are planned too |
+  | Untagged subs = none | `language_unknown_subs_are_missing` | on | off: files whose subtitles carry no tags are left alone |
+  | Fold language aliases | `language_match_alias_tags` | on | off: compare the tags exactly as ffprobe reported them |
+
+  On the reference library the rule plans 1,217 of 9,478 rows (12.8%) with
+  the defaults, while 1,140 files are rescued by an English subtitle track
+  and 893 by an English dub track. Turning *Preferred subs count* off takes
+  it to 2,331 rows (24.6%, 3.2 TB) - the *Max share moved %* guard is what
+  stops an apply run at that size.
 
 Everything else is fixed: already moved/quarantined rows are skipped, as is
 anything inside `quarantine_dir`, the TV/Movies destination roots or the
-temp directory, so the job never works on its own output.
+temp directory, so the job never works on its own output. A row that has
+both a name problem and a language problem is counted once, as the name
+problem.
 
 Files land in `<quarantine_dir>\<TV|Movies|Other>\<reason>\<name>`, the row
 becomes `QUARANTINED` with that reason, and a source folder emptied by a
@@ -166,11 +211,19 @@ Run it dry-run first, like everything else:
 DRY RUN: 90 file(s) would be quarantined, nothing was moved.
 ```
 
+With the language rule switched on the same library plans far more:
+
+```
+[QUARANTINE] 1307 candidate(s) from 9478 row(s).
+[QUARANTINE] Wrong audio language: H:\...\Anti-Magic Academy - S01E01 ... [JA]-YURI.mkv -> quarantine/TV\Wrong language
+DRY RUN: 1307 file(s) would be quarantined, nothing was moved.
+```
+
 Before applying, check the **reason** column. If a run looks too aggressive
-- `Unrecognized formats` is the usual suspect, off by default for a reason -
-turn that checkbox off, or leave the *Max share moved %* at 25: an apply
-plan that would move more than that share of the library is refused with
-nothing moved.
+- `Unrecognized formats` and the audio language rule are the usual suspects,
+both off by default for a reason - turn that checkbox off, or leave the *Max
+share moved %* at 25: an apply plan that would move more than that share of
+the library is refused with nothing moved.
 
 ## Using the CLI
 

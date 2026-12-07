@@ -8,12 +8,12 @@ build\Debug\mo_tests.exe        # prints "<n> checks, <failures> failures"
 ctest --test-dir build -C Debug # runs the same binary as test "unit_tests"
 ```
 
-Current status: **474 checks, 0 failures**.
+Current status: **569 checks, 0 failures**.
 
 The suite is a tiny dependency-free harness (`tests/harness.h`:
 `CHECK`, `CHECK_EQ`, counters) driven from `tests/test_main.cpp`. No
 network and no real media files are required: the unit tests cover pure
-logic plus a temp-directory-backed SQLite/file layer. The three
+logic plus a temp-directory-backed SQLite/file layer. The four
 end-to-end quarantine cases are the exception - they use scratch trees
 under `%TEMP%` and skip themselves when ffprobe/ffmpeg are missing.
 
@@ -29,8 +29,8 @@ under `%TEMP%` and skip themselves when ffprobe/ffmpeg are missing.
 | `test_db.cpp` | schema init, upserts, status updates, cache tables, actions log |
 | `test_fileops.cpp` | move/copy with collisions, quarantine layout, empty-dir removal (temp dirs) |
 | `test_scoring.cpp` | duplicate ranking: height/bitrate weights, preferred audio/sub bonuses, keep-winner selection and group sort order; duplicate grouping keys, incl. TV rows grouped by the **derived series name** (`Scrubs - My Golden Girl` + `Scrubs` → one `Scrubs / S2E12` group) and that group disappearing with `dupes_use_series` off; `adoptReparse` never downgrading an already-resolved row |
-| `test_config.cpp` | config load/save round-trip, secrets precedence (env > `config_local.json`), defaults, the nested `advanced` block (incl. saving it back) and the flat-key fallback for hand-edited files; the six quarantine keys (defaults, `advanced` + clamping of `quarantine_max_share_percent` to 0..100, save/load round trip) |
-| `test_quarantine.cpp` | the quarantine job: selection per switch (`quarantine_unusable` / `_unrecognized` / `_unparseable_names` / `_low_confidence`, and `verify_probe` setting each candidate's flag), unusable-beats-ambiguous precedence and stable path order, finished rows and the quarantine/destination/temp roots excluded, `pathUnderAny` (case, `/` vs `\`, `\\?\` prefix, `H:\QuarantineX` not matching `H:\Quarantine`), `classifyProbeFailure` (tool-side vs file-side probe errors), `shareCapExceeded` (at-cap allowed, 0/negative disables, real-library ratios), and 3 end-to-end runs on `%TEMP%` trees: ambiguous rows move only in apply mode (plan in dry run, `QUARANTINED` + `Unresolved` + new path afterwards), an apply run over the share cap fails with nothing moved (same run allowed in dry run, and applies with the cap at 0), and a genuinely broken `.mkv` is re-probed and moved while an ffmpeg-generated playable file marked `File Corrupt` is kept and its row refreshed to `PARSED` (those two skip themselves when ffprobe/ffmpeg are absent) |
+| `test_config.cpp` | config load/save round-trip, secrets precedence (env > `config_local.json`), defaults, the nested `advanced` block (incl. saving it back) and the flat-key fallback for hand-edited files; the six quarantine keys (defaults, `advanced` + clamping of `quarantine_max_share_percent` to 0..100, save/load round trip) and the five language keys (defaults, `advanced` + flat form, `Wrong language` present in `quarantine_reasons`, save/load round trip) |
+| `test_quarantine.cpp` | the quarantine job: selection per switch (`quarantine_unusable` / `_unrecognized` / `_unparseable_names` / `_low_confidence`, and `verify_probe` setting each candidate's flag), unusable-beats-ambiguous-beats-language precedence and stable path order, finished rows and the quarantine/destination/temp roots excluded, `pathUnderAny` (case, `/` vs `\`, `\\?\` prefix, `H:\QuarantineX` not matching `H:\Quarantine`), `classifyProbeFailure` (tool-side vs file-side probe errors), `shareCapExceeded` (at-cap allowed, 0/negative disables, real-library ratios), the language rule (`normalizeLanguage` for `en`/`en-US`/`english`/`fre`/`GER`/`chi`/`und`, `parseLanguageList` dedup + blanks, `isUnknownLanguage`; `classifyLanguages` per row: English dub usable, English subtitles usable, neither unusable, `und`-only and no-probe-data rows unknown; and each of the five switches flipping its own decision, incl. a trimmed `quarantine_reasons` falling back to `Unresolved`), and 4 end-to-end runs on `%TEMP%` trees: ambiguous rows move only in apply mode (plan in dry run, `QUARANTINED` + `Unresolved` + new path afterwards), an apply run over the share cap fails with nothing moved (same run allowed in dry run, and applies with the cap at 0), a genuinely broken `.mkv` is re-probed and moved while an ffmpeg-generated playable file marked `File Corrupt` is kept and its row refreshed to `PARSED` (those two skip themselves when ffprobe/ffmpeg are absent), and language rows are planned with category/reason/destination checked in dry run and moved to `TV\Wrong language` in apply mode while the dubbed and subtitled rows stay put |
 | `test_tvdb.cpp` | TVDB v4 `/search` payload parsing against a captured live response: string-serialised ids (`"tvdb_id": "73871"`, `"id": "series-73871"`), numeric payloads, missing optional fields, non-object entries |
 
 ## Environment isolation
@@ -195,3 +195,26 @@ Measured (0.3.0, defaults: unusable + both name rules on, unrecognized off,
   unchanged.
 - The GUI shows the same 90 rows in the Quarantine tab grid (id, file_path,
   size, media_type, reason, action, quarantine_reason, to).
+
+Measured again on 0.4.0 with the language rule switched on
+(`quarantine_wrong_audio_language: true`, its four sub-switches left at their
+defaults, `Wrong language` added to `quarantine_reasons`):
+
+| Category | Rows | Size |
+|---|---|---|
+| wrong audio language | 1,217 | 823 GB |
+| unusable + ambiguous (as above) | 90 | 169.5 GB |
+| **plan total** | **1,307** | - |
+
+- 1,307 / 9,478 = 13.8%: still inside the 25% cap.
+- Re-deriving every planned language row straight from the inventory columns
+  found **0 rows that should not have been selected** (no row in the plan has
+  an English audio or English subtitle tag), and the mirror check confirms the
+  rescues: 1,140 rows were left alone because of an English subtitle track,
+  893 because of an English audio track.
+- Strict variants, measured from the same inventory with a model of the rule
+  (they are the reason these are switches): subtitles ignored → 2,331 rows
+  (24.6%, 3.2 TB - the share cap would refuse the apply run); untagged
+  subtitles left alone → 486 (5.1%); untagged audio also flagged → 1,454
+  (15.3%).
+- Nothing moved again: `quarantine_dir` still does not exist on disk.

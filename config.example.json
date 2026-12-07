@@ -34,7 +34,7 @@
   "max_path_length": 260,
   "name_shorten_keep_extension": true,
 
-  "quarantine_reasons": ["Duplicate", "File Corrupt", "ffprobe error", "Not a recognized file format", "Unnecessary file", "Unresolved", "Name too long"],
+  "quarantine_reasons": ["Duplicate", "File Corrupt", "ffprobe error", "Not a recognized file format", "Unnecessary file", "Unresolved", "Name too long", "Wrong language"],
 
   "tv_season_dir_template": "{show} ({year}) S{season:02d} E{ep_count:02d}",
   "tv_episode_file_template": "{show} S{season:02d}E{episode:02d} - {episode_name}{ext}",
@@ -57,6 +57,13 @@
     "quarantine_unparseable_names": true,
     "quarantine_low_confidence": true,
     "verify_probe": true,
-    "quarantine_max_share_percent": 25
+    "quarantine_max_share_percent": 25,
+
+    "_language_comment": "The third quarantine rule, off by default because it judges content, not the file: move files with no audio track in a preferred_language and no subtitle track in one either (folder 'Wrong language'). It reads the languages the scan already stored, so it needs no probing. language_accept_preferred_subs lets a subtitle track rescue a foreign-audio file; language_flag_unknown_audio decides whether audio streams with no language tag count; language_unknown_subs_are_missing decides whether untagged subtitles count as no subtitles; language_match_alias_tags folds fre/fra, ger/deu, chi/zho, en/eng. preferred_languages above is the list of languages you watch.",
+    "quarantine_wrong_audio_language": false,
+    "language_accept_preferred_subs": true,
+    "language_flag_unknown_audio": false,
+    "language_unknown_subs_are_missing": true,
+    "language_match_alias_tags": true
   }
 }

@@ -504,6 +504,52 @@ still plans 90 files; that switch only matters for a library with
 `.vob`/`.rmvb`/`.m2ts` containers, and it stays off by default because
 ffprobe reads most of those just fine.
 
+## The language rule on the real library (v0.4.0)
+
+The 0.3.0 job answers "is this file broken or unfileable". The next question
+users actually ask is "is this something I can watch": audio in a language the
+library is not kept for, with no subtitle to fall back on. Measured before
+writing any code, from the `audio_langs` / `sub_langs` columns the scan already
+stores:
+
+| population | rows | share | size |
+|---|---|---|---|
+| no English audio track anywhere in the file | 2,617 | 27.6% | 3.9 TB |
+| ...and no English subtitle track either | 1,463 | 15.4% | 1.4 TB |
+| of those, audio language positively known (rest say `und` or nothing) | 1,217 | 12.8% | 823 GB |
+| of those, subtitle tags missing entirely | 976 | - | - |
+| has English audio **and** another audio language (dubbed anime) | 3,367 | 35.5% | - |
+
+Two findings shaped the rule:
+
+1. **"Primary audio" cannot mean the default track here.** Sampling 40 files
+   that carry both English and Japanese audio, ffprobe marked the *default*
+   disposition Japanese in 16 of them and the first stream Japanese in all 40 -
+   anime rips put the original language first. A default-track rule would flag
+   the 3,367 dubbed files as well (48% of the library), so the rule asks whether
+   **any** audio track is in a preferred language, which is what makes a file
+   watchable. The `default`/`forced` dispositions are not stored in the
+   inventory at all, so a stricter reading needs a schema change and a re-scan
+   first.
+2. **Language tags are inconsistent in the wild, and missing more often than
+   wrong.** 2,583 of 9,478 rows use at least one ISO 639-2/B spelling (`fre`,
+   `ger`, `chi`, `dut`, `cze`) where ffprobe reports the /T code elsewhere, so
+   tag folding is not cosmetic; 271 rows carry `und` audio, and 976 of the
+   language candidates have no subtitle tags at all. Hence the "unknown is not
+   evidence" verdict and the two unknown-policy switches.
+
+Measured `--cli quarantine` dry run, 0.4.0, rule on, sub-switches at their
+defaults: **1,307 candidates** = 1,217 language rows (823 GB) + the 90 from
+0.3.0, i.e. 13.8% of the inventory, still inside the 25% cap, nothing moved and
+`quarantine_dir` never created. Independent re-derivation from the inventory
+found no row that should not have been selected, and quantified the rescues:
+1,140 rows saved by an English subtitle track, 893 by an English dub track.
+Strict settings, modelled on the same inventory: ignoring subtitles → 2,331
+rows (24.6%, right at the cap), leaving untagged subtitles alone → 486 (5.1%),
+also flagging untagged audio → 1,454 (15.3%). That spread - 486 to 2,331 rows
+for the same file set - is exactly why the rule ships off by default with four
+sub-switches rather than as a fixed behaviour.
+
 ## How to re-run this evaluation
 
 See the "Real-library dry run" section of `docs/tests.md` (process

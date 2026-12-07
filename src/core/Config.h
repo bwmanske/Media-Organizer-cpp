@@ -44,11 +44,11 @@ struct Config {
     bool parseFolderSeasons = true;  // take a missing season from a season folder
 
     // --- 2c. Quarantine job (Settings tab > "Advanced") ---------------------
-    // What the quarantine job may move. Two independent rules: files that
-    // ffprobe could not read (unusable) and files whose name never produced a
-    // usable title (ambiguous). Every run also caps how much it moves: one run
-    // may never quarantine more than quarantineMaxSharePercent of the
-    // inventory (0 = no cap); in dry run the cap only warns.
+    // What the quarantine job may move. Three independent rules - unusable
+    // files, ambiguous names, and the language rule below - each behind its own
+    // switch. Every run also caps how much it moves: one run may never
+    // quarantine more than quarantineMaxSharePercent of the inventory
+    // (0 = no cap); in dry run the cap only warns.
     bool quarantineUnusable = true;      // rows ffprobe failed on / no video stream
     bool quarantineUnrecognized = false; // ".vob"/".rmvb" rows, if ffprobe also fails
     bool quarantineUnparseable = true;   // NEEDS_REVIEW: "Unparseable filename"
@@ -58,6 +58,30 @@ struct Config {
     // ran while ffprobe was missing, a dead network share or a timeout.
     bool verifyProbeBeforeQuarantine = true;
     int quarantineMaxSharePercent = 25;
+
+    // --- 2d. The language rule (Settings tab > "Advanced") -------------------
+    // Off by default. The other quarantine rules ask "is this file broken or
+    // unfileable", which is a fact about the file; this one asks "can I watch
+    // this", which is not. A row is only selected when it positively knows its
+    // audio languages and none of them is in preferred_languages - the same
+    // list the quality score already rewards.
+    bool quarantineWrongAudioLanguage = false;
+    // An audio track in a preferred language rescues the file, but so does a
+    // subtitle track in one. Measured on the real library: 2,617 rows carry no
+    // English audio, and 1,154 of those do have English subtitles.
+    bool languageAcceptPreferredSubs = true;
+    // Also flag rows whose audio streams carry no language tag (und / empty).
+    // Off: "the muxer never wrote a tag" is far more common than "this file is
+    // in a language I do not watch" - 271 of the 9,478 rows say 'und'.
+    bool languageFlagUnknownAudio = false;
+    // Subtitle streams without language tags count as "no subtitles", which is
+    // as much as ffprobe can tell. Off leaves those rows alone instead: 976 of
+    // the 1,463 language rows have no subtitle tags at all.
+    bool languageUnknownSubsAreMissing = true;
+    // Fold the ISO 639-2/B spellings Matroska carries into the 639-2/T codes
+    // ffprobe reports (fre/fra, ger/deu, chi/zho), and expand two-letter codes
+    // written in preferred_languages. 2,583 of 9,478 rows use one of them.
+    bool languageMatchAliasTags = true;
 
     // --- 3. API credentials (resolved: env > config_local.json > empty) ----
     std::wstring tvdbApiKey;
@@ -106,7 +130,7 @@ struct Config {
     std::vector<std::wstring> quarantineReasons = {
         L"Duplicate", L"File Corrupt", L"ffprobe error",
         L"Not a recognized file format", L"Unnecessary file",
-        L"Unresolved", L"Name too long" };
+        L"Unresolved", L"Name too long", L"Wrong language" };
 
     // --- 9. Naming templates ---------------------------------------------------
     std::wstring tvSeasonDirTemplate   = L"{show} ({year}) S{season:02d} E{ep_count:02d}";

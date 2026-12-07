@@ -27,7 +27,8 @@ Config testConfig() {
 MediaFile row(long long id, const std::wstring& path, const std::wstring& st,
               const std::wstring& qreason = L"", const std::wstring& rreason = L"",
               long long height = 1080, long long bitrate = 5000000,
-              double duration = 1200.0) {
+              double duration = 1200.0, const std::wstring& audio = L"",
+              const std::wstring& subs = L"") {
     MediaFile m;
     m.id = id;
     m.filePath = path;
@@ -41,6 +42,8 @@ MediaFile row(long long id, const std::wstring& path, const std::wstring& st,
     m.status = st;
     m.quarantineReason = qreason;
     m.reviewReason = rreason;
+    m.audioLangs = audio;
+    m.subLangs = subs;
     return m;
 }
 
@@ -224,6 +227,177 @@ static void t_probe_verdicts() {
     CHECK(classifyProbeFailure(probeFail(L"no video stream or zero duration (file corrupt?)")) == ProbeVerdict::Unusable);
 }
 
+// --- language tags -----------------------------------------------------------
+
+static void t_language_tags() {
+    BEGIN_TEST("quarantine: language tag normalization");
+    // The same language reaches us in three spellings: the ISO 639-2/T code
+    // ffprobe reports, the older /B code Matroska carries, and a two-letter
+    // code someone writes into preferred_languages.
+    CHECK_W(normalizeLanguage(L"eng"), L"eng");
+    CHECK_W(normalizeLanguage(L"ENG"), L"eng");
+    CHECK_W(normalizeLanguage(L" en "), L"eng");
+    CHECK_W(normalizeLanguage(L"en-US"), L"eng");
+    CHECK_W(normalizeLanguage(L"zh_CN"), L"zho");
+    CHECK_W(normalizeLanguage(L"english"), L"eng");
+    CHECK_W(normalizeLanguage(L"fre"), L"fra");
+    CHECK_W(normalizeLanguage(L"fra"), L"fra");
+    CHECK_W(normalizeLanguage(L"GER"), L"deu");
+    CHECK_W(normalizeLanguage(L"chi"), L"zho");
+    CHECK_W(normalizeLanguage(L"dut"), L"nld");
+    CHECK_W(normalizeLanguage(L"rum"), L"ron");
+    CHECK_W(normalizeLanguage(L"und"), L"und");   // not an alias: stays itself
+    CHECK_W(normalizeLanguage(L""), L"");
+
+    // A stored column, deduplicated and sorted; blanks dropped, 'und' kept so
+    // the caller can see that a stream exists but says nothing.
+    const std::vector<std::wstring> jpnEng = parseLanguageList(L"jpn,eng,,eng");
+    CHECK(jpnEng.size() == 2);
+    CHECK_W(jpnEng[0], L"eng");
+    CHECK_W(jpnEng[1], L"jpn");
+    const std::vector<std::wstring> alias = parseLanguageList(L"fre, ger, chi");
+    CHECK(alias.size() == 3);
+    CHECK_W(alias[0], L"deu");
+    CHECK_W(alias[1], L"fra");
+    CHECK_W(alias[2], L"zho");
+    CHECK(parseLanguageList(L"").empty());
+    const std::vector<std::wstring> und = parseLanguageList(L"und");
+    CHECK(und.size() == 1);
+    CHECK_W(und[0], L"und");
+    CHECK(isUnknownLanguage(L"und"));
+    CHECK(isUnknownLanguage(L"mis"));
+    CHECK(isUnknownLanguage(L"zxx"));
+    CHECK(!isUnknownLanguage(L"eng"));
+}
+
+// --- the language rule -------------------------------------------------------
+
+static void t_language_rule() {
+    BEGIN_TEST("quarantine: audio language rule");
+    const Config cfg = testConfig();
+    CHECK(!cfg.quarantineWrongAudioLanguage);   // off by default: it is a taste call
+
+    // The classifier itself answers for every row, switch or not.
+    CHECK(classifyLanguages(row(1, L"H:\\a.mkv", status::PARSED, L"", L"", 1080, 5000000,
+                               1200.0, L"jpn,eng"), cfg) == LanguageVerdict::Usable);
+    CHECK(classifyLanguages(row(1, L"H:\\a.mkv", status::PARSED, L"", L"", 1080, 5000000,
+                               1200.0, L"jpn", L"eng"), cfg) == LanguageVerdict::Usable);
+    CHECK(classifyLanguages(row(1, L"H:\\a.mkv", status::PARSED, L"", L"", 1080, 5000000,
+                               1200.0, L"jpn", L"spa,chi"), cfg) == LanguageVerdict::Unusable);
+
+    std::vector<MediaFile> rows = {
+        row(1, L"H:\\Video\\dub.mkv", status::PARSED, L"", L"", 1080, 5000000, 1200.0,
+            L"jpn,eng"),                       // English dub track present: fine
+        row(2, L"H:\\Video\\foreign.mkv", status::PARSED, L"", L"", 1080, 5000000, 1200.0,
+            L"fra", L"eng,spa"),               // no English audio, English subs: fine
+        row(3, L"H:\\Video\\subtitled.mkv", status::PARSED, L"", L"", 1080, 5000000, 1200.0,
+            L"jpn", L"spa,chi"),               // neither: this is the one
+        row(4, L"H:\\Video\\no-subs.mkv", status::PARSED, L"", L"", 1080, 5000000, 1200.0,
+            L"kor"),                           // no subtitle streams at all
+        row(5, L"H:\\Video\\untagged.mkv", status::PARSED, L"", L"", 1080, 5000000, 1200.0,
+            L"und"),                           // muxer wrote no language
+        row(6, L"H:\\Video\\no-probe.mkv", status::PARSED, L"", L"", 0, 0, 0.0,
+            L"jpn"),                           // empty columns: the probe never ran
+        row(7, L"H:\\Video\\alias.mkv", status::PARSED, L"", L"", 1080, 5000000, 1200.0,
+            L"fre,ger", L"spa"),               // /B aliases: still no English
+    };
+
+    // Only the language rule under test: the other rules would pick up the
+    // no-probe row (correctly) and hide what this rule decided.
+    auto langCfg = [] {
+        Config c = testConfig();
+        c.quarantineUnusable = false;
+        c.quarantineUnrecognized = false;
+        c.quarantineUnparseable = false;
+        c.quarantineLowConfidence = false;
+        return c;
+    };
+    Config off = langCfg();
+    CHECK(selectQuarantineCandidates(rows, off).empty());   // the rule is off
+
+    Config on = langCfg();
+    on.quarantineWrongAudioLanguage = true;
+    const auto sel = selectQuarantineCandidates(rows, on);
+    CHECK(sel.size() == 3);
+    CHECK_W(categoryOf(sel, L"H:\\Video\\subtitled.mkv"), kQuarantineCatLanguage);
+    CHECK_W(reasonOf(sel, L"H:\\Video\\subtitled.mkv"), kQuarantineReasonLanguage);
+    CHECK_W(categoryOf(sel, L"H:\\Video\\no-subs.mkv"), kQuarantineCatLanguage);
+    CHECK_W(categoryOf(sel, L"H:\\Video\\alias.mkv"), kQuarantineCatLanguage);
+    CHECK_W(categoryOf(sel, L"H:\\Video\\dub.mkv"), L"<not selected>");
+    CHECK_W(categoryOf(sel, L"H:\\Video\\foreign.mkv"), L"<not selected>");
+    CHECK_W(categoryOf(sel, L"H:\\Video\\untagged.mkv"), L"<not selected>");
+    CHECK_W(categoryOf(sel, L"H:\\Video\\no-probe.mkv"), L"<not selected>");
+    for (const auto& c : sel) CHECK(!c.verify);   // never a probe question
+
+    // A trimmed quarantine_reasons list still moves the file, under Unresolved.
+    Config trimmed = langCfg();
+    trimmed.quarantineWrongAudioLanguage = true;
+    trimmed.quarantineReasons = { L"Unresolved", L"File Corrupt" };
+    const auto t = selectQuarantineCandidates({ rows[2] }, trimmed);
+    CHECK(t.size() == 1);
+    CHECK_W(t[0].quarantineReason, L"Unresolved");
+
+    // preferred_languages is the anchor: 'en' in the list reaches the 'eng' tag,
+    // and a language added to the list stops being a reason to move.
+    Config french = langCfg();
+    french.quarantineWrongAudioLanguage = true;
+    french.preferredLanguages = { L"fr" };
+    CHECK(classifyLanguages(rows[6], french) == LanguageVerdict::Usable); // fre == fr
+    CHECK(classifyLanguages(rows[2], french) == LanguageVerdict::Unusable);
+    Config none = langCfg();
+    none.quarantineWrongAudioLanguage = true;
+    none.preferredLanguages.clear();
+    CHECK(selectQuarantineCandidates(rows, none).empty());   // nothing to match
+
+    // Subtitles stop rescuing the file when the switch says so.
+    Config audioOnly = langCfg();
+    audioOnly.quarantineWrongAudioLanguage = true;
+    audioOnly.languageAcceptPreferredSubs = false;
+    const auto strict = selectQuarantineCandidates(rows, audioOnly);
+    CHECK(strict.size() == 4);
+    CHECK_W(categoryOf(strict, L"H:\\Video\\foreign.mkv"), kQuarantineCatLanguage);
+
+    // Rows with no audio language tag: off they are left alone, on they count.
+    Config unknownAudio = langCfg();
+    unknownAudio.quarantineWrongAudioLanguage = true;
+    unknownAudio.languageFlagUnknownAudio = true;
+    const auto ua = selectQuarantineCandidates(rows, unknownAudio);
+    CHECK(ua.size() == 4);
+    CHECK_W(categoryOf(ua, L"H:\\Video\\untagged.mkv"), kQuarantineCatLanguage);
+    CHECK_W(categoryOf(ua, L"H:\\Video\\no-probe.mkv"), L"<not selected>");
+
+    // Subtitle tags missing: leave the row alone instead of guessing.
+    Config unknownSubs = langCfg();
+    unknownSubs.quarantineWrongAudioLanguage = true;
+    unknownSubs.languageUnknownSubsAreMissing = false;
+    const auto us = selectQuarantineCandidates(rows, unknownSubs);
+    CHECK(us.size() == 2);
+    CHECK_W(categoryOf(us, L"H:\\Video\\no-subs.mkv"), L"<not selected>");
+    CHECK_W(categoryOf(us, L"H:\\Video\\subtitled.mkv"), kQuarantineCatLanguage);
+
+    // Aliases off: the /B spelling is no longer folded into the code the config
+    // uses, so "fre,ger" cannot match a preferred list that says "deu".
+    Config noAlias = langCfg();
+    noAlias.quarantineWrongAudioLanguage = true;
+    noAlias.preferredLanguages = { L"deu", L"eng" };
+    CHECK(classifyLanguages(rows[6], noAlias) == LanguageVerdict::Usable);
+    noAlias.languageMatchAliasTags = false;
+    CHECK(classifyLanguages(rows[6], noAlias) == LanguageVerdict::Unusable);
+
+    // Precedence: a row with both a name problem and the language problem keeps
+    // the name problem, because that is the one that blocks filing it.
+    Config both = testConfig();
+    both.quarantineWrongAudioLanguage = true;
+    std::vector<MediaFile> mixed = {
+        row(1, L"H:\\Video\\both.mkv", status::NEEDS_REVIEW, L"", L"Unparseable filename",
+            1080, 5000000, 1200.0, L"jpn", L"spa"),
+    };
+    const auto m = selectQuarantineCandidates(mixed, both);
+    CHECK(m.size() == 1);
+    CHECK_W(m[0].category, kQuarantineCatUnparseable);
+    CHECK_W(m[0].quarantineReason, L"Unresolved");
+}
+
 // --- the share guard rail ----------------------------------------------------
 
 static void t_share_cap() {
@@ -244,7 +418,8 @@ static void t_share_cap() {
 // Inserts one inventory row for a file that exists on disk.
 long long addRow(Database& db, const fs::path& file, const std::wstring& st,
                  const std::wstring& qreason = L"", long long height = 1080,
-                 double duration = 1200.0) {
+                 double duration = 1200.0, const std::wstring& audio = L"",
+                 const std::wstring& subs = L"") {
     ScanRecord rec;
     rec.driveRoot = file.parent_path().wstring();
     rec.filePath = file.wstring();
@@ -255,6 +430,8 @@ long long addRow(Database& db, const fs::path& file, const std::wstring& st,
     rec.videoHeight = height;
     rec.bitrate = height ? 5000000 : 0;
     rec.duration = duration;
+    rec.audioLangs = audio;
+    rec.subLangs = subs;
     rec.parseSource = L"RULE";
     rec.status = st;
     rec.quarantineReason = qreason;
@@ -474,6 +651,54 @@ static void t_job_rescues_false_positives() {
     CHECK(m.qualityScore > 0.0);
 }
 
+// The language rule needs no ffprobe: the scan already stored the stream
+// languages, and a fake file is enough to prove the move happens.
+static void t_job_language_moves() {
+    BEGIN_TEST("quarantine: wrong-language rows move in apply mode");
+    Scratch s(L"mo_q5");
+    Config cfg = s.cfg;
+    cfg.quarantineWrongAudioLanguage = true;
+    cfg.quarantineUnusable = false;
+    cfg.quarantineUnparseable = false;
+    cfg.quarantineLowConfidence = false;
+    cfg.quarantineMaxSharePercent = 0;
+    s.open(cfg);
+
+    const fs::path foreign = makeFile(s.root / L"Video" / L"foreign-no-subs.mkv", "x");
+    const fs::path withSubs = makeFile(s.root / L"Video" / L"foreign-english-sub.mkv", "x");
+    const fs::path dubbed = makeFile(s.root / L"Video" / L"english-dub.mkv", "x");
+    addRow(s.db, foreign, status::PARSED, L"", 1080, 1200.0, L"jpn", L"");
+    addRow(s.db, withSubs, status::PARSED, L"", 1080, 1200.0, L"fra", L"eng,spa");
+    addRow(s.db, dubbed, status::PARSED, L"", 1080, 1200.0, L"jpn,eng", L"jpn");
+
+    JobContext ctx;
+    ctx.cfg = cfg;
+    ctx.db = &s.db;
+    ctx.log = s.log.get();
+    ctx.mode = runmode::DRY_RUN;
+
+    const JobOutcome dry = jobQuarantine(ctx);
+    CHECK(dry.ok);
+    CHECK(ctx.plan.rows.size() == 1);
+    CHECK_W(ctx.plan.rows[0][4], kQuarantineCatLanguage);
+    CHECK_W(ctx.plan.rows[0][6], kQuarantineReasonLanguage);
+    CHECK(ctx.plan.rows[0][7].find(L"TV\\Wrong language") != std::wstring::npos);
+    CHECK(fs::exists(foreign) && fs::exists(withSubs) && fs::exists(dubbed));
+    CHECK(!fs::exists(fs::path(cfg.quarantineDir) / L"TV\\Wrong language"));
+
+    ctx.plan = PlanTable{};
+    ctx.mode = runmode::APPLY;
+    const JobOutcome applied = jobQuarantine(ctx);
+    CHECK(applied.ok);
+    CHECK(!fs::exists(foreign));
+    CHECK(fs::exists(withSubs) && fs::exists(dubbed));
+    CHECK(fs::exists(fs::path(cfg.quarantineDir) / L"TV\\Wrong language" / L"foreign-no-subs.mkv"));
+    MediaFile m;
+    CHECK(s.db.getFileById(1, m));
+    CHECK_W(m.status, status::QUARANTINED);
+    CHECK_W(m.quarantineReason, kQuarantineReasonLanguage);
+}
+
 } // namespace
 
 void tests_quarantine() {
@@ -481,9 +706,12 @@ void tests_quarantine() {
     t_job_share_cap_blocks_apply();
     t_job_unusable_needs_ffprobe();
     t_job_rescues_false_positives();
+    t_job_language_moves();
     t_unusable();
     t_unrecognized();
     t_ambiguous();
+    t_language_tags();
+    t_language_rule();
     t_exclusions();
     t_precedence_and_order();
     t_probe_verdicts();

@@ -17,9 +17,11 @@ a scriptable CLI.
   detection with quality-ranked keep decisions, TVDB v4 and TMDB
   lookups with persistent caches.
 - **Quarantine** — a switch per category: files ffprobe cannot read (each
-  confirmed by a second probe) and files whose names could never be worked
-  out move to reason folders under `quarantine_dir`, with an apply-time cap
-  on how much of the library one run may move.
+  confirmed by a second probe), files whose names could never be worked out,
+  and — off by default, with its own switches — files whose audio is in a
+  language outside your `preferred_languages` with no subtitle to fall back on
+  all move to reason folders under `quarantine_dir`, with an apply-time cap on
+  how much of the library one run may move.
 - **Native GUI** — single window, dark theme, custom-drawn grid/log/
   progress, jobs on a worker thread.
 
@@ -56,7 +58,7 @@ MediaOrganizer.exe --cli tv
 MediaOrganizer.exe --cli movies
 MediaOrganizer.exe --cli review
 MediaOrganizer.exe --cli apply      # executes data\decisions.json
-MediaOrganizer.exe --cli quarantine # unusable + unnameable files -> quarantine_dir
+MediaOrganizer.exe --cli quarantine # unusable, unnameable (+ wrong-language, if switched on)
 ```
 
 Add `--apply` to actually move files, `--dry-run` to force plan-only,
@@ -71,7 +73,7 @@ queue) lives next to the executable and is git-ignored.
 - `docs/implementation.md` — architecture and build internals
 - `docs/tests.md` — test suite
 - `docs/engineEvaluation.md` — measured behaviour on a real 9,478-file library (dry run)
-- `docs/history.md` - version history (current: **0.3.0**)
+- `docs/history.md` - version history (current: **0.4.0**)
 - `specs/` — platform-independent specifications (porting target)
 
 ## Repository layout

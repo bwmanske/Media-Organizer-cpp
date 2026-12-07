@@ -43,6 +43,9 @@ private:
         // Settings > Advanced, quarantine rules
         ID_ADV_QUAR_UNUSABLE, ID_ADV_QUAR_UNRECOGNIZED, ID_ADV_QUAR_NAMES,
         ID_ADV_QUAR_LOWCONF, ID_ADV_QUAR_VERIFY,
+        // Settings > Advanced, the language rule
+        ID_ADV_LANG, ID_ADV_LANG_SUBS, ID_ADV_LANG_UNKNOWN_AUDIO,
+        ID_ADV_LANG_UNKNOWN_SUBS, ID_ADV_LANG_ALIASES,
     };
 
     // --- message handlers -----------------------------------------------------
@@ -108,6 +111,12 @@ private:
     bool quarNames_ = true;         // "Unparseable filename"
     bool quarLowConf_ = true;       // "Low-confidence parse"
     bool quarVerify_ = true;        // re-probe before moving anything
+    // Settings > Advanced: the language rule (off by default)
+    bool langRule_ = false;         // audio in no preferred language, no subs
+    bool langSubs_ = true;          // a preferred-language subtitle track rescues it
+    bool langUnknownAudio_ = false; // rows whose audio carries no language tag
+    bool langUnknownSubs_ = true;   // untagged subtitles count as no subtitles
+    bool langAliases_ = true;       // fre/fra, ger/deu, chi/zho are the same tag
     POINT mouse_{-1, -1};
     std::wstring lastJobMessage_;
     std::wstring lastJobScript_;
@@ -131,6 +140,7 @@ private:
     HWND edits_[kFieldCount] = {};
     static const wchar_t* const* fieldLabels();
     gp::Rect advOrigin_{0, 0, 0, 0}; // Advanced heading anchor (Settings tab)
+    gp::Rect advSubCaption_{0, 0, 0, 0}; // caption above the language switches
     int advWidth_ = 280;             // one Advanced column, from advLabelWidth()
     int advCol2X_ = 0;               // x of the second column (= advX if one)
     int advColumns_ = 1;             // 1 (stacked) or 2 columns
