@@ -42,6 +42,16 @@ struct Config {
     bool matchRawTitleFirst = false; // query the raw title before derived names
     bool dupesUseSeriesName = true;  // group TV duplicates by series, not title
     bool parseFolderSeasons = true;  // take a missing season from a season folder
+    // Recognize season directories the TV job did not write itself. The strict
+    // form is exactly "<Show> (YYYY) SNN ENN"; the loose one also accepts a
+    // missing year or episode count, trailing "(complete)"-style notes, empty
+    // "()" brackets, "Season 2" spelled out, and encode markers
+    // ("Bewitched Season 2 1080p h265"). Measured on the reference library: of
+    // the 236 directories holding TV rows, 46 matched strictly and 218 match
+    // loosely - 875 rows vs 3,844 - and an unrecognized season directory means
+    // the job moves the files to a new folder under the destination root
+    // instead of renaming the one they already sit in.
+    bool looseSeasonDirs = true;
 
     // --- 2c. Quarantine job (Settings tab > "Advanced") ---------------------
     // What the quarantine job may move. Three independent rules - unusable

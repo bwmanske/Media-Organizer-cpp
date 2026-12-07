@@ -51,6 +51,9 @@
     "dupes_use_series": true,
     "parse_folder_seasons": true,
 
+    "_season_dir_comment": "When the TV job plans a season it first asks whether the files already sit in a season directory. Off, only the exact shape it writes itself counts ('Show (2001) S02 E24'). On, a folder also counts with a missing year or episode count, a trailing '(complete)' note, 'Season 2' spelled out, or encode markers after it ('Bewitched Season 2 1080p h265'). What counts decides where the files land: an unrecognized folder means the season is rebuilt under tv_destination_root and the original is left behind.",
+    "loose_season_dirs": true,
+
     "_quarantine_comment": "The 'quarantine' job: which files may leave the library. 'unusable' is a file ffprobe could not read (it is re-probed first, and only moved if it still fails); 'unrecognized' is an exotic container, off by default because ffprobe usually reads those; the last two are files whose names could not be worked out. quarantine_max_share_percent refuses an apply run that would move more than that share of the inventory (0 disables it).",
     "quarantine_unusable": true,
     "quarantine_unrecognized": false,

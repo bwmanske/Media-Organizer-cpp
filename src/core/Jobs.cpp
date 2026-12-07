@@ -854,8 +854,15 @@ JobOutcome jobOrganizeTv(JobContext& ctx) {
         if (targetDir.empty()) {
             for (const auto* f : files) {
                 const std::wstring parent = dirNameOf(f->filePath);
-                const auto parsedDir = parseSeasonDirName(baseNameOf(parent));
-                if (!(parsedDir && titlesMatch(parsedDir->show, show))) continue;
+                const auto parsedDir = cfg.looseSeasonDirs
+                                           ? parseSeasonDirNameLoose(baseNameOf(parent))
+                                           : parseSeasonDirName(baseNameOf(parent));
+                if (!parsedDir) continue;
+                if (!parsedDir->show.empty()) {
+                    if (!titlesMatch(parsedDir->show, show)) continue;
+                } else if (parsedDir->season != season) {
+                    continue;   // a bare "Season 3" folder, and not this season
+                }
                 if (parsedDir->year == year && parsedDir->season == season &&
                     parsedDir->eps == expectedCount) {
                     targetDir = parent;

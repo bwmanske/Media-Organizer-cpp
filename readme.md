@@ -74,7 +74,7 @@ queue) lives next to the executable and is git-ignored.
 - `docs/implementation.md` — architecture and build internals
 - `docs/tests.md` — test suite
 - `docs/engineEvaluation.md` — measured behaviour on a real 9,478-file library (dry run)
-- `docs/history.md` - version history (current: **0.4.1**)
+- `docs/history.md` - version history (current: **0.4.2**)
 - `specs/` — platform-independent specifications (porting target)
 
 ## Repository layout

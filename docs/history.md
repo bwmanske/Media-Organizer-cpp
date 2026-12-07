@@ -1,5 +1,43 @@
 # Version History
 
+## 0.4.2 - 2026-12-07 (TV job: recognize season folders you did not create)
+
+The language-rule review surfaced the oldest open defect in the backlog (item 4):
+the TV job only recognizes a season directory in the exact shape it writes
+itself, `Show (2001) S02 E24`. Anything else - a folder with an empty year, a
+trailing `(complete)`, the season spelled out, encode markers after it - is not
+recognized, so the job rebuilds the season under `tv_destination_root` and
+leaves the original folder where it was, with the files pulled out of it.
+
+- **`parseSeasonDirNameLoose`** (`src/core/NameParse.cpp`) fills the same
+  `SeasonDirName` fields as the strict parser and additionally accepts: a
+  missing or empty year (`Dragon Ball Z Kai () S01 E`), a missing episode count,
+  a trailing note (`The Dangers in My Heart (2023) S01 E12 (complete)`), a
+  spelled-out season with encode noise (`Bewitched Season 2 1080p h265`), a year
+  after the season (`Futurama S04 E24 (1999)`), and a bare `Season 2` - returned
+  with an empty `show`, which the caller matches on the season number alone.
+  Brackets inside a name survive (`The Office (US) (2005) S03 E01`).
+- **One switch**: `advanced.loose_season_dirs`, on by default, as the Settings >
+  Advanced checkbox *Loose season folder names* in the *Matching & general*
+  column. Off, the strict shape from 0.4.1 is used unchanged.
+- **Measured on the reference library**: of the 236 directories holding TV rows,
+  46 match strictly and 218 loosely (875 rows vs 3,844). A dry run over the same
+  inventory plans the same **3,102 file moves** either way - the switch does not
+  decide what is organized, only where it lands: 47 seasons verified in place
+  (was 24), 35 directories renamed in place (was 2), 1,790 files moved inside
+  the tree they are in (was 521), 1,312 pulled out to the destination root
+  (was 2,581). No apply run was performed; nothing was moved.
+- **Checked while measuring**: the 127 language-rule rows with no year in their
+  name (v0.4.1's open loose end) are 7 titles in 2 folders, all foreign dubs of
+  animation - `Dragon Ball Z Kai` (French, 89 rows), `Sousou no Frieren`,
+  `Sentenced to Be a Hero`, `Saga of Tanya the Evil` (Portuguese). None is
+  dialogue-free, so `language_no_dialogue_titles` stays empty on this library;
+  102 of the 127 would date correctly from another row with the same title,
+  which is a scan improvement, not a language-rule one.
+- **Tests**: 613 → **690 checks, 0 failures** (`t_season_dir_names`: strict/loose
+  agreement, the ten loose-only folder shapes, both forms rejecting `Video`,
+  `TV`, `Season 1999` and a bare `2`; `loose_season_dirs` load/save coverage).
+
 ## 0.4.1 - 2026-12-07 (language rule: films with nothing to say)
 
 Asked whether "primary audio language" should mean the *default* track, the

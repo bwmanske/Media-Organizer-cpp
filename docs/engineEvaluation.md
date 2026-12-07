@@ -378,7 +378,9 @@ Still open, with the measured impact:
 4. **Season-dir regex is too strict**: 887 more folders would be
    recognized if trailing `(complete)` noise, empty `()` years and a
    missing episode count were tolerated; `Bewitched Season 2 1080p h265`
-   style names are not handled at all.
+   style names are not handled at all. Fixed in 0.4.2 as
+   `loose_season_dirs` (`parseSeasonDirNameLoose`): of the 236 directories
+   holding TV rows, 46 match the strict shape and 218 match the loose one.
 5. **More encode markers** should be cut: `VOSTFR` (302 titles),
    `MULTI`/`MULTi` (497), and audio tags with decimal points (`DD5.1`,
    `DDP2.0`, `LPCM 2.0`), which the marker table only matches in its
@@ -574,6 +576,55 @@ only be exempted by a title list, which is why the list is a user setting and
 starts empty. With the exemption on and everything else default, the dry run is
 unchanged at **1,307 candidates**, which is the point: the exception exists to
 stop a wrong move, not to plan more of them.
+
+## Loose season directories (v0.4.2)
+
+The TV job re-identifies the folder a season already sits in, so it can
+rename that folder in place instead of building a second one under
+`tv_destination_root`. Until now it recognized only the exact name it writes
+itself. Counting the real parent directories of TV/UNKNOWN rows and running
+both parsers over them:
+
+| | directories | rows under them |
+|---|---|---|
+| parent directories of TV/UNKNOWN rows | 236 | 7,186 |
+| recognized strictly (`Show (2001) S02 E24`) | 46 | 875 |
+| recognized loosely (`loose_season_dirs`) | 218 | 3,844 |
+
+The folder names in that gap are the ordinary ones: `Dragon Ball Z Kai () S01 E`
+(an empty year, no episode count, 91 rows), `The Dangers in My Heart (2023) S01
+E12 (complete)`, `Mobile Suit Gundam (1979) S01 E43 (complete)`, `Bewitched
+Season 2 1080p h265`.
+
+Because an unrecognized folder is not renamed but rebuilt under the destination
+root, this changes where files land. Dry run over the same inventory, same 3,102
+planned file moves either way:
+
+| | loose on | loose off |
+|---|---|---|
+| seasons whose existing directory was verified correct | 47 | 24 |
+| directories renamed in place | 35 | 2 |
+| moves that stay inside the source tree | 1,790 | 521 |
+| moves pulled out to the destination root | 1,312 | 2,581 |
+| target directories under the destination root | 74 | 130 |
+
+So the switch decides whether the library is tidied where it stands or
+rearranged: 1,269 more files stay put, and no season ends up duplicated across
+two trees.
+
+## The 127 undated language rows (v0.4.2 check)
+
+The v0.4.1 note left 127 of the 1,217 language candidates without a year, and
+therefore only reachable through the user's title list. Listing them showed the
+list is not needed on this library: they are 7 titles in 2 season folders, all
+foreign dubs of animation - `Dragon Ball Z Kai` (audio `fre,jpn`, subtitles
+`fre`, 89 of the 127), `Saga of Tanya the Evil`, `Sentenced to Be a Hero`,
+`Sousou no Frieren` (all `jpn,por` with Portuguese subtitles). None is silent or
+dialogue-free, so the correct answer is to quarantine them, not exempt them, and
+`language_no_dialogue_titles` stays empty. The names are also not really undated:
+102 of the 127 have another row in the library with the same parsed title and a
+year (`Dragon Ball Z Kai` → 2009), so a scan that carried years across rows of
+one title would date them - a follow-up, not a language-rule problem.
 
 ## How to re-run this evaluation
 

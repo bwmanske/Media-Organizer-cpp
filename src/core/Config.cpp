@@ -122,6 +122,7 @@ Config ConfigManager::load(std::wstring* errorOut) const {
             cfg.matchRawTitleFirst = getBool(adv, "raw_title_first", cfg.matchRawTitleFirst);
             cfg.dupesUseSeriesName = getBool(adv, "dupes_use_series", cfg.dupesUseSeriesName);
             cfg.parseFolderSeasons = getBool(adv, "parse_folder_seasons", cfg.parseFolderSeasons);
+            cfg.looseSeasonDirs = getBool(adv, "loose_season_dirs", cfg.looseSeasonDirs);
 
             cfg.quarantineUnusable   = getBool(adv, "quarantine_unusable", cfg.quarantineUnusable);
             cfg.quarantineUnrecognized = getBool(adv, "quarantine_unrecognized", cfg.quarantineUnrecognized);
@@ -236,6 +237,7 @@ bool ConfigManager::save(const Config& cfg, std::wstring* errorOut) const {
         { "raw_title_first",      cfg.matchRawTitleFirst },
         { "dupes_use_series",     cfg.dupesUseSeriesName },
         { "parse_folder_seasons", cfg.parseFolderSeasons },
+        { "loose_season_dirs", cfg.looseSeasonDirs },
         { "quarantine_unusable",  cfg.quarantineUnusable },
         { "quarantine_unrecognized", cfg.quarantineUnrecognized },
         { "quarantine_unparseable_names", cfg.quarantineUnparseable },

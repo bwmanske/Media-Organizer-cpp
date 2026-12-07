@@ -112,6 +112,21 @@ checkbox in the Settings tab.
 | `raw_title_first` | `false` | query the raw file-name title before the derived names |
 | `dupes_use_series` | `true` | group TV duplicates by derived series + S/E rather than raw title + S/E (26 TV groups → 265 with this on) |
 | `parse_folder_seasons` | `true` | take the season (and year) from a `Show (YYYY) S01 E24` directory, so episode-only names resolve |
+| `loose_season_dirs` | `true` | recognize season directories this program did not write, so the TV job renames or reuses the folder the files sit in instead of building a second one under the destination root |
+
+`loose_season_dirs` decides how the TV job identifies an *existing* season
+directory. Off, only the exact shape this program writes - `Show (2001) S02 E24` -
+counts. On, a directory also counts when the year or the episode count is missing
+(`Dragon Ball Z Kai () S01 E`), when a note trails it
+(`The Dangers in My Heart (2023) S01 E12 (complete)`), when the season is spelled
+out with encode noise after it (`Bewitched Season 2 1080p h265`), or when the year
+sits after the season. A bare `Season 2` counts too, matched on the season number
+alone. What is recognized changes where files go: an unrecognized folder means the
+season is rebuilt under `tv_destination_root` and the original is left behind.
+Measured on the reference library, the plan is the same 3,102 moves either way,
+but of the 236 directories holding TV rows 46 match strictly and 218 loosely, so
+1,790 files move inside the tree they are already in rather than 521, and 35
+directories are renamed in place instead of 2.
 
 Order of series-name guesses: split title, then the nearest plausible folder
 (`Unsorted`, `TV`, `HDTV`, ... never count as a series), then the raw title —

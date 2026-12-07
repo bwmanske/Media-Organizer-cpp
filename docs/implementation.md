@@ -123,6 +123,23 @@ same derived series name when `dupes_use_series` is on (26 TV groups
 before, 265 after on this library). Because the derivation is done at job
 time from `parsed_title` + path, no schema change or re-scan is needed.
 
+Before moving a season the job asks whether the files already sit in a
+season directory, so it can rename that directory instead of building a
+second one under the destination root. `parseSeasonDirName`
+(`src/core/PathSafety.cpp`) recognizes only the exact shape the job writes,
+`Show (2001) S02 E24`; `parseSeasonDirNameLoose` (`src/core/NameParse.cpp`,
+`loose_season_dirs`) also accepts a missing year or episode count, a
+trailing `(complete)`-style note, empty `()` brackets, a spelled-out
+`Season 2`, encode markers after the season and a year behind it, and
+returns an empty `show` for a bare `Season 3` so the caller can match it on
+the season number alone. Both fill the same `SeasonDirName` struct, so the
+job's decision code is one ternary. Measured on the reference library: of
+the 236 directories holding TV rows, 46 match strictly and 218 loosely; the
+dry run plans the same 3,102 file moves either way, but with the switch on
+1,790 of them stay inside the tree they are in (521 with it off), 47 seasons
+are verified in place instead of 24, and 35 directories are renamed rather
+than 2.
+
 ### Quarantine: what may leave the library
 
 `src/core/Quarantine.cpp` is a job, not a policy: the *what* lives in fourteen

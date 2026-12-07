@@ -115,11 +115,25 @@ static void t_advanced_section() {
     {
         // The same keys are accepted at the top level, for a hand-edited file.
         std::ofstream(tmp / "config.json", std::ios::binary)
-            << R"({ "dupes_use_series": false, "parse_folder_seasons": false })";
+            << R"({ "dupes_use_series": false, "parse_folder_seasons": false,)"
+               R"( "loose_season_dirs": false })";
         ConfigManager mgr(tmp.wstring());
         const Config cfg = mgr.load();
         CHECK(!cfg.dupesUseSeriesName);
         CHECK(!cfg.parseFolderSeasons);
+        CHECK(!cfg.looseSeasonDirs);
+        CHECK(ConfigManager(tmp.wstring()).load().looseSeasonDirs ==
+              false);   // flat form reaches the nested accessor too
+    }
+    {
+        // Loose season-directory matching: on by default, and it survives a save.
+        std::error_code ec;
+        fs::remove(tmp / "config.json", ec);
+        CHECK(ConfigManager(tmp.wstring()).load().looseSeasonDirs);
+        Config cfg;
+        cfg.looseSeasonDirs = false;
+        CHECK(ConfigManager(tmp.wstring()).save(cfg));
+        CHECK(!ConfigManager(tmp.wstring()).load().looseSeasonDirs);
     }
     {
         // Quarantine rules: defaults are conservative, and the share cap is

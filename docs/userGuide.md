@@ -82,6 +82,7 @@ before it is looked up. Every switch is a plain checkbox.
 | Query raw title first | `raw_title_first` | off | try the raw file-name title before the derived names |
 | Duplicates key = series | `dupes_use_series` | on | group same-series/same-episode copies instead of same-file-name copies |
 | Season from season folders | `parse_folder_seasons` | on | a `Show (YYYY) S01 E12` folder supplies the season (and year), so `Episode 07 - Title.mkv` resolves |
+| Loose season folder names | `loose_season_dirs` | on | when the TV job looks for the folder a season already sits in, accept `Bewitched Season 2 1080p h265`, `Show () S01 E` and `Show (2023) S01 E12 (complete)` as well as the exact `Show (2001) S02 E24` it writes itself - the season is renamed where it is instead of rebuilt under the destination root |
 | Remove empty source dirs | `remove_empty_source_dirs` | on | prune source folders emptied by a move |
 | Organize partial seasons | `organize_partial_seasons` | off | plan a season even when episodes are missing |
 | Unusable files | `quarantine_unusable` | on | quarantine files ffprobe could not read |
@@ -118,6 +119,7 @@ accepted at the top level, see `config.example.json`):
   "raw_title_first": false,
   "dupes_use_series": true,
   "parse_folder_seasons": true,
+  "loose_season_dirs": true,
 
   "quarantine_unusable": true,
   "quarantine_unrecognized": false,
@@ -212,10 +214,11 @@ stop cluttering the other plans:
   That list starts empty because only you know which titles in a library have no
   dialogue, and the automatic signals are rare: on the reference library 10 rows
   carry a `zxx` audio tag, none of the 1,217 language rows is dated before 1931,
-  and 127 of the 1,217 have no year at all - those 127 are exactly the rows a
-  title list would cover. The exemption is worth 9 rows in the strictest setting
-  (*No audio language tag* on: 1,454 → 1,445), because silent and music-only
-  files usually carry untagged audio.
+  and 127 of the 1,217 have no year in their name at all - those 127 are the rows
+  only a title list could exempt. (Checked: they are 7 titles of foreign-dubbed
+  animation, so they belong in the plan, not on the list.) The exemption is worth
+  9 rows in the strictest setting (*No audio language tag* on: 1,454 → 1,445),
+  because silent and music-only files usually carry untagged audio.
 
   On the reference library the rule plans 1,217 of 9,478 rows (12.8%) with
   the defaults, while 1,140 files are rescued by an English subtitle track

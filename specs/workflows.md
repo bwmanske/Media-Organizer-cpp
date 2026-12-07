@@ -58,7 +58,12 @@ APPLY: quarantine losers (reason `Duplicate`), failures marked `FAILED`.
    `tv_destination_root/<Show>`; file names from
    `tv_episode_file_template` with official (or `unknown_episode_name`)
    episode titles. Already-organized files are recognized by the season
-   dir regex and only renamed in place if needed.
+   dir regex and only renamed in place if needed. How strictly an existing
+   season directory is recognized is `loose_season_dirs`: off, only this
+   job's own `Show (2001) S02 E24` shape counts; on, folders with a missing
+   year or episode count, a trailing `(complete)` note, a spelled-out
+   `Season 2`, or trailing encode markers count too, so the season is
+   renamed where it sits instead of rebuilt under `tv_destination_root`.
 5. APPLY: mkdirs, moves (no-clobber suffixing), set `target_path`,
    `PLANNED → MOVED`, prune empty source dirs.
 

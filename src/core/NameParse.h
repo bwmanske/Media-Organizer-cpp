@@ -7,6 +7,7 @@
 // Python pipeline. The full rule set is specified in specs/.
 #pragma once
 
+#include "core/PathSafety.h"
 #include "core/common.h"
 
 #include <optional>
@@ -70,6 +71,14 @@ struct SeriesNameOptions {
 std::vector<std::wstring> seriesNameCandidates(const std::wstring& filePath,
                                                const std::wstring& title,
                                                const SeriesNameOptions& opt);
+
+// Loose variant of PathSafety's strict parseSeasonDirName: it fills the same
+// SeasonDirName fields, but a folder still counts when the year or the episode
+// count is missing, when a "(complete)"-style note or an empty "()" hangs off
+// the end, when the season is spelled "Season 2", or when encode markers trail
+// it ("Bewitched Season 2 1080p h265"). A bare "Season 2" folder comes back with
+// an empty `show`: the caller matches it on the season number alone.
+std::optional<SeasonDirName> parseSeasonDirNameLoose(const std::wstring& dirname);
 
 // Full pipeline: rules, then cached LLM result, then live LLM call, then
 // "needs review". `fullPath` supplies the directory-year fallback.

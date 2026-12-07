@@ -364,6 +364,73 @@ FolderHints folderHints(const std::wstring& filePath, int levels) {
     return h;
 }
 
+std::optional<SeasonDirName> parseSeasonDirNameLoose(const std::wstring& dirname) {
+    if (dirname.empty()) return std::nullopt;
+
+    // 1. The season marker, in either spelling, wherever it sits. "S01" needs a
+    //    word boundary on both sides, so "S01E12" is not read as "S01".
+    static const std::wregex sRe(LR"(\bS(\d{1,3})\b)", std::regex::icase);
+    static const std::wregex wordRe(LR"(\bseason[\s._\-]+(\d{1,2})\b)", std::regex::icase);
+    struct Hit { size_t pos = 0, len = 0; int season = 0; bool found = false; };
+    auto first = [&](const std::wregex& re) {
+        Hit h;
+        std::wsmatch m;
+        if (!std::regex_search(dirname, m, re)) return h;
+        h.found = true;
+        h.pos = static_cast<size_t>(m.position(0));
+        h.len = static_cast<size_t>(m.length(0));
+        h.season = std::stoi(m[1].str());
+        return h;
+    };
+    const Hit a = first(sRe), b = first(wordRe);
+    Hit hit;
+    if (a.found && b.found) hit = (b.pos < a.pos) ? b : a;
+    else if (a.found) hit = a;
+    else if (b.found) hit = b;
+    else return std::nullopt;
+
+    SeasonDirName out;
+    out.season = hit.season;
+
+    // 2. Before the marker: the show name. A trailing "(YYYY)" or a bare year
+    //    token is the release year; empty brackets are noise. Brackets *inside*
+    //    the name stay, because "The Office (US)" is the name.
+    std::wstring show = trimTitleEdges(dirname.substr(0, hit.pos));
+    static const std::wregex parenYear(LR"(\(\s*(19\d{2}|20\d{2})\s*\)\s*$)");
+    static const std::wregex bareYear(LR"(\b(19\d{2}|20\d{2})\s*$)");
+    std::wsmatch ym;
+    if (std::regex_search(show, ym, parenYear)) {
+        out.year = std::stoi(ym[1].str());
+        show = show.substr(0, ym.position(0));
+    }
+    show = std::regex_replace(show, std::wregex(LR"(\s*\(\s*\)\s*)"), L" ");
+    if (out.year == 0 && std::regex_search(show, ym, bareYear)) {
+        out.year = std::stoi(ym[1].str());
+        show = show.substr(0, ym.position(0));
+    }
+    out.show = trimTitleEdges(show);
+
+    // 3. After the marker: the expected episode count ("E12"), or a bare number
+    //    once encode noise is dropped; then a year that trailed the season.
+    const std::wstring rest = dirname.substr(hit.pos + hit.len);
+    static const std::wregex eRe(LR"(\bE(\d{1,4})\b)", std::regex::icase);
+    std::wsmatch em;
+    if (std::regex_search(rest, em, eRe)) {
+        out.eps = std::stoi(em[1].str());
+    } else {
+        auto toks = splitOn(trimTitleEdges(rest), L' ');
+        while (!toks.empty() && (isEncodeMarker(toks.back()) || isResolutionToken(toks.back())))
+            toks.pop_back();
+        static const std::wregex numRe(LR"(\d{1,4})");
+        if (!toks.empty() && std::regex_match(toks.back(), em, numRe))
+            out.eps = std::stoi(toks.back());
+    }
+    static const std::wregex anyYear(LR"(\b(19\d{2}|20\d{2})\b)");
+    if (out.year == 0 && std::regex_search(rest, ym, anyYear)) out.year = std::stoi(ym[1].str());
+
+    return out;
+}
+
 std::pair<std::wstring, std::wstring> splitShowAndEpisode(const std::wstring& title) {
     const std::wstring clean = trimTitleEdges(title);
     // The convention is "<Show> - <Episode Title>", so the *first* separated

@@ -227,6 +227,63 @@ static void t_folder_season_parse() {
     CHECK(p.needsReview);
 }
 
+static void t_season_dir_names() {
+    BEGIN_TEST("parse: season directory names");
+    // The shape this program writes: strict and loose agree.
+    const auto strict = parseSeasonDirName(L"Scrubs (2001) S02 E24");
+    const auto loose = parseSeasonDirNameLoose(L"Scrubs (2001) S02 E24");
+    CHECK(strict.has_value() && loose.has_value());
+    if (strict && loose) {
+        CHECK_W(strict->show, L"Scrubs");
+        CHECK(strict->year == 2001 && strict->season == 2 && strict->eps == 24);
+        CHECK_W(loose->show, L"Scrubs");
+        CHECK(loose->year == 2001 && loose->season == 2 && loose->eps == 24);
+    }
+
+    // What only the loose parser accepts. Measured on the real library: of the
+    // 236 directories holding TV rows, 46 match strictly and 218 loosely.
+    struct Case { const wchar_t* dir; const wchar_t* show; int year, season, eps; };
+    const Case cases[] = {
+        { L"Dragon Ball Z Kai () S01 E", L"Dragon Ball Z Kai", 0, 1, 0 }, // empty year, no count
+        { L"Dr. STONE (2019) S01 E", L"Dr. STONE", 2019, 1, 0 },          // no episode count
+        { L"The Dangers in My Heart (2023) S01 E12 (complete)",
+          L"The Dangers in My Heart", 2023, 1, 12 },                      // trailing note
+        { L"Chainsmoker Cat (2026) S01 E12 (uncensored)", L"Chainsmoker Cat", 2026, 1, 12 },
+        { L"Bewitched Season 2 1080p h265", L"Bewitched", 0, 2, 0 },      // spelled out, encode noise
+        { L"Bewitched Season 1", L"Bewitched", 0, 1, 0 },
+        { L"The Office (US) (2005) S03 E01", L"The Office (US)", 2005, 3, 1 }, // brackets in the name
+        { L"Scrubs 2001 S1", L"Scrubs", 2001, 1, 0 },                     // bare year
+        { L"Futurama S04 E24 (1999)", L"Futurama", 1999, 4, 24 },         // year after the season
+        { L"Show S02 24", L"Show", 0, 2, 24 },                            // bare count
+    };
+    for (const auto& c : cases) {
+        const auto p = parseSeasonDirNameLoose(c.dir);
+        CHECK(p.has_value());
+        if (!p) continue;
+        CHECK_W(p->show, c.show);
+        CHECK(p->year == c.year);
+        CHECK(p->season == c.season);
+        CHECK(p->eps == c.eps);
+    }
+
+    // Names the strict form rejects and the loose one accepts, and vice versa
+    // never: loose is a superset for the fields the strict form would find.
+    CHECK(!parseSeasonDirName(L"Bewitched Season 2 1080p h265").has_value());
+    CHECK(!parseSeasonDirName(L"Dragon Ball Z Kai () S01 E").has_value());
+
+    // Not season directories at all, in either form.
+    for (const wchar_t* dir : { L"Random Folder", L"Video", L"TV", L"Season 1999",
+                                L"2", L"" }) {
+        CHECK(!parseSeasonDirNameLoose(dir).has_value());
+        CHECK(!parseSeasonDirName(dir).has_value());
+    }
+
+    // A bare "Season 2" carries no show name: the caller matches it by season.
+    const auto bare = parseSeasonDirNameLoose(L"Season 2");
+    CHECK(bare.has_value());
+    if (bare) { CHECK(bare->show.empty()); CHECK(bare->season == 2); }
+}
+
 static void t_cache_json() {
     BEGIN_TEST("LLM cache JSON");
     ParsedName p;
@@ -258,5 +315,6 @@ void tests_nameparse() {
     t_unresolved();
     t_series_name_derivation();
     t_folder_season_parse();
+    t_season_dir_names();
     t_cache_json();
 }
