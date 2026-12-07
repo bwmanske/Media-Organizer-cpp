@@ -43,12 +43,20 @@
   "unknown_episode_name": "Unknown Episode",
 
   "advanced": {
-    "_comment": "How the TV series name is worked out. TVDB only answers when asked with the series name, so for 'Show - Episode Title' files the series is taken before the ' - ', then from the folder chain; the raw file-name title is queried last. Every switch can also be written at the top level of this file.",
+    "_comment": "Every behaviour switch, also accepted at the top level of this file. The first group is how the TV series name is worked out: TVDB only answers when asked with the series name, so for 'Show - Episode Title' files the series is taken before the ' - ', then from the folder chain, and the raw file-name title is queried last.",
     "split_titles": true,
     "folder_series": true,
     "folder_levels": 2,
     "raw_title_first": false,
     "dupes_use_series": true,
-    "parse_folder_seasons": true
+    "parse_folder_seasons": true,
+
+    "_quarantine_comment": "The 'quarantine' job: which files may leave the library. 'unusable' is a file ffprobe could not read (it is re-probed first, and only moved if it still fails); 'unrecognized' is an exotic container, off by default because ffprobe usually reads those; the last two are files whose names could not be worked out. quarantine_max_share_percent refuses an apply run that would move more than that share of the inventory (0 disables it).",
+    "quarantine_unusable": true,
+    "quarantine_unrecognized": false,
+    "quarantine_unparseable_names": true,
+    "quarantine_low_confidence": true,
+    "verify_probe": true,
+    "quarantine_max_share_percent": 25
   }
 }

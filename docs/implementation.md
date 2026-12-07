@@ -57,7 +57,8 @@ front ends share behavior exactly.
 | `PathSafety` | illegal-character sanitizing, template rendering, length shortening, long-path (`\\?\`) prefixing |
 | `FileOps` | safe move/copy with collision suffixes, quarantine, empty-dir removal |
 | `Reports` | per-run CSV + JSON plan reports under `data/reports/` |
-| `Jobs` | the seven jobs and their plan tables |
+| `Jobs` | the seven jobs ported from Python, and their plan tables |
+| `Quarantine` | the eighth job (no Python counterpart): selects unusable/ambiguous inventory rows, re-probes them, applies the share cap, moves them aside |
 
 Paths in C++ are UTF-16 (`std::wstring`) end to end; JSON, HTTP payloads
 and the database use UTF-8. This mirrors the Python original's Unicode
@@ -122,6 +123,46 @@ same derived series name when `dupes_use_series` is on (26 TV groups
 before, 265 after on this library). Because the derivation is done at job
 time from `parsed_title` + path, no schema change or re-scan is needed.
 
+### Quarantine: what may leave the library
+
+`src/core/Quarantine.cpp` is a job, not a policy: the *what* lives in six
+`advanced` config switches (mirrored as Settings checkboxes), the *how* is
+fixed. Split into pieces that can be tested without touching a disk:
+
+- `selectQuarantineCandidates(rows, cfg)` - pure selection. Probe-failure
+  rows (`quarantine_reason` `File Corrupt` / `ffprobe error`, or no probe
+  data at all) and, when switched on, `Not a recognized file format`;
+  `NEEDS_REVIEW` rows with review reason `Unparseable filename` /
+  `Low-confidence parse`. Each row matches at most one category (unusable
+  wins, because a broken file makes the review reason irrelevant) and the
+  result is sorted by path, so two runs produce the same plan.
+- `classifyProbeFailure(probe)` - `ProbeVerdict::Usable` / `Unusable` /
+  `ToolUnavailable`. Only a *file* failure may justify a move: `ffprobe not
+  found on PATH`, `CreatePipe failed`, `ffprobe launch failed` and
+  `ffprobe timed out after Ns` are tool problems, so one of them aborts the
+  whole run instead of quarantining thousands of healthy files.
+- `pathUnderAny(path, roots)` - case- and separator-insensitive, ignores the
+  `\\?\` prefix; used to skip `quarantine_dir`, both destination roots and
+  `tmp_work_dir`, so the job never re-processes its own output.
+- `shareCapExceeded(moving, totalRows, maxSharePercent)` - the guard rail.
+  Checked in apply mode only (a dry-run plan is still worth reading) and
+  before anything moves.
+
+`jobQuarantine` then re-probes every `verify` candidate unless
+`verify_probe` is off: a file that probes cleanly now is left in place and,
+in apply mode, its inventory row is rewritten from the fresh probe
+(`restoreRescuedRow`), which is what turns a scan that ran without ffprobe
+into correct data rather than a wrong move. Everything else moves through
+`FileOps::moveToQuarantine` (`<quarantine_dir>\<TV|Movies|Other>\<reason>\`),
+gets status `QUARANTINED`, keeps its reason, and loses `review_reason` so it
+leaves the review queue. `probeContextJson` was un-static'd in `Jobs.cpp`
+and declared in `Jobs.h` so the refreshed row records the same probe JSON as
+a scan does.
+
+Measured on the 9,478-row library with defaults: 90 candidates - 6 unusable
+(14.6 GB, all still failing on re-probe, 0 rescued) + 84 ambiguous
+(154.9 GB) - i.e. 0.95% of the inventory, inside the default 25% cap.
+
 ### WinHTTP gotcha
 
 `WinHttpQueryHeaders` takes its buffer size *by value* on input. Passing
@@ -162,22 +203,30 @@ sets `QUARANTINED` and records the reason (`Duplicate`, `File Corrupt`,
 
 ## GUI
 
-One top-level window, no child windows except the thirteen Settings EDIT
+One top-level window, no child windows except the fourteen Settings EDIT
 controls (native, colored dark via `WM_CTLCOLOREDIT`). Everything else is
 custom-painted with GDI+ onto a memory DC (manual double buffering) and
 `BitBlt`ed in `WM_PAINT`, so there is no flicker and no control z-order
 problems. The Settings tab paints its field labels itself and lays the
-edits out from `layoutSettingsForm`; the **Advanced** column (the
-`advanced` config block, see *Series-name derivation*) is a second column
-to the right of the path/key fields, and drops below them when the client
-is narrower than 820 px or the fields would be squeezed under 220 px. Its
-width comes from `advLabelWidth()`, which measures the checkbox labels
-with the same 12 px Segoe UI the widgets draw with - a fixed
-8 px-per-character estimate clipped `Split 'Show - Episode' titles` at the
-minimum window size (`WM_GETMINMAXINFO` keeps the window at 900x560, so
-the stacked branch only matters if that minimum is ever lowered). The same
-`advOrigin_`/`advFieldY_`/`advWidth_` anchors are used by the paint pass
-and the layout pass so they cannot drift apart.
+edits out from `layoutSettingsForm`; the **Advanced** block (the
+`advanced` config block - series-name switches and quarantine rules) is a
+second area to the right of the path/key fields, and drops below them when
+the client is narrower than 820 px or the fields would be squeezed under
+220 px. Inside that area `advColumn(id)` splits the switches into two
+captioned columns - *TV series names* and *Quarantine rules* - each with
+its own numeric field (`folder_levels`, `quarantine_max_share_percent`)
+underneath; when the window is too narrow for both columns the block
+collapses back to one stacked column. Width comes from `advLabelWidth()`,
+which measures the checkbox labels with the same 12 px Segoe UI the
+widgets draw with - a fixed 8 px-per-character estimate clipped
+`Split 'Show - Episode' titles` at the minimum window size. Because the
+form now has 14 field rows plus a 7-row Advanced column,
+`WM_GETMINMAXINFO` keeps the window at 1000x740: at that size the two
+Advanced columns do not both fit (so the block is one column) but nothing
+is clipped, and at the 1200x780 default both columns sit beside the
+fields. The same `advOrigin_`/`advCol2X_`/`advColumns_`/`advFieldY_`
+anchors are used by the paint pass and the layout pass so they cannot
+drift apart.
 Widgets (`src/gui/Widgets.*`): tab strip, buttons, checkbox,
 grid (fixed header, pixel scrollbar drag, column widths per field name),
 log view (word-wrapped, level colors), progress bar. The log view and
@@ -219,6 +268,11 @@ MSVC and the call blocks.
 - Log file names and report names follow the Python pattern
   (`<job>-<timestamp>.log`, `<plan>_<timestamp>.csv/.json`) rather than
   being byte-identical, but content columns match.
+- **Addition, no Python counterpart**: the `quarantine` job (see
+  *Quarantine: what may leave the library*). The Python scripts could
+  quarantine junk, duplicate losers and explicit `decisions.json` entries,
+  but nothing in them dealt with files that are broken or unnameable, so
+  those rows stayed in the library forever.
 
 ## SHA-256 note
 

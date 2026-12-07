@@ -472,6 +472,38 @@ parse). Item 10 is unchanged - `duplicates` still only considers
 `PARSED`/`PLANNED`/`UNKNOWN` rows, so the documented job order
 (`scan -> cleanup -> duplicates -> tv -> movies`) still matters.
 
+## The rows no job could reach (v0.3.0)
+
+The evaluation above left two piles of inventory that no job would ever
+touch, and they are the reason the `quarantine` job exists:
+
+| pile | rows | size | why nothing handled them |
+|---|---|---|---|
+| `quarantine_reason` `File Corrupt` | 6 | 14.6 GB | `cleanup` only flags unprobeable files it *encounters* in the junk crawl; these rows sit in `SCANNED`, are never organized, never reviewed and never moved |
+| review reason `Unparseable filename` | 17 | 154.9 GB together with the next row | the parsers gave up on the name; re-running them cannot help, and `review` only writes them to a queue nobody works through one at a time |
+| review reason `Low-confidence parse` | 67 | (same 154.9 GB) | as above: a weak guess that produced no metadata match |
+
+The other 3,277 `NEEDS_REVIEW` rows are deliberately *not* candidates: 2,699
+`No metadata match` and 578 `Ambiguous metadata match` mean the *name is
+fine* and the lookup failed, which is a metadata problem (item 14), not a
+reason to remove a playable file from the library.
+
+Measured `--cli quarantine` dry run, defaults, 0.3.0: 90 candidates from
+9,478 rows (0.95% of the inventory), 6 unusable + 84 ambiguous, 169.5 GB
+total. Every one of the 6 unusable files failed the confirmation probe
+again with the same ffprobe error it got at scan time, so the re-probe step
+rescued 0 files here - which is the wanted result on a library whose
+`File Corrupt` rows were already hand-verified, and the reason the step is
+there: the same scan run with ffprobe missing from `PATH`, or against a
+disconnected share, marks whole folders unusable, and those are exactly the
+moves a second probe cancels. The 25% share cap did not engage (90 is
+0.95%). Turning `quarantine_unrecognized` on changes nothing here - the
+inventory holds 7,867 `.mkv`, 1,593 `.mp4` and 18 `.avi` files and no
+`quarantine_reason` `Not a recognized file format` rows at all, so the run
+still plans 90 files; that switch only matters for a library with
+`.vob`/`.rmvb`/`.m2ts` containers, and it stays off by default because
+ffprobe reads most of those just fine.
+
 ## How to re-run this evaluation
 
 See the "Real-library dry run" section of `docs/tests.md` (process

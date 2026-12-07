@@ -4,9 +4,10 @@
 
 Media Organizer inventories the video files on your drives, identifies
 what each one is (TV episode vs. movie, show/season/episode, movie
-title/year), quarantines junk and duplicates, and renames/moves the rest
-into a clean library layout. Everything plans in **dry run** first;
-nothing moves until you explicitly apply.
+title/year), quarantines junk, duplicates and files that cannot be used
+or named, and renames/moves the rest into a clean library layout.
+Everything plans in **dry run** first; nothing moves until you explicitly
+apply.
 
 ## Getting started
 
@@ -50,6 +51,7 @@ global and persists immediately.
 | Movies | plans/applies movie renames using TMDB |
 | Review | regenerates `data\review_queue.json` / `.md` for files the parsers couldn't resolve — fix names or add manual entries |
 | Apply | executes `data\decisions.json` (your manual decisions file) |
+| Quarantine | **Quarantine Files** moves unusable files (ffprobe cannot read them) and files whose names could not be worked out into `quarantine_dir`; grid lists every candidate with its reason |
 | Settings | edits `config.json` (paths, extensions, scoring weights, templates); secrets are not shown or saved here |
 
 The **Source drives** field on Settings has a pencil button that opens a
@@ -63,13 +65,14 @@ press **Save Settings** afterwards to persist.
 
 ### Advanced options (Settings tab)
 
-The right-hand column of the Settings tab holds the **Advanced** block:
-how the TV series name is worked out. TheTVDB only answers when asked
-with the *series* name, and in a real library the file name usually says
-`Show - Episode Title` (or nothing useful at all) — so the name is
-derived from the title and the folder chain before it is looked up.
-Every switch is a plain checkbox; all of them are deterministic (no API,
-no LLM).
+The right-hand side of the Settings tab holds the **Advanced** block, in two
+captioned columns - *TV series names* (how a series name is worked out before
+it is looked up) and *Quarantine rules* (which files a job is allowed to
+move). In a narrow window the two columns stack under the path/key fields
+instead. TheTVDB only answers when asked with the *series* name, and in a
+real library the file name usually says `Show - Episode Title` (or nothing
+useful at all) — so the name is derived from the title and the folder chain
+before it is looked up. Every switch is a plain checkbox.
 
 | Checkbox | config key | Default | Effect |
 |---|---|---|---|
@@ -81,6 +84,12 @@ no LLM).
 | Season from season folders | `parse_folder_seasons` | on | a `Show (YYYY) S01 E12` folder supplies the season (and year), so `Episode 07 - Title.mkv` resolves |
 | Remove empty source dirs | `remove_empty_source_dirs` | on | prune source folders emptied by a move |
 | Organize partial seasons | `organize_partial_seasons` | off | plan a season even when episodes are missing |
+| Unusable files | `quarantine_unusable` | on | quarantine files ffprobe could not read |
+| Unrecognized formats | `quarantine_unrecognized` | off | also quarantine `.vob`/`.rmvb`-style containers (usually ffprobe reads them fine) |
+| Unparseable names | `quarantine_unparseable_names` | on | quarantine files whose name never produced a title |
+| Low-confidence parses | `quarantine_low_confidence` | on | quarantine files whose title is only a weak guess |
+| Re-probe before moving | `verify_probe` | on | run ffprobe a second time; only move a file that fails again |
+| Max share moved % | `quarantine_max_share_percent` | 25 | refuse an apply run that would move more than this share of the library (0 = no limit) |
 
 The same switches live in `config.json` under `"advanced"` (also
 accepted at the top level, see `config.example.json`):
@@ -92,7 +101,14 @@ accepted at the top level, see `config.example.json`):
   "folder_levels": 2,
   "raw_title_first": false,
   "dupes_use_series": true,
-  "parse_folder_seasons": true
+  "parse_folder_seasons": true,
+
+  "quarantine_unusable": true,
+  "quarantine_unrecognized": false,
+  "quarantine_unparseable_names": true,
+  "quarantine_low_confidence": true,
+  "verify_probe": true,
+  "quarantine_max_share_percent": 25
 }
 ```
 
@@ -115,6 +131,47 @@ re-running with **Dry run** unchecked.
 Cancel (toolbar) requests a stop at the next file boundary; the current
 file finishes first.
 
+### Quarantining files that will not organize
+
+The **Quarantine** tab moves two kinds of file out of the library so they
+stop cluttering the other plans:
+
+* **unusable** - the inventory says ffprobe could not read the file
+  (`File Corrupt`, `ffprobe error`, or a row with no probe data at all).
+  Each one is probed **again** before it moves: only a file that fails a
+  second time is quarantined, and a file that now reads fine keeps its
+  place and gets its inventory row refreshed. A probe failure that looks
+  like a *tool* problem (ffprobe not on `PATH`, a launch/pipe error, a
+  timeout) stops the run instead - ffprobe never really looked at those
+  files.
+* **ambiguous** - the file may play perfectly; its *name* just never
+  produced a title (`Unparseable filename`, `Low-confidence parse`).
+  These land in `...\Unresolved\` where you can look at them in one place.
+
+Everything else is fixed: already moved/quarantined rows are skipped, as is
+anything inside `quarantine_dir`, the TV/Movies destination roots or the
+temp directory, so the job never works on its own output.
+
+Files land in `<quarantine_dir>\<TV|Movies|Other>\<reason>\<name>`, the row
+becomes `QUARANTINED` with that reason, and a source folder emptied by a
+move is pruned. To put one back, move it out of the quarantine folder and
+run **Scan Inventory**: the row is found at its new path and re-parsed.
+
+Run it dry-run first, like everything else:
+
+```
+[QUARANTINE] 90 candidate(s) from 9478 row(s).
+[QUARANTINE] probe still failing: H:\...\Cinderfella - 1960 .avi (no video stream or zero duration (file corrupt?))
+[QUARANTINE] Probe failed: H:\...\broken.mkv -> quarantine/TV\File Corrupt
+DRY RUN: 90 file(s) would be quarantined, nothing was moved.
+```
+
+Before applying, check the **reason** column. If a run looks too aggressive
+- `Unrecognized formats` is the usual suspect, off by default for a reason -
+turn that checkbox off, or leave the *Max share moved %* at 25: an apply
+plan that would move more than that share of the library is refused with
+nothing moved.
+
 ## Using the CLI
 
 Same engines, for scripting:
@@ -127,6 +184,7 @@ MediaOrganizer.exe --cli tv
 MediaOrganizer.exe --cli movies
 MediaOrganizer.exe --cli review
 MediaOrganizer.exe --cli apply
+MediaOrganizer.exe --cli quarantine
 ```
 
 Options: `--apply` (really move files), `--dry-run` (force plan-only),

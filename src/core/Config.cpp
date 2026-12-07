@@ -2,6 +2,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 
@@ -121,6 +122,15 @@ Config ConfigManager::load(std::wstring* errorOut) const {
             cfg.matchRawTitleFirst = getBool(adv, "raw_title_first", cfg.matchRawTitleFirst);
             cfg.dupesUseSeriesName = getBool(adv, "dupes_use_series", cfg.dupesUseSeriesName);
             cfg.parseFolderSeasons = getBool(adv, "parse_folder_seasons", cfg.parseFolderSeasons);
+
+            cfg.quarantineUnusable   = getBool(adv, "quarantine_unusable", cfg.quarantineUnusable);
+            cfg.quarantineUnrecognized = getBool(adv, "quarantine_unrecognized", cfg.quarantineUnrecognized);
+            cfg.quarantineUnparseable  = getBool(adv, "quarantine_unparseable_names", cfg.quarantineUnparseable);
+            cfg.quarantineLowConfidence = getBool(adv, "quarantine_low_confidence", cfg.quarantineLowConfidence);
+            cfg.verifyProbeBeforeQuarantine = getBool(adv, "verify_probe", cfg.verifyProbeBeforeQuarantine);
+            const double share = getNum(adv, "quarantine_max_share_percent",
+                                        static_cast<double>(cfg.quarantineMaxSharePercent));
+            cfg.quarantineMaxSharePercent = static_cast<int>(std::clamp(share, 0.0, 100.0));
         }
 
         cfg.useLlmFallback   = getBool(j, "use_llm_fallback", cfg.useLlmFallback);
@@ -207,6 +217,12 @@ bool ConfigManager::save(const Config& cfg, std::wstring* errorOut) const {
         { "raw_title_first",      cfg.matchRawTitleFirst },
         { "dupes_use_series",     cfg.dupesUseSeriesName },
         { "parse_folder_seasons", cfg.parseFolderSeasons },
+        { "quarantine_unusable",  cfg.quarantineUnusable },
+        { "quarantine_unrecognized", cfg.quarantineUnrecognized },
+        { "quarantine_unparseable_names", cfg.quarantineUnparseable },
+        { "quarantine_low_confidence", cfg.quarantineLowConfidence },
+        { "verify_probe",         cfg.verifyProbeBeforeQuarantine },
+        { "quarantine_max_share_percent", cfg.quarantineMaxSharePercent },
     };
 
     j["use_llm_fallback"] = cfg.useLlmFallback;

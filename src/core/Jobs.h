@@ -1,4 +1,6 @@
-// src/core/Jobs.h - the seven operations (one per Python script), GUI/CLI-neutral
+// src/core/Jobs.h - the seven operations (one per Python script), GUI/CLI-neutral.
+// The eighth job, quarantine, has no Python counterpart and lives in
+// core/Quarantine.h.
 #pragma once
 
 #include "core/Config.h"
@@ -79,6 +81,9 @@ double calculateQualityScore(const ProbeResult& meta, const Config& cfg);
 
 // Wrap a JSON value under a context key, e.g. key="ffprobe" -> {"ffprobe": <valueJson>}
 std::wstring reviewContextJson(const std::wstring& key, const std::wstring& valueJson);
+
+// The ffprobe part of a review context: {"height":..,"bitrate":..,...}.
+std::wstring probeContextJson(const ProbeResult& meta);
 
 // A single decision from decisions.json.
 struct Decision {

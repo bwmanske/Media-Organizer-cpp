@@ -12,6 +12,7 @@ int main() {
     tests_fileops();
     tests_scoring();
     tests_config();
+    tests_quarantine();
     tests_tvdb();
 
     std::printf("\n%d checks, %d failures\n", checkCount(), failureCount());

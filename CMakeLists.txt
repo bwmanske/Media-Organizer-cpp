@@ -5,7 +5,7 @@
 # -----------------------------------------------------------------------------
 cmake_minimum_required(VERSION 3.21)
 project(MediaOrganizer
-        VERSION 0.2.3
+        VERSION 0.3.0
         DESCRIPTION "Windows media library organizer (Win32 + GDI+ GUI)"
         LANGUAGES C CXX)
 
@@ -61,6 +61,7 @@ add_library(mo_core STATIC
     src/core/FileOps.cpp
     src/core/Reports.cpp
     src/core/Jobs.cpp
+    src/core/Quarantine.cpp
     ${SQLITE3_SOURCES}
 )
 target_include_directories(mo_core PUBLIC
@@ -110,6 +111,7 @@ add_executable(mo_tests
     tests/test_fileops.cpp
     tests/test_scoring.cpp
     tests/test_config.cpp
+    tests/test_quarantine.cpp
     tests/test_tvdb.cpp
 )
 target_link_libraries(mo_tests PRIVATE mo_core)

@@ -8,12 +8,14 @@ build\Debug\mo_tests.exe        # prints "<n> checks, <failures> failures"
 ctest --test-dir build -C Debug # runs the same binary as test "unit_tests"
 ```
 
-Current status: **359 checks, 0 failures**.
+Current status: **474 checks, 0 failures**.
 
 The suite is a tiny dependency-free harness (`tests/harness.h`:
 `CHECK`, `CHECK_EQ`, counters) driven from `tests/test_main.cpp`. No
-network, no ffprobe, and no real media files are required: the unit
-tests cover pure logic plus a temp-directory-backed SQLite/file layer.
+network and no real media files are required: the unit tests cover pure
+logic plus a temp-directory-backed SQLite/file layer. The three
+end-to-end quarantine cases are the exception - they use scratch trees
+under `%TEMP%` and skip themselves when ffprobe/ffmpeg are missing.
 
 ## Files and coverage
 
@@ -27,7 +29,8 @@ tests cover pure logic plus a temp-directory-backed SQLite/file layer.
 | `test_db.cpp` | schema init, upserts, status updates, cache tables, actions log |
 | `test_fileops.cpp` | move/copy with collisions, quarantine layout, empty-dir removal (temp dirs) |
 | `test_scoring.cpp` | duplicate ranking: height/bitrate weights, preferred audio/sub bonuses, keep-winner selection and group sort order; duplicate grouping keys, incl. TV rows grouped by the **derived series name** (`Scrubs - My Golden Girl` + `Scrubs` → one `Scrubs / S2E12` group) and that group disappearing with `dupes_use_series` off; `adoptReparse` never downgrading an already-resolved row |
-| `test_config.cpp` | config load/save round-trip, secrets precedence (env > `config_local.json`), defaults, the nested `advanced` block (incl. saving it back) and the flat-key fallback for hand-edited files |
+| `test_config.cpp` | config load/save round-trip, secrets precedence (env > `config_local.json`), defaults, the nested `advanced` block (incl. saving it back) and the flat-key fallback for hand-edited files; the six quarantine keys (defaults, `advanced` + clamping of `quarantine_max_share_percent` to 0..100, save/load round trip) |
+| `test_quarantine.cpp` | the quarantine job: selection per switch (`quarantine_unusable` / `_unrecognized` / `_unparseable_names` / `_low_confidence`, and `verify_probe` setting each candidate's flag), unusable-beats-ambiguous precedence and stable path order, finished rows and the quarantine/destination/temp roots excluded, `pathUnderAny` (case, `/` vs `\`, `\\?\` prefix, `H:\QuarantineX` not matching `H:\Quarantine`), `classifyProbeFailure` (tool-side vs file-side probe errors), `shareCapExceeded` (at-cap allowed, 0/negative disables, real-library ratios), and 3 end-to-end runs on `%TEMP%` trees: ambiguous rows move only in apply mode (plan in dry run, `QUARANTINED` + `Unresolved` + new path afterwards), an apply run over the share cap fails with nothing moved (same run allowed in dry run, and applies with the cap at 0), and a genuinely broken `.mkv` is re-probed and moved while an ffmpeg-generated playable file marked `File Corrupt` is kept and its row refreshed to `PARSED` (those two skip themselves when ffprobe/ffmpeg are absent) |
 | `test_tvdb.cpp` | TVDB v4 `/search` payload parsing against a captured live response: string-serialised ids (`"tvdb_id": "73871"`, `"id": "series-73871"`), numeric payloads, missing optional fields, non-object entries |
 
 ## Environment isolation
@@ -35,6 +38,15 @@ tests cover pure logic plus a temp-directory-backed SQLite/file layer.
 `test_config.cpp` clears and restores `TVDB_API_KEY`, `TVDB_PIN`,
 `TMDB_API_KEY`, and `OPENROUTER_API_KEY` via `_putenv_s` so developer
 machine keys cannot leak into assertions.
+
+The end-to-end quarantine cases build a scratch tree under `%TEMP%` named
+`mo_q<n>_<stamp>_<pid>_<seq>`: the report stamp alone only has second
+resolution, so running `mo_tests.exe` and then `ctest` back-to-back used to
+share one tree and report phantom failures (a leftover file looked like a
+name collision, an old `Quarantine\` folder looked like the job having
+moved something). The tree is also only removed *after* the database handle
+and the run's log file are closed - `fs::remove_all` fails on an open log
+file, which is what left those leftovers behind.
 
 ## Integration smoke test (manual)
 
@@ -151,3 +163,35 @@ Automation notes for re-running it:
 - Run `scan` first when comparing releases: a scan re-parses file names
   (0.2.3 onwards), which is how a parser change reaches an existing
   inventory - 4 s for 9,478 rows with a warm ffprobe cache, no re-probe.
+
+## Quarantine dry run against the real library (manual/scripted)
+
+```
+MediaOrganizer.exe --cli quarantine          # dry run is the default
+```
+
+Measured (0.3.0, defaults: unusable + both name rules on, unrecognized off,
+`verify_probe` on, cap 25%):
+
+| Category | Rows | Size |
+|---|---|---|
+| unusable (`File Corrupt`) | 6 | 14.6 GB |
+| ambiguous - `Unparseable filename` | 17 | in the 154.9 GB below |
+| ambiguous - `Low-confidence parse` | 67 | in the 154.9 GB below |
+| **plan total** | **90** | **169.5 GB** |
+
+- All 6 unusable files failed the confirmation probe again with the same
+  ffprobe errors as at scan time (`EBML header parsing failed`, `Invalid
+  data found when processing input`, `no video stream or zero duration`) -
+  0 rescued, so no false positives on this library.
+- 90 / 9,478 = 0.95% of the inventory: well inside the 25% cap, which only
+  refuses an **apply** run anyway.
+- Nothing moved: no `quarantine_dir` was created on any drive, and
+  `actions_log` stayed empty.
+- Cross-check the plan against the inventory afterwards -
+  `data\reports\quarantine_quarantine_<stamp>.csv` and the log
+  `data\logs\quarantine-<stamp>.log` list every candidate with its reason,
+  and `SELECT status, COUNT(*) FROM media_files GROUP BY status` is
+  unchanged.
+- The GUI shows the same 90 rows in the Quarantine tab grid (id, file_path,
+  size, media_type, reason, action, quarantine_reason, to).

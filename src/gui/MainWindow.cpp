@@ -11,6 +11,7 @@
 #include <sstream>
 
 #include "core/LlmClient.h"
+#include "core/Quarantine.h"
 #include "core/TvdbClient.h"
 #include "gui/DrivesDialog.h"
 #include "gui/Theme.h"
@@ -60,7 +61,8 @@ bool MainWindow::create(HINSTANCE instance, int showCmd) {
 const wchar_t* MainWindow::tabName(int tab) {
     static const wchar_t* names[TAB_COUNT] = {L"Dashboard", L"Inventory", L"Cleanup",
                                               L"Duplicates", L"TV",        L"Movies",
-                                              L"Review",     L"Apply",     L"Settings"};
+                                              L"Review",     L"Apply",     L"Quarantine",
+                                              L"Settings"};
     return names[tab];
 }
 
@@ -72,7 +74,7 @@ const wchar_t* const* MainWindow::fieldLabels() {
         L"Source drives (;)", L"TV destination root", L"Movies destination root",
         L"Quarantine directory", L"LLM base URL", L"LLM model", L"LLM API key",
         L"TVDB API key", L"TVDB PIN", L"TMDB API key", L"Max path length",
-        L"Max name length", L"Series folder levels"};
+        L"Max name length", L"Series folder levels", L"Max share moved %"};
     return labels;
 }
 
@@ -171,6 +173,9 @@ void MainWindow::buildToolbar() {
     case TAB_APPLY:
         btn(ID_APPLY, L"Apply Decisions", true, true);
         break;
+    case TAB_QUARANTINE:
+        btn(ID_QUARANTINE, L"Quarantine Files", true, true);
+        break;
     case TAB_SETTINGS:
         btn(ID_SAVE_SETTINGS, L"Save Settings", true);
         btn(ID_TEST_LLM, L"Test LLM");
@@ -191,6 +196,12 @@ void MainWindow::buildToolbar() {
         chk(ID_ADV_FOLDER_SEASONS, L"Season from season folders", &folderSeasons_);
         chk(ID_ADV_REMOVE_EMPTY, L"Remove empty source dirs", &removeEmptyDirs_);
         chk(ID_ADV_PARTIAL_SEASONS, L"Organize partial seasons", &partialSeasons_);
+        // Quarantine rules (the "quarantine" job).
+        chk(ID_ADV_QUAR_UNUSABLE, L"Unusable files", &quarUnusable_);
+        chk(ID_ADV_QUAR_UNRECOGNIZED, L"Unrecognized formats", &quarUnrecognized_);
+        chk(ID_ADV_QUAR_NAMES, L"Unparseable names", &quarNames_);
+        chk(ID_ADV_QUAR_LOWCONF, L"Low-confidence parses", &quarLowConf_);
+        chk(ID_ADV_QUAR_VERIFY, L"Re-probe before moving", &quarVerify_);
     }
     // Shared state indicators (drawn after the tab buttons).
     chk(ID_DRYRUN, L"Dry run", &dryRun_);
@@ -203,7 +214,8 @@ void MainWindow::setJobButtonsEnabled(bool enabled) {
     for (auto& b : buttons_) {
         const bool jobBtn = b.id == ID_SCAN || b.id == ID_CLEANUP || b.id == ID_DUPES ||
                             b.id == ID_TV || b.id == ID_MOVIES || b.id == ID_REVIEW ||
-                            b.id == ID_APPLY || b.id == ID_TEST_LLM || b.id == ID_TEST_TVDB ||
+                            b.id == ID_APPLY || b.id == ID_QUARANTINE ||
+                            b.id == ID_TEST_LLM || b.id == ID_TEST_TVDB ||
                             b.id == ID_SAVE_SETTINGS;
         if (jobBtn) b.enabled = enabled;
     }
@@ -323,23 +335,30 @@ void MainWindow::onPaint() {
         if (tab_ == TAB_SETTINGS) {
             const wchar_t* const* labels = fieldLabels();
             for (int i = 0; i < kFieldCount; ++i) {
-                if (i == kFieldFolderLevels) continue; // drawn in Advanced
+                // The two Advanced numbers carry their own labels.
+                if (i == kFieldFolderLevels || i == kFieldQuarantineShare) continue;
                 const int y = grid_.rc.Y + i * 32;
                 const gp::Rect lr(grid_.rc.X + 4, y, 220, 24);
                 drawText(g, lr, labels[i], *fUi, Theme::kText);
             }
-            // Advanced section: heading only, the widgets are laid out by
-            // layoutSettingsForm (checkboxes plus the folder-levels edit).
-            drawText(g, gp::Rect(advOrigin_.X, advOrigin_.Y, 320, 22), L"Advanced",
+            // Advanced section: heading and column captions; layoutSettingsForm
+            // positions the widgets themselves.
+            const int advSpan = advColumns_ == 2 ? 2 * advWidth_ + 24 : advWidth_;
+            drawText(g, gp::Rect(advOrigin_.X, advOrigin_.Y, advSpan, 22), L"Advanced",
                      *fBold, Theme::kText);
             gp::Pen sep(Theme::kGridline);
-            const int ruleEnd = std::min(advOrigin_.X + std::max(advWidth_, 320) - 4, w - 8);
+            const int ruleEnd = std::min(advOrigin_.X + std::max(advSpan, 320) - 4, w - 8);
             g.DrawLine(&sep, advOrigin_.X, advOrigin_.Y + 22, ruleEnd, advOrigin_.Y + 22);
-            drawText(g, gp::Rect(advOrigin_.X, advOrigin_.Y + 25, 320, 20),
-                     L"TV series names: lookups + duplicates", *fUi,
-                     Theme::kTextDim);
-            drawText(g, gp::Rect(advOrigin_.X + 4, advFieldY_, 176, 24),
+            const int capW = advColumns_ == 2 ? advWidth_ : std::max(advSpan, 320);
+            drawText(g, gp::Rect(advOrigin_.X, advOrigin_.Y + 25, capW, 20),
+                     L"TV series names", *fUi, Theme::kTextDim);
+            if (advColumns_ == 2)
+                drawText(g, gp::Rect(advCol2X_, advOrigin_.Y + 25, capW, 20),
+                         L"Quarantine rules", *fUi, Theme::kTextDim);
+            drawText(g, gp::Rect(advOrigin_.X + 4, advFieldY_, advEditOff_ - 8, 24),
                      labels[kFieldFolderLevels], *fUi, Theme::kText);
+            drawText(g, gp::Rect(advCol2X_ + 4, advField2Y_, advEditOff_ - 8, 24),
+                     labels[kFieldQuarantineShare], *fUi, Theme::kText);
         } else {
             grid_.draw(g, mouse_, *fUi, *fBold);
         }
@@ -437,6 +456,7 @@ void MainWindow::applyJobPlan(const std::wstring& script) {
     else if (script == L"organize_movies") tab = TAB_MOVIES;
     else if (script == L"review_queue") tab = TAB_REVIEW;
     else if (script == L"apply_decisions") tab = TAB_APPLY;
+    else if (script == L"quarantine") tab = TAB_QUARANTINE;
     if (tab >= 0 && !runner_->lastPlan.columns.empty()) plans_[tab] = runner_->lastPlan;
 }
 
@@ -491,23 +511,32 @@ void MainWindow::layoutSettingsForm() {
     const int editX = grid_.rc.X + 230;
     const int formW = grid_.rc.Width - 30;
 
-    // Advanced column: to the right of the path/key fields whenever the window
-    // is wide enough for both, otherwise stacked below them. advOrigin_ also
-    // anchors the heading that onPaint draws, so both places stay in sync.
+    // Advanced: two captioned columns - how series names are matched, and what
+    // a job may move. They sit to the right of the path/key edits whenever the
+    // window is wide enough for both, otherwise the whole area stacks below
+    // them. advOrigin_ also anchors the heading onPaint draws, so both places
+    // stay in sync.
     const int advW = advLabelWidth();
+    const int advAll = 2 * advW + 24;                       // both columns
     const bool sideBySide =
         grid_.rc.Width >= 820 && formW - 230 - 40 - advW >= 220;
+    const bool twoCols =
+        grid_.rc.Width >= 820 && formW - 230 - 40 - advAll >= 220;
     int w = std::min(std::min(560, formW), formW - 230); // never past the right edge
     if (sideBySide)
-        w = std::max(220, std::min(w, formW - 230 - 40 - advW));
+        w = std::max(220, std::min(w, formW - 230 - 40 - (twoCols ? advAll : advW)));
     const int advX = sideBySide ? editX + w + 40 : grid_.rc.X + 4;
     const int advY = sideBySide ? grid_.rc.Y : grid_.rc.Y + (kFieldCount - 1) * 32 + 40;
     advWidth_ = advW;
+    advColumns_ = twoCols ? 2 : 1;
+    advCol2X_ = twoCols ? advX + advW + 24 : advX;
 
     // Field 0 (source drives) leaves room on its right for the pencil button.
     const int drivesW = std::max(120, w - 36);
     for (int i = 0; i < kFieldCount; ++i) {
-        if (!edits_[i] || i == kFieldFolderLevels) continue; // #12 is in Advanced
+        // The two Advanced numbers follow their column instead of this grid.
+        if (!edits_[i] || i == kFieldFolderLevels || i == kFieldQuarantineShare)
+            continue;
         MoveWindow(edits_[i], editX, grid_.rc.Y + i * 32, i == 0 ? drivesW : w, 26, TRUE);
     }
     for (auto& b : buttons_) {
@@ -516,15 +545,41 @@ void MainWindow::layoutSettingsForm() {
     }
 
     advOrigin_ = gp::Rect(advX, advY, 0, 0);
-    advFieldY_ = advY + 48;
-    if (edits_[kFieldFolderLevels])
-        MoveWindow(edits_[kFieldFolderLevels], advX + 182, advFieldY_, 56, 26, TRUE);
-    int y = advFieldY_ + 34;
-    const int avail = grid_.rc.X + grid_.rc.Width - advX - 4;
+    int y[2] = { advY + 52, advY + 52 };              // heading + column caption
     for (auto& c : checks_) {
-        if (c.id < ID_ADV_SPLIT_TITLES) continue; // toolbar checkboxes stay put
-        c.rc = gp::Rect(advX, y, std::min(advW, avail), 24);
-        y += 26;
+        if (c.id < ID_ADV_SPLIT_TITLES) continue;     // toolbar checkboxes stay put
+        const int col = advColumns_ == 2 ? advColumn(c.id) : 0;
+        const int x = col ? advCol2X_ : advX;
+        c.rc = gp::Rect(x, y[col],
+                        std::min(advW, grid_.rc.X + grid_.rc.Width - x - 4), 24);
+        y[col] += 26;
+    }
+    // Each column's numeric field follows its checkboxes, label to the left.
+    advEditOff_ = std::max(96, std::min(182, advW - 64));
+    advFieldY_ = y[0] + 6;
+    advField2Y_ = advColumns_ == 2 ? y[1] + 6 : advFieldY_ + 32;
+    const int col2X = advColumns_ == 2 ? advCol2X_ : advX;
+    if (edits_[kFieldFolderLevels])
+        MoveWindow(edits_[kFieldFolderLevels], advX + advEditOff_, advFieldY_, 56, 26, TRUE);
+    if (edits_[kFieldQuarantineShare])
+        MoveWindow(edits_[kFieldQuarantineShare], col2X + advEditOff_, advField2Y_, 56, 26, TRUE);
+}
+
+// Which Advanced column a switch belongs to: 0 = building series names,
+// 1 = what a job is allowed to move.
+// static
+int MainWindow::advColumn(int id) {
+    switch (id) {
+    case ID_ADV_REMOVE_EMPTY:
+    case ID_ADV_PARTIAL_SEASONS:
+    case ID_ADV_QUAR_UNUSABLE:
+    case ID_ADV_QUAR_UNRECOGNIZED:
+    case ID_ADV_QUAR_NAMES:
+    case ID_ADV_QUAR_LOWCONF:
+    case ID_ADV_QUAR_VERIFY:
+        return 1;
+    default:
+        return 0;
     }
 }
 
@@ -570,6 +625,7 @@ void MainWindow::loadSettingsForm() {
     set(10, std::to_wstring(cfg.maxPathLength));
     set(11, std::to_wstring(cfg.maxNameLength));
     set(kFieldFolderLevels, std::to_wstring(cfg.matchFolderLevels));
+    set(kFieldQuarantineShare, std::to_wstring(cfg.quarantineMaxSharePercent));
     dryRun_ = cfg.dryRun;
     llmFallback_ = cfg.useLlmFallback;
     splitTitles_ = cfg.matchSplitTitles;
@@ -579,6 +635,11 @@ void MainWindow::loadSettingsForm() {
     folderSeasons_ = cfg.parseFolderSeasons;
     removeEmptyDirs_ = cfg.removeEmptySourceDirs;
     partialSeasons_ = cfg.organizePartialSeasons;
+    quarUnusable_ = cfg.quarantineUnusable;
+    quarUnrecognized_ = cfg.quarantineUnrecognized;
+    quarNames_ = cfg.quarantineUnparseable;
+    quarLowConf_ = cfg.quarantineLowConfidence;
+    quarVerify_ = cfg.verifyProbeBeforeQuarantine;
 }
 
 static std::vector<std::wstring> splitSemi(const std::wstring& s) {
@@ -620,8 +681,10 @@ void MainWindow::saveSettingsForm() {
         cfg.maxPathLength = std::max(0, std::stoi(get(10)));
         cfg.maxNameLength = std::max(0, std::stoi(get(11)));
         cfg.matchFolderLevels = std::max(0, std::min(5, std::stoi(get(kFieldFolderLevels))));
+        cfg.quarantineMaxSharePercent =
+            std::max(0, std::min(100, std::stoi(get(kFieldQuarantineShare))));
     } catch (...) {
-        addLocalLog(3, L"Max path/name and folder levels must be numbers.");
+        addLocalLog(3, L"Max path/name, folder levels and quarantine share must be numbers.");
         return;
     }
     cfg.dryRun = dryRun_;
@@ -633,6 +696,11 @@ void MainWindow::saveSettingsForm() {
     cfg.parseFolderSeasons = folderSeasons_;
     cfg.removeEmptySourceDirs = removeEmptyDirs_;
     cfg.organizePartialSeasons = partialSeasons_;
+    cfg.quarantineUnusable = quarUnusable_;
+    cfg.quarantineUnrecognized = quarUnrecognized_;
+    cfg.quarantineUnparseable = quarNames_;
+    cfg.quarantineLowConfidence = quarLowConf_;
+    cfg.verifyProbeBeforeQuarantine = quarVerify_;
     bool ok = cfgMgr_.save(cfg, &err);
     if (ok) ok = cfgMgr_.saveSecrets(cfg, &err);
     addLocalLog(ok ? 1 : 3, ok ? L"Settings saved." : L"Could not save settings: " + err);
@@ -857,6 +925,11 @@ void MainWindow::onCommand(WPARAM wParam) {
             return jobApplyDecisions(ctx);
         });
         break;
+    case ID_QUARANTINE:
+        runJob(L"quarantine", [](JobContext& ctx) {
+            return jobQuarantine(ctx);
+        });
+        break;
     case ID_SAVE_SETTINGS:
         saveSettingsForm();
         break;
@@ -917,9 +990,11 @@ LRESULT MainWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         onDestroy();
         return 0;
     case WM_GETMINMAXINFO: {
+        // Small enough to stay comfortable on a laptop, large enough that the
+        // Settings tab (14 fields + the Advanced block) is never clipped.
         MINMAXINFO* mmi = reinterpret_cast<MINMAXINFO*>(lParam);
-        mmi->ptMinTrackSize.x = 900;
-        mmi->ptMinTrackSize.y = 560;
+        mmi->ptMinTrackSize.x = 1000;
+        mmi->ptMinTrackSize.y = 740;
         return 0;
     }
     case WM_ERASEBKGND:

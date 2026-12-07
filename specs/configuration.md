@@ -117,7 +117,47 @@ up to 4 distinct guesses per (series, year) group, deduplicated. The winning
 query and `tvdb_id=` are logged, and all guesses are recorded in the review
 context (`series_candidates`) when a group needs review.
 
-## 10. LLM fallback
+## 10. Advanced: what the quarantine job may move
+
+Same nested `"advanced"` object, same flat-key fallback, and the same
+checkboxes in the Settings tab. They only affect the `quarantine` job: nothing
+here lets a job write in dry run.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `quarantine_unusable` | `true` | move files the inventory says ffprobe could not read (`quarantine_reason` `File Corrupt` / `ffprobe error`, or a row with no probe data at all) |
+| `quarantine_unrecognized` | `false` | also move `Not a recognized file format` rows; off by default because ffprobe usually reads `.vob`/`.rmvb`-style containers fine, and this library happens to have none (all 9,478 rows are `.mkv`/`.mp4`/`.avi`) |
+| `quarantine_unparseable_names` | `true` | move `NEEDS_REVIEW` rows whose review reason is `Unparseable filename` |
+| `quarantine_low_confidence` | `true` | same for `Low-confidence parse` |
+| `verify_probe` | `true` | re-run ffprobe on every unusable candidate first; move it only if the probe fails again, and repair the inventory row if it now succeeds |
+| `quarantine_max_share_percent` | 25 | refuse an **apply** run that would move more than this share of the inventory (clamped to 0..100; 0 disables the guard). Dry runs are never blocked |
+
+Rules that cannot be switched:
+
+* Only `SCANNED`, `PARSED`, `NEEDS_REVIEW`, `UNKNOWN` and `PLANNED` rows are
+  candidates; already moved / quarantined / resolved rows are left alone.
+* Anything under `quarantine_dir`, `tv_destination_root`,
+  `movie_destination_root` or `tmp_work_dir` is skipped, so the job never
+  re-processes its own output.
+* A probe failure that looks like a *tool* problem (`ffprobe not found on
+  PATH`, a launch/pipe failure, a timeout) aborts the job rather than moving
+  files ffprobe never really looked at.
+* Ambiguous moves get the quarantine reason `Unresolved`; unusable ones keep
+  the reason the scan recorded (`File Corrupt`, `ffprobe error`, `Not a
+  recognized file format`), which is also the sub-folder name under
+  `<quarantine_dir>\<TV|Movies|Other>\`.
+* A row that fails the name rules *and* the probe rules counts once, as
+  unusable.
+
+Measured on the 9,478-row library, defaults on: 90 candidates - 6 unusable
+(14.6 GB, all 6 still failing ffprobe when re-probed) and 84 ambiguous
+(17 unparseable names + 67 low-confidence parses, 154.9 GB). That is 0.95% of
+the inventory, so the 25% cap does not bite. `quarantine_unrecognized` makes
+no difference on this library - it holds no `Not a recognized file format`
+rows at all - which is exactly why that switch defaults off: it is there for
+libraries that do contain `.vob`/`.rmvb`/`.m2ts` containers.
+
+## 11. LLM fallback
 
 | Key | Default | Meaning |
 |---|---|---|

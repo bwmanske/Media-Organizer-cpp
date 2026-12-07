@@ -1,5 +1,67 @@
 # Version History
 
+## 0.3.0 - 2026-12-06 (quarantine job: unusable and ambiguous files)
+
+The library had two kinds of row that no job could deal with. Measured on the
+9,478-row inventory: 6 rows carry `quarantine_reason` `File Corrupt` (5
+multi-GB files that reproducibly fail ffprobe - `EBML header parsing failed`
+or `Invalid data found when processing input` - plus one 4.3 MB truncated
+MKV); they are never reviewed, never organized and never moved. And 84 of the
+3,361 `NEEDS_REVIEW` rows are review reasons that mean *the name* is the
+problem: 17 `Unparseable filename` + 67 `Low-confidence parse` (154.9 GB)
+that no amount of re-running will resolve.
+
+New 8th job, `quarantine`, with its own tab and its own switches, and nothing
+about it runs without a switch being turned on.
+
+- **Two rules, each with its own switch** (`src/core/Quarantine.h/.cpp`):
+  *unusable* (rows ffprobe could not read - `File Corrupt`, `ffprobe error`,
+  or a row with no probe data at all; `quarantine_unusable`, default on) and
+  *ambiguous* (`quarantine_unparseable_names` and `quarantine_low_confidence`,
+  both default on). `quarantine_unrecognized` (`Not a recognized file
+  format`) defaults off: ffprobe usually reads those containers fine, and
+  this library has none of them. A row that matches both rules counts once,
+  as unusable.
+- **Re-probe before moving** (`verify_probe`, default on): a file is only
+  quarantined when ffprobe fails a *second* time, and `classifyProbeFailure`
+  separates file failures from tool failures (`ffprobe not found on PATH`,
+  launch/pipe errors, timeouts). A tool-side failure aborts the run rather
+  than moving files ffprobe never really read; a file that now probes cleanly
+  is kept and its row refreshed from the new probe.
+- **Guard rails that are not switches**: only unfinished rows
+  (`SCANNED`/`PARSED`/`NEEDS_REVIEW`/`UNKNOWN`/`PLANNED`) are candidates, and
+  anything under `quarantine_dir`, either destination root or `tmp_work_dir`
+  is skipped, so the job never re-processes its own output.
+- **Share cap** (`quarantine_max_share_percent`, default 25, 0 = off): an
+  apply plan that would move more than that share of the inventory is refused
+  before a single file moves. Dry runs are never blocked - the plan is still
+  worth reading.
+- **Moves** reuse `moveToQuarantine`: `<quarantine_dir>\<TV|Movies|Other>\<reason>\<name>`,
+  status `QUARANTINED`, reason kept (`File Corrupt` / `Unresolved`),
+  `review_reason` cleared, emptied source directories pruned. Plan columns:
+  `id, file_path, size, media_type, reason, action, quarantine_reason, to`.
+- **Interfaces**: `--cli quarantine`, a **Quarantine** tab (plan grid like
+  every other job) and the 5 rule checkboxes plus a *Max share moved %* field
+  under Settings > Advanced. The Advanced block is now two captioned columns
+  (*TV series names*, *Quarantine rules*) that stack when the window is
+  narrow; minimum window size raised to 1000x740 so the 14 settings fields
+  plus the whole Advanced block are never clipped.
+- **Measured on the real library (dry run, defaults)**: 90 candidates from
+  9,478 rows - 6 unusable (14.6 GB, all 6 still failing ffprobe on re-probe,
+  0 rescued) + 84 ambiguous (154.9 GB). That is 0.95% of the inventory, well
+  inside the 25% cap; nothing moved, `H:\Overflow\Video-Quarantine` was not
+  created. Switching `quarantine_unrecognized` on was measured too: still 90,
+  because no row in this inventory carries `Not a recognized file format`
+  (7,867 `.mkv`, 1,593 `.mp4`, 18 `.avi`).
+- **Tests**: `tests/test_quarantine.cpp`, 11 cases - selection per switch,
+  category precedence, stable ordering, managed-root exclusion,
+  `pathUnderAny` (case/separator/`\\?\` insensitive), probe verdicts, the
+  share cap, and 3 end-to-end job runs on scratch trees (ambiguous rows move
+  in apply mode only, an oversized apply run is refused with nothing moved,
+  an ffmpeg-generated playable video marked `File Corrupt` is rescued instead
+  of moved). Config round trip covers the 6 new keys and the clamping.
+  440 checks -> 474 checks, 0 failures.
+
 ## 0.2.3 - 2026-12-06 (TV series names derived from titles and folders)
 
 The largest defect in `docs/engineEvaluation.md`: the TV job asked TheTVDB

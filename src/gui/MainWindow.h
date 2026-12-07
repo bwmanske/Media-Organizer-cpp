@@ -26,7 +26,7 @@ private:
     // --- tabs ---------------------------------------------------------------
     enum Tab {
         TAB_DASHBOARD = 0, TAB_INVENTORY, TAB_CLEANUP, TAB_DUPES, TAB_TV,
-        TAB_MOVIES, TAB_REVIEW, TAB_APPLY, TAB_SETTINGS, TAB_COUNT,
+        TAB_MOVIES, TAB_REVIEW, TAB_APPLY, TAB_QUARANTINE, TAB_SETTINGS, TAB_COUNT,
     };
     static const wchar_t* tabName(int tab);
 
@@ -35,11 +35,14 @@ private:
         ID_SCAN = 1, ID_CLEANUP, ID_DUPES, ID_TV, ID_MOVIES, ID_REVIEW,
         ID_APPLY, ID_OPEN_DATA, ID_REFRESH, ID_SAVE_SETTINGS, ID_TEST_LLM,
         ID_TEST_TVDB, ID_CANCEL, ID_DRYRUN, ID_REFRESH_ALL, ID_LLMFALLBACK,
-        ID_EDIT_DRIVES,
+        ID_EDIT_DRIVES, ID_QUARANTINE,
         // Settings > Advanced (the "advanced" block of config.json)
         ID_ADV_SPLIT_TITLES, ID_ADV_FOLDER_SERIES, ID_ADV_RAW_FIRST,
         ID_ADV_DUPES_SERIES, ID_ADV_FOLDER_SEASONS, ID_ADV_REMOVE_EMPTY,
         ID_ADV_PARTIAL_SEASONS,
+        // Settings > Advanced, quarantine rules
+        ID_ADV_QUAR_UNUSABLE, ID_ADV_QUAR_UNRECOGNIZED, ID_ADV_QUAR_NAMES,
+        ID_ADV_QUAR_LOWCONF, ID_ADV_QUAR_VERIFY,
     };
 
     // --- message handlers -----------------------------------------------------
@@ -99,6 +102,12 @@ private:
     bool folderSeasons_ = true;
     bool removeEmptyDirs_ = true;
     bool partialSeasons_ = false;
+    // Settings > Advanced: the quarantine job's rules
+    bool quarUnusable_ = true;      // ffprobe could not read the file
+    bool quarUnrecognized_ = false; // exotic containers, if ffprobe also fails
+    bool quarNames_ = true;         // "Unparseable filename"
+    bool quarLowConf_ = true;       // "Low-confidence parse"
+    bool quarVerify_ = true;        // re-probe before moving anything
     POINT mouse_{-1, -1};
     std::wstring lastJobMessage_;
     std::wstring lastJobScript_;
@@ -116,14 +125,20 @@ private:
     gp::Rect cancelRect_{0, 0, 0, 0};
 
     // settings form
-    static const int kFieldCount = 13;
+    static const int kFieldCount = 14;
     static const int kFieldFolderLevels = 12; // lives in the Advanced column
+    static const int kFieldQuarantineShare = 13; //   ... in that column too
     HWND edits_[kFieldCount] = {};
     static const wchar_t* const* fieldLabels();
-    gp::Rect advOrigin_{0, 0, 0, 0}; // Advanced column anchor (Settings tab)
-    int advFieldY_ = 0;              // y of the folder-levels field
-    int advWidth_ = 280;             // Advanced column width, from advLabelWidth()
+    gp::Rect advOrigin_{0, 0, 0, 0}; // Advanced heading anchor (Settings tab)
+    int advWidth_ = 280;             // one Advanced column, from advLabelWidth()
+    int advCol2X_ = 0;               // x of the second column (= advX if one)
+    int advColumns_ = 1;             // 1 (stacked) or 2 columns
+    int advFieldY_ = 0;              // y of column 1's numeric field
+    int advField2Y_ = 0;             // y of column 2's numeric field
+    int advEditOff_ = 182;           // label width before a numeric field
     int advLabelWidth();             // widest Advanced checkbox label, in pixels
+    static int advColumn(int id);    // which Advanced column a switch sits in
 };
 
 } // namespace mo

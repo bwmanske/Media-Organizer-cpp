@@ -121,6 +121,45 @@ static void t_advanced_section() {
         CHECK(!cfg.dupesUseSeriesName);
         CHECK(!cfg.parseFolderSeasons);
     }
+    {
+        // Quarantine rules: defaults are conservative, and the share cap is
+        // clamped to a percentage.
+        const Config def = ConfigManager(tmp.wstring()).load();
+        CHECK(def.quarantineUnusable);
+        CHECK(def.quarantineUnparseable);
+        CHECK(def.quarantineLowConfidence);
+        CHECK(!def.quarantineUnrecognized);
+        CHECK(def.verifyProbeBeforeQuarantine);
+        CHECK(def.quarantineMaxSharePercent == 25);
+
+        std::ofstream(tmp / "config.json", std::ios::binary)
+            << R"({ "advanced": { "quarantine_unusable": false,)"
+               R"( "quarantine_unrecognized": true, "quarantine_unparseable_names": false,)"
+               R"( "quarantine_low_confidence": false, "verify_probe": false,)"
+               R"( "quarantine_max_share_percent": 150 } })";
+        const Config on = ConfigManager(tmp.wstring()).load();
+        CHECK(!on.quarantineUnusable);
+        CHECK(on.quarantineUnrecognized);
+        CHECK(!on.quarantineUnparseable);
+        CHECK(!on.quarantineLowConfidence);
+        CHECK(!on.verifyProbeBeforeQuarantine);
+        CHECK(on.quarantineMaxSharePercent == 100);
+
+        std::ofstream(tmp / "config.json", std::ios::binary)
+            << R"({ "advanced": { "quarantine_max_share_percent": -5 } })";
+        CHECK(ConfigManager(tmp.wstring()).load().quarantineMaxSharePercent == 0);
+
+        // And they survive a save/load round trip.
+        Config cfg;
+        cfg.quarantineUnrecognized = true;
+        cfg.quarantineUnparseable = false;
+        cfg.quarantineMaxSharePercent = 10;
+        CHECK(ConfigManager(tmp.wstring()).save(cfg));
+        const Config back = ConfigManager(tmp.wstring()).load();
+        CHECK(back.quarantineUnrecognized);
+        CHECK(!back.quarantineUnparseable);
+        CHECK(back.quarantineMaxSharePercent == 10);
+    }
     std::error_code ec;
     fs::remove_all(tmp, ec);
 }

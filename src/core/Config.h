@@ -43,6 +43,22 @@ struct Config {
     bool dupesUseSeriesName = true;  // group TV duplicates by series, not title
     bool parseFolderSeasons = true;  // take a missing season from a season folder
 
+    // --- 2c. Quarantine job (Settings tab > "Advanced") ---------------------
+    // What the quarantine job may move. Two independent rules: files that
+    // ffprobe could not read (unusable) and files whose name never produced a
+    // usable title (ambiguous). Every run also caps how much it moves: one run
+    // may never quarantine more than quarantineMaxSharePercent of the
+    // inventory (0 = no cap); in dry run the cap only warns.
+    bool quarantineUnusable = true;      // rows ffprobe failed on / no video stream
+    bool quarantineUnrecognized = false; // ".vob"/".rmvb" rows, if ffprobe also fails
+    bool quarantineUnparseable = true;   // NEEDS_REVIEW: "Unparseable filename"
+    bool quarantineLowConfidence = true; // NEEDS_REVIEW: "Low-confidence parse"
+    // Re-probe every unusable candidate before moving it: a file is only
+    // quarantined when ffprobe fails a second time. Guards against a scan that
+    // ran while ffprobe was missing, a dead network share or a timeout.
+    bool verifyProbeBeforeQuarantine = true;
+    int quarantineMaxSharePercent = 25;
+
     // --- 3. API credentials (resolved: env > config_local.json > empty) ----
     std::wstring tvdbApiKey;
     std::wstring tvdbPin;

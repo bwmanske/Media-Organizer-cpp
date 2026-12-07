@@ -1,0 +1,491 @@
+// tests/test_quarantine.cpp - the quarantine job's selection rules, probe
+// classification, path exclusions and the share guard rail.
+#include "harness.h"
+#include "core/Logger.h"
+#include "core/Quarantine.h"
+
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <memory>
+#include <vector>
+
+using namespace mo;
+namespace fs = std::filesystem;
+
+namespace {
+
+Config testConfig() {
+    Config cfg;
+    cfg.quarantineDir = L"H:\\Quarantine";
+    cfg.tvDestinationRoot = L"H:\\TV";
+    cfg.movieDestinationRoot = L"H:\\Movies";
+    cfg.tmpWorkDir = L"H:\\Temp";
+    return cfg;
+}
+
+MediaFile row(long long id, const std::wstring& path, const std::wstring& st,
+              const std::wstring& qreason = L"", const std::wstring& rreason = L"",
+              long long height = 1080, long long bitrate = 5000000,
+              double duration = 1200.0) {
+    MediaFile m;
+    m.id = id;
+    m.filePath = path;
+    m.fileSize = 1000000;
+    m.mediaType = L"TV";
+    m.parsedTitle = L"Show";
+    m.parseSource = L"RULE";
+    m.videoHeight = height;
+    m.bitrate = bitrate;
+    m.duration = duration;
+    m.status = st;
+    m.quarantineReason = qreason;
+    m.reviewReason = rreason;
+    return m;
+}
+
+ProbeResult probeFail(const std::wstring& error) {
+    ProbeResult p;
+    p.ok = false;
+    p.error = error;
+    return p;
+}
+
+std::wstring categoryOf(const std::vector<QuarantineCandidate>& v, const std::wstring& path) {
+    for (const auto& c : v)
+        if (c.filePath == path) return c.category;
+    return L"<not selected>";
+}
+
+std::wstring reasonOf(const std::vector<QuarantineCandidate>& v, const std::wstring& path) {
+    for (const auto& c : v)
+        if (c.filePath == path) return c.quarantineReason;
+    return L"<not selected>";
+}
+
+// --- unusable: probe failures ------------------------------------------------
+
+static void t_unusable() {
+    BEGIN_TEST("quarantine: unusable rows");
+    const Config cfg = testConfig();
+
+    std::vector<MediaFile> rows = {
+        row(1, L"H:\\Video\\corrupt.mkv", status::SCANNED, L"File Corrupt"),
+        row(2, L"H:\\Video\\probe-error.mkv", status::SCANNED, L"ffprobe error"),
+        row(3, L"H:\\Video\\no-data.mkv", status::SCANNED, L"", L"", 0, 0, 0.0),
+        row(4, L"H:\\Video\\fine.mkv", status::PARSED),
+    };
+    const auto sel = selectQuarantineCandidates(rows, cfg);
+    CHECK(sel.size() == 3);
+    CHECK_W(categoryOf(sel, L"H:\\Video\\corrupt.mkv"), kQuarantineCatProbeFailed);
+    CHECK_W(reasonOf(sel, L"H:\\Video\\corrupt.mkv"), L"File Corrupt");
+    CHECK_W(reasonOf(sel, L"H:\\Video\\probe-error.mkv"), L"ffprobe error");
+    // A row with no probe data at all falls back to the generic reason.
+    CHECK_W(categoryOf(sel, L"H:\\Video\\no-data.mkv"), kQuarantineCatProbeFailed);
+    CHECK_W(reasonOf(sel, L"H:\\Video\\no-data.mkv"), L"File Corrupt");
+    CHECK_W(categoryOf(sel, L"H:\\Video\\fine.mkv"), L"<not selected>");
+    // Verification is on by default.
+    for (const auto& c : sel) CHECK(c.verify);
+
+    Config off = testConfig();
+    off.quarantineUnusable = false;
+    CHECK(selectQuarantineCandidates(rows, off).empty());
+
+    Config noVerify = testConfig();
+    noVerify.verifyProbeBeforeQuarantine = false;
+    for (const auto& c : selectQuarantineCandidates(rows, noVerify))
+        CHECK(!c.verify);
+}
+
+// --- unusable: unrecognized containers --------------------------------------
+
+static void t_unrecognized() {
+    BEGIN_TEST("quarantine: unrecognized containers");
+    std::vector<MediaFile> rows = {
+        row(1, L"H:\\Video\\movie.vob", status::SCANNED, L"Not a recognized file format"),
+    };
+    // Off by default: ffprobe often reads these, and the library may hold
+    // thousands of them.
+    CHECK(selectQuarantineCandidates(rows, testConfig()).empty());
+
+    Config cfg = testConfig();
+    cfg.quarantineUnrecognized = true;
+    const auto sel = selectQuarantineCandidates(rows, cfg);
+    CHECK(sel.size() == 1);
+    CHECK_W(categoryOf(sel, L"H:\\Video\\movie.vob"), kQuarantineCatUnrecognized);
+    CHECK_W(reasonOf(sel, L"H:\\Video\\movie.vob"), L"Not a recognized file format");
+    CHECK(sel[0].verify);
+
+    Config trust = testConfig();
+    trust.quarantineUnrecognized = true;
+    trust.verifyProbeBeforeQuarantine = false;
+    const auto t = selectQuarantineCandidates(rows, trust);
+    CHECK(t.size() == 1 && !t[0].verify);
+}
+
+// --- ambiguous: review reasons ----------------------------------------------
+
+static void t_ambiguous() {
+    BEGIN_TEST("quarantine: ambiguous names");
+    std::vector<MediaFile> rows = {
+        row(1, L"H:\\Video\\a.mkv", status::NEEDS_REVIEW, L"", L"Unparseable filename"),
+        row(2, L"H:\\Video\\b.mkv", status::NEEDS_REVIEW, L"", L"Low-confidence parse"),
+        row(3, L"H:\\Video\\c.mkv", status::NEEDS_REVIEW, L"", L"No metadata match"),
+        row(4, L"H:\\Video\\d.mkv", status::NEEDS_REVIEW, L"", L"Ambiguous metadata match"),
+    };
+    const auto sel = selectQuarantineCandidates(rows, testConfig());
+    CHECK(sel.size() == 2);                    // only the two name problems
+    CHECK_W(categoryOf(sel, L"H:\\Video\\a.mkv"), kQuarantineCatUnparseable);
+    CHECK_W(categoryOf(sel, L"H:\\Video\\b.mkv"), kQuarantineCatLowConfidence);
+    CHECK_W(reasonOf(sel, L"H:\\Video\\a.mkv"), L"Unresolved");
+    CHECK_W(categoryOf(sel, L"H:\\Video\\c.mkv"), L"<not selected>");
+    CHECK_W(categoryOf(sel, L"H:\\Video\\d.mkv"), L"<not selected>");
+    for (const auto& c : sel) CHECK(!c.verify);   // never a probe question
+
+    Config noNames = testConfig();
+    noNames.quarantineUnparseable = false;
+    CHECK(selectQuarantineCandidates(rows, noNames).size() == 1);
+
+    Config noLow = testConfig();
+    noLow.quarantineLowConfidence = false;
+    CHECK(selectQuarantineCandidates(rows, noLow).size() == 1);
+
+    Config all = testConfig();
+    all.quarantineUnparseable = false;
+    all.quarantineLowConfidence = false;
+    CHECK(selectQuarantineCandidates(rows, all).empty());
+}
+
+// --- exclusions --------------------------------------------------------------
+
+static void t_exclusions() {
+    BEGIN_TEST("quarantine: finished rows and managed trees");
+    Config cfg = testConfig();
+    std::vector<MediaFile> rows = {
+        row(1, L"H:\\Quarantine\\TV\\File Corrupt\\x.mkv", status::SCANNED, L"File Corrupt"),
+        row(2, L"H:\\TV\\Show (2001) S01 E04\\y.mkv", status::SCANNED, L"File Corrupt"),
+        row(3, L"H:\\Movies\\Movie (1999)\\z.mkv", status::SCANNED, L"File Corrupt"),
+        row(4, L"H:\\Temp\\staged.mkv", status::SCANNED, L"File Corrupt"),
+        row(5, L"H:\\Video\\moved.mkv", status::MOVED, L"File Corrupt"),
+        row(6, L"H:\\Video\\quarantined.mkv", status::QUARANTINED, L"File Corrupt"),
+        row(7, L"H:\\Video\\resolved.mkv", status::RESOLVED, L"", L"Unparseable filename"),
+        row(8, L"H:\\Video\\plain.mkv", status::SCANNED, L"File Corrupt"),
+    };
+    const auto sel = selectQuarantineCandidates(rows, cfg);
+    CHECK(sel.size() == 1);
+    CHECK_W(sel[0].filePath, L"H:\\Video\\plain.mkv");
+
+    // Case and separator insensitive, and an extended-length path still matches.
+    CHECK(pathUnderAny(L"h:\\quarantine\\TV\\a.mkv", { cfg.quarantineDir }));
+    CHECK(pathUnderAny(L"H:/Quarantine/TV/a.mkv", { cfg.quarantineDir }));
+    CHECK(pathUnderAny(L"\\\\?\\H:\\Quarantine\\a.mkv", { cfg.quarantineDir }));
+    CHECK(pathUnderAny(L"H:\\Quarantine", { cfg.quarantineDir }));
+    CHECK(!pathUnderAny(L"H:\\QuarantineX\\a.mkv", { cfg.quarantineDir }));
+    CHECK(!pathUnderAny(L"H:\\Video\\a.mkv", { cfg.quarantineDir, cfg.tvDestinationRoot }));
+    CHECK(!pathUnderAny(L"H:\\Video\\a.mkv", { L"" }));
+}
+
+// --- one row, one category ---------------------------------------------------
+
+static void t_precedence_and_order() {
+    BEGIN_TEST("quarantine: precedence and stable order");
+    const Config cfg = testConfig();
+    // Corrupt *and* unparseable: the unusable rule wins (the file itself is the
+    // problem, so the review reason is irrelevant).
+    std::vector<MediaFile> rows = {
+        row(1, L"H:\\Video\\z.mkv", status::NEEDS_REVIEW, L"File Corrupt", L"Unparseable filename"),
+        row(2, L"H:\\Video\\m.mkv", status::NEEDS_REVIEW, L"", L"Low-confidence parse"),
+        row(3, L"H:\\Video\\a.mkv", status::NEEDS_REVIEW, L"", L"Unparseable filename"),
+    };
+    const auto sel = selectQuarantineCandidates(rows, cfg);
+    CHECK(sel.size() == 3);
+    CHECK_W(categoryOf(sel, L"H:\\Video\\z.mkv"), kQuarantineCatProbeFailed);
+    CHECK_W(sel[0].filePath, L"H:\\Video\\a.mkv");   // sorted by path
+    CHECK_W(sel[1].filePath, L"H:\\Video\\m.mkv");
+    CHECK_W(sel[2].filePath, L"H:\\Video\\z.mkv");
+    for (size_t i = 1; i < sel.size(); ++i) CHECK(sel[i - 1].id != sel[i].id);
+}
+
+// --- probe verdicts ----------------------------------------------------------
+
+static void t_probe_verdicts() {
+    BEGIN_TEST("quarantine: probe failure classification");
+    ProbeResult ok;
+    ok.ok = true;
+    CHECK(classifyProbeFailure(ok) == ProbeVerdict::Usable);
+    // A tool that could not run says nothing about the file.
+    CHECK(classifyProbeFailure(probeFail(L"ffprobe not found on PATH")) == ProbeVerdict::ToolUnavailable);
+    CHECK(classifyProbeFailure(probeFail(L"CreatePipe failed")) == ProbeVerdict::ToolUnavailable);
+    CHECK(classifyProbeFailure(probeFail(L"ffprobe launch failed (error 2)")) == ProbeVerdict::ToolUnavailable);
+    CHECK(classifyProbeFailure(probeFail(L"ffprobe timed out after 180s")) == ProbeVerdict::ToolUnavailable);
+    // A file the demuxer rejected is a file problem.
+    CHECK(classifyProbeFailure(probeFail(L"EBML header parsing failed")) == ProbeVerdict::Unusable);
+    CHECK(classifyProbeFailure(probeFail(L"Invalid data found when processing input")) == ProbeVerdict::Unusable);
+    CHECK(classifyProbeFailure(probeFail(L"no video stream or zero duration (file corrupt?)")) == ProbeVerdict::Unusable);
+}
+
+// --- the share guard rail ----------------------------------------------------
+
+static void t_share_cap() {
+    BEGIN_TEST("quarantine: share cap");
+    CHECK(!shareCapExceeded(25, 100, 25));    // exactly at the cap is allowed
+    CHECK(shareCapExceeded(26, 100, 25));
+    CHECK(!shareCapExceeded(9477, 9478, 100));
+    CHECK(!shareCapExceeded(9478, 9478, 0));  // 0 disables the cap
+    CHECK(!shareCapExceeded(1, 100, -1));
+    CHECK(!shareCapExceeded(1, 0, 25));       // nothing to compare against
+    CHECK(shareCapExceeded(1, 1, 25));        // one file in a one-file library
+    CHECK(!shareCapExceeded(3, 9478, 25));    // the real library: 3 of 9,478
+    CHECK(shareCapExceeded(2370, 9478, 25));  // 25.005%
+}
+
+// --- the job, end to end on a scratch tree ----------------------------------
+
+// Inserts one inventory row for a file that exists on disk.
+long long addRow(Database& db, const fs::path& file, const std::wstring& st,
+                 const std::wstring& qreason = L"", long long height = 1080,
+                 double duration = 1200.0) {
+    ScanRecord rec;
+    rec.driveRoot = file.parent_path().wstring();
+    rec.filePath = file.wstring();
+    std::error_code ec;
+    rec.fileSize = static_cast<long long>(fs::file_size(file, ec));
+    rec.mediaType = L"TV";
+    rec.parsedTitle = L"Show";
+    rec.videoHeight = height;
+    rec.bitrate = height ? 5000000 : 0;
+    rec.duration = duration;
+    rec.parseSource = L"RULE";
+    rec.status = st;
+    rec.quarantineReason = qreason;
+    const long long id = db.upsertScannedFile(rec);
+    db.updateFile(id, { { "review_reason", SqlValue::of(
+        st == status::NEEDS_REVIEW ? std::wstring(kQuarantineCatUnparseable) : std::wstring()) } });
+    return id;
+}
+
+fs::path makeFile(const fs::path& path, const std::string& bytes) {
+    fs::create_directories(path.parent_path());
+    std::ofstream(path, std::ios::binary) << bytes;
+    return path;
+}
+
+Config scratchConfig(const fs::path& root) {
+    Config cfg;
+    cfg.quarantineDir = (root / L"Quarantine").wstring();
+    cfg.tvDestinationRoot = (root / L"TV").wstring();
+    cfg.movieDestinationRoot = (root / L"Movies").wstring();
+    cfg.tmpWorkDir = (root / L"Temp").wstring();
+    cfg.dataDir = (root / L"data").wstring();
+    cfg.reportsDir = (root / L"data" / L"reports").wstring();
+    cfg.logDirectory = (root / L"data" / L"logs").wstring();
+    fs::create_directories(cfg.reportsDir);
+    fs::create_directories(cfg.logDirectory);
+    return cfg;
+}
+
+// One scratch tree per end-to-end case, removed again at the end of the case.
+// The name has to be unique per *run*, not just per second: `nowReportStamp()`
+// only has second resolution, so `mo_tests.exe` followed immediately by
+// `ctest` would otherwise share a tree - and the leftover files then look
+// like collisions ("no name 1 (1).mkv"). Deleting also has to happen after the
+// database and the log file are closed, or remove_all fails on Windows and
+// leaves the tree behind for the next run.
+struct Scratch {
+    fs::path root;
+    Config cfg;
+    Database db;
+    std::unique_ptr<Logger> log;
+
+    explicit Scratch(const wchar_t* tag) {
+        static int seq = 0;
+        std::wstring name = std::wstring(tag) + L"_" + nowReportStamp() + L"_" +
+                            std::to_wstring(GetCurrentProcessId()) + L"_" +
+                            std::to_wstring(++seq);
+        root = fs::temp_directory_path() / name;
+        cfg = scratchConfig(root);
+    }
+    ~Scratch() {
+        db.close();
+        log.reset();
+        std::error_code ec;
+        fs::remove_all(root, ec);
+    }
+    // Opens the case's database and log; keeps them alive for the job call.
+    void open(const Config& c) {
+        CHECK(db.open((root / L"data" / L"inv.db").wstring()));
+        CHECK(db.initSchema());
+        log = std::make_unique<Logger>(c.logDirectory, L"test_quarantine", false);
+    }
+};
+
+static void t_job_ambiguous_moves() {
+    BEGIN_TEST("quarantine: ambiguous rows move in apply mode");
+    Scratch s(L"mo_q1");
+    const Config& cfg = s.cfg;
+    const fs::path qroot(cfg.quarantineDir);
+    s.open(cfg);
+
+    const fs::path bad1 = makeFile(s.root / L"Video" / L"no name 1.mkv", "x");
+    const fs::path bad2 = makeFile(s.root / L"Video" / L"no name 2.mkv", "x");
+    addRow(s.db, bad1, status::NEEDS_REVIEW);
+    addRow(s.db, bad2, status::NEEDS_REVIEW);
+    for (int i = 0; i < 8; ++i)
+        addRow(s.db, makeFile(s.root / L"Video" / (L"show s01e0" + std::to_wstring(i) + L".mkv"), "x"),
+               status::PARSED);
+
+    JobContext ctx;
+    ctx.cfg = cfg;
+    ctx.db = &s.db;
+    ctx.log = s.log.get();
+    ctx.cfg.verifyProbeBeforeQuarantine = false;   // the ambiguous rule never probes
+    ctx.mode = runmode::DRY_RUN;
+
+    const JobOutcome dry = jobQuarantine(ctx);
+    CHECK(dry.ok);
+    CHECK(fs::exists(bad1) && fs::exists(bad2));   // dry run moves nothing
+    CHECK(ctx.plan.rows.size() == 2);
+    CHECK(!fs::exists(qroot / L"TV" / L"Unresolved"));
+
+    ctx.plan = PlanTable{};
+    ctx.mode = runmode::APPLY;
+    const JobOutcome applied = jobQuarantine(ctx);
+    CHECK(applied.ok);
+    CHECK(!fs::exists(bad1) && !fs::exists(bad2));
+    CHECK(fs::exists(qroot / L"TV\\Unresolved" / L"no name 1.mkv"));
+    CHECK(fs::exists(qroot / L"TV\\Unresolved" / L"no name 2.mkv"));
+    MediaFile m;
+    CHECK(s.db.getFileById(1, m));
+    CHECK_W(m.status, status::QUARANTINED);
+    CHECK_W(m.quarantineReason, L"Unresolved");
+    CHECK(m.reviewReason.empty());
+    CHECK_W(m.filePath, (qroot / L"TV\\Unresolved" / L"no name 1.mkv").wstring());
+}
+
+static void t_job_share_cap_blocks_apply() {
+    BEGIN_TEST("quarantine: the share cap blocks an oversized apply run");
+    Scratch s(L"mo_q2");
+    Config cfg = s.cfg;
+    cfg.quarantineMaxSharePercent = 25;
+    s.open(cfg);
+
+    std::vector<fs::path> amb;
+    for (int i = 0; i < 3; ++i)
+        amb.push_back(makeFile(s.root / L"Video" / (L"odd" + std::to_wstring(i) + L".mkv"), "x"));
+    for (auto& p : amb) addRow(s.db, p, status::NEEDS_REVIEW);
+    for (int i = 0; i < 3; ++i)
+        addRow(s.db, makeFile(s.root / L"Video" / (L"ok" + std::to_wstring(i) + L".mkv"), "x"),
+               status::PARSED);
+
+    JobContext ctx;
+    ctx.cfg = cfg;
+    ctx.db = &s.db;
+    ctx.log = s.log.get();
+    ctx.cfg.verifyProbeBeforeQuarantine = false;
+    ctx.mode = runmode::APPLY;
+
+    const JobOutcome out = jobQuarantine(ctx);
+    CHECK(!out.ok);                                  // 3 of 6 rows is 50% > 25%
+    for (const auto& p : amb) CHECK(fs::exists(p));  // nothing moved
+    CHECK(!fs::exists(s.root / L"Quarantine"));
+
+    // The same run is allowed in dry run: the plan is still worth reading.
+    ctx.plan = PlanTable{};
+    ctx.mode = runmode::DRY_RUN;
+    CHECK(jobQuarantine(ctx).ok);
+
+    // And with the cap switched off it applies.
+    ctx.plan = PlanTable{};
+    ctx.cfg.quarantineMaxSharePercent = 0;
+    ctx.mode = runmode::APPLY;
+    CHECK(jobQuarantine(ctx).ok);
+    for (const auto& p : amb) CHECK(!fs::exists(p));
+}
+
+// A one-frame video that really is playable, for the "the scan was wrong"
+// case. Empty when ffmpeg is not available (the case is then skipped).
+fs::path makePlayableVideo(const fs::path& path) {
+    const std::string cmd = "ffmpeg -v error -y -f lavfi -i color=c=black:s=64x64:d=1 "
+                            "-pix_fmt yuv420p \"" + utf8FromWide(path) + "\" 2>NUL";
+    if (std::system(cmd.c_str()) != 0) return {};
+    std::error_code ec;
+    return (fs::exists(path) && fs::file_size(path, ec) > 0) ? path : fs::path();
+}
+
+static void t_job_unusable_needs_ffprobe() {
+    BEGIN_TEST("quarantine: unusable rows are re-probed and moved");
+    if (!ffprobeAvailable()) return;   // the rule is meaningless without ffprobe
+    Scratch s(L"mo_q3");
+    Config cfg = s.cfg;
+    cfg.quarantineMaxSharePercent = 0;   // one row in the library: no cap
+    s.open(cfg);
+
+    // Not a video at all: ffprobe rejects it, so the second probe confirms the
+    // scan-time verdict and the file is quarantined.
+    const fs::path broken = makeFile(s.root / L"Video" / L"broken.mkv",
+                                     "this is definitely not matroska");
+    addRow(s.db, broken, status::SCANNED, L"File Corrupt", 0, 0.0);
+
+    JobContext ctx;
+    ctx.cfg = cfg;
+    ctx.db = &s.db;
+    ctx.log = s.log.get();
+    ctx.mode = runmode::APPLY;
+
+    const JobOutcome out = jobQuarantine(ctx);
+    CHECK(out.ok);
+    CHECK(!fs::exists(broken));
+    CHECK(fs::exists(fs::path(cfg.quarantineDir) / L"TV\\File Corrupt" / L"broken.mkv"));
+    MediaFile m;
+    CHECK(s.db.getFileById(1, m));
+    CHECK_W(m.status, status::QUARANTINED);
+}
+
+static void t_job_rescues_false_positives() {
+    BEGIN_TEST("quarantine: a row the re-probe rescues stays put");
+    if (!ffprobeAvailable()) return;
+    Scratch s(L"mo_q4");
+    Config cfg = s.cfg;
+    cfg.quarantineMaxSharePercent = 0;
+    const fs::path good = makePlayableVideo(s.root / L"Video" / L"actually-fine.mkv");
+    if (good.empty()) return;                     // no ffmpeg: nothing to test
+    s.open(cfg);
+
+    // The scan recorded a probe failure that is not reproducible.
+    addRow(s.db, good, status::SCANNED, L"File Corrupt", 0, 0.0);
+
+    JobContext ctx;
+    ctx.cfg = cfg;
+    ctx.db = &s.db;
+    ctx.log = s.log.get();
+    ctx.mode = runmode::APPLY;
+
+    const JobOutcome out = jobQuarantine(ctx);
+    CHECK(out.ok);
+    CHECK(fs::exists(good));                                      // never moved
+    CHECK(!fs::exists(fs::path(cfg.quarantineDir) / L"TV\\File Corrupt" / L"actually-fine.mkv"));
+    CHECK(ctx.plan.rows.empty());
+    MediaFile m;
+    CHECK(s.db.getFileById(1, m));
+    CHECK(m.quarantineReason.empty());
+    CHECK_W(m.status, status::PARSED);
+    CHECK(m.videoHeight == 64);
+    CHECK(m.duration > 0.0);
+    CHECK(m.qualityScore > 0.0);
+}
+
+} // namespace
+
+void tests_quarantine() {
+    t_job_ambiguous_moves();
+    t_job_share_cap_blocks_apply();
+    t_job_unusable_needs_ffprobe();
+    t_job_rescues_false_positives();
+    t_unusable();
+    t_unrecognized();
+    t_ambiguous();
+    t_exclusions();
+    t_precedence_and_order();
+    t_probe_verdicts();
+    t_share_cap();
+}

@@ -37,6 +37,12 @@ real change.
 - FR10 — Interfaces: interactive GUI with per-job plan grids, live log
   and progress; plus a command-line mode exposing the same jobs for
   scripting. Both share one engine.
+- FR11 — Quarantine: move files that cannot be used (ffprobe cannot read
+  them, confirmed by a second probe) and files whose names cannot be
+  worked out out of the library, into reason folders. Which categories
+  qualify is a per-category switch, the run is dry-run by default, and an
+  apply run that would move more than a configurable share of the
+  inventory is refused.
 
 ## Non-functional requirements
 

@@ -76,7 +76,7 @@ static std::wstring wstr(double v) {
     return s;
 }
 
-static std::wstring probeContextJson(const ProbeResult& meta) {
+std::wstring probeContextJson(const ProbeResult& meta) {
     json j;
     j["height"] = meta.height;
     j["bitrate"] = meta.bitrate;

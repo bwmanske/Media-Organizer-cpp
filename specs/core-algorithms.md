@@ -142,3 +142,35 @@ Search-result selection (`pickBestCandidate`): prefer a normalized
 exact title match (among those, prefer the exact year); otherwise
 prefer the first result with the exact year; otherwise the first
 result.
+
+## 7. Quarantine selection (the quarantine job)
+
+Which rows may leave the library is configuration (see configuration
+§ Advanced/quarantine); the shape below is not switchable.
+
+Candidate rules, each with its own switch:
+
+| category | row condition | quarantine reason |
+|---|---|---|
+| unusable | `quarantine_reason` ∈ {`File Corrupt`, `ffprobe error`}, or no probe data at all (no height, no duration) | the recorded reason |
+| unrecognized | `quarantine_reason` = `Not a recognized file format` (default off) | `Not a recognized file format` |
+| ambiguous names | status `NEEDS_REVIEW` and `review_reason` = `Unparseable filename` | `Unresolved` |
+| ambiguous parse | status `NEEDS_REVIEW` and `review_reason` = `Low-confidence parse` | `Unresolved` |
+
+Exclusions and invariants:
+
+* Only unfinished rows (`SCANNED`, `PARSED`, `NEEDS_REVIEW`, `UNKNOWN`,
+  `PLANNED`) are candidates.
+* A path under `quarantine_dir`, either destination root or `tmp_work_dir`
+  is never a candidate (path comparison case- and separator-insensitive,
+  `\\?\` ignored).
+* One row produces at most one candidate; a probe problem outranks a name
+  problem. Output order is by path, so a plan is reproducible.
+* Unusable candidates are re-probed (unless verification is switched off)
+  and only move when the probe fails again **for a file reason**; a tool
+  failure (ffprobe missing, launch/pipe error, timeout) aborts the run. A
+  file that probes cleanly stays put, and in apply mode its row is updated
+  from the fresh probe.
+* Apply mode refuses the whole run when the plan exceeds
+  `quarantine_max_share_percent` of the inventory row count; a dry run is
+  never refused.
