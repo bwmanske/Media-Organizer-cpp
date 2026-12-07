@@ -1,5 +1,54 @@
 # Version History
 
+## 0.4.3 - 2026-12-07 (TV job: its own failures can be retried)
+
+Working the backlog, item 4 (loose season folders) shipped as 0.4.2 and item 14
+(alias/translation-tolerant matching) turned out not to exist as a fix. Probing
+TheTVDB before writing code - 200+ read-only searches over the 1,977 distinct
+titles this library cannot resolve - showed why:
+
+| probe | result |
+|---|---|
+| `/search/series?name=` (the endpoint the backlog assumed) | HTTP 400 on every query: gone from v4 |
+| the endpoint the client uses, on failing names | nothing returned for 98 of 100 |
+| size of the answer for a cleaned name | 1 result in 37 of 40 cases - nothing past the 5 candidates read |
+| sampled `(title, year)` failures with an exact-name candidate | 10 of 150; 140 have no such candidate |
+| failures caused only by the year rule | 0 of 150 |
+
+Cleaning the name first does make TVDB answer (28 of 60), but the top hit is
+then often the wrong show - `Saekano` returns `マイ・セカンド・アオハル`,
+`Fairy Tail` returns the 2024 sequel - so loosening the matcher would rename
+files into the wrong series. What is actually broken is smaller and real: the tv
+job takes `PARSED`/`PLANNED` rows plus review rows it can fix, and its own two
+metadata failures are not among them, so those rows are never looked at again
+however the parser improves.
+
+- **One switch**: `advanced.tv_retry_unmatched`, off by default, as the
+  Settings > Advanced checkbox *Retry unmatched TV rows*. On, the tv job also
+  takes rows parked as `No metadata match` / `Ambiguous metadata match`;
+  `No TVDB API key` rows were always retried and still are.
+- **Measured on the reference library** (dry run, a scratch copy of the real
+  inventory): the run goes from considering 4,100 TV rows to **7,082** - the
+  2,982 parked rows come back into play - and the plan grows from 3,102 moves to
+  **4,110** (+1,008): rows the parser has since learned to read are resolved
+  this time, and whole season groups that were incomplete become complete.
+  Resolved series go from 255 to 640 (the baseline run reports no lookup
+  failures at all - every name it queries is one it has already given up on,
+  parked out of its own selection). The review queue does not shrink - it is
+  re-labelled: `No metadata match` falls 2,541 → 1,731 while `Ambiguous
+  metadata match` rises 441 → 1,251, i.e. 810 rows now reach TVDB and get
+  candidates that still fail the strict match, which is a different and more
+  actionable thing to look at than "TVDB knows nothing". A retry pass costs
+  time: 15 minutes instead of 3, because it re-issues roughly 2,000 searches.
+  Off is still the default - turn it on after a parser change, not on every run.
+- **Backlog**: item 7 is now closed for `tv` (still open for `movies`), and
+  item 14 is closed as unfixable through the metadata API, with the probe
+  numbers recorded in `docs/engineEvaluation.md`.
+- **Tests**: 690 → **698 checks, 0 failures** - `tvRowSelection` checked against
+  a temp database of eight rows (3 selected with the switch off, 5 with it on,
+  and a `Low-confidence parse` row never), plus the new key's load/save
+  round trip.
+
 ## 0.4.2 - 2026-12-07 (TV job: recognize season folders you did not create)
 
 The language-rule review surfaced the oldest open defect in the backlog (item 4):

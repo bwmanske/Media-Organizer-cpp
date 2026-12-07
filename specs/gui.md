@@ -28,7 +28,8 @@ GDI+; any toolkit (Qt, wxWidgets, SwiftUI, web) can satisfy them.
 - Settings tab, **Advanced** block: every behaviour switch is a checkbox
   there, grouped in two captioned columns - *Matching & general* (split
   titles, folder series, raw title first, duplicates key, season
-  folders, loose season folder names, remove empty source dirs, organize
+  folders, loose season folder names, retry unmatched TV rows, remove
+  empty source dirs, organize
   partial seasons) and
   *Quarantine rules* (unusable files, unrecognized formats, unparseable
   names, low-confidence parses, re-probe before moving, then the audio

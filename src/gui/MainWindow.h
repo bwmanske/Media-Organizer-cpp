@@ -38,7 +38,7 @@ private:
         ID_EDIT_DRIVES, ID_QUARANTINE,
         // Settings > Advanced (the "advanced" block of config.json)
         ID_ADV_SPLIT_TITLES, ID_ADV_FOLDER_SERIES, ID_ADV_RAW_FIRST,
-        ID_ADV_DUPES_SERIES, ID_ADV_FOLDER_SEASONS, ID_ADV_LOOSE_DIRS, ID_ADV_REMOVE_EMPTY,
+        ID_ADV_DUPES_SERIES, ID_ADV_FOLDER_SEASONS, ID_ADV_LOOSE_DIRS, ID_ADV_TV_RETRY, ID_ADV_REMOVE_EMPTY,
         ID_ADV_PARTIAL_SEASONS,
         // Settings > Advanced, quarantine rules
         ID_ADV_QUAR_UNUSABLE, ID_ADV_QUAR_UNRECOGNIZED, ID_ADV_QUAR_NAMES,
@@ -104,6 +104,7 @@ private:
     bool dupesSeries_ = true;
     bool folderSeasons_ = true;
     bool looseDirs_ = true;
+    bool tvRetry_ = false;
     bool removeEmptyDirs_ = true;
     bool partialSeasons_ = false;
     // Settings > Advanced: the quarantine job's rules

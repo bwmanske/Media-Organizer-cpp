@@ -71,6 +71,13 @@ std::vector<DupGroup> buildDuplicateGroups(const std::vector<MediaFile>& rows,
 // true when a ranks strictly better (kept) than b: score desc, size desc, path asc.
 bool dupRankLess(const MediaFile& a, const MediaFile& b);
 
+// The tv job's row selection: the `where` clause and parameters for
+// Database::getFiles. A row parked in review is only considered when this job
+// can fix the reason it got there; `retryUnmatched` decides whether the two
+// metadata failures ("No metadata match", "Ambiguous metadata match") count as
+// fixable, which is what lets a parser improvement reach rows already queued.
+std::pair<std::string, std::vector<SqlValue>> tvRowSelection(bool retryUnmatched);
+
 // true when a freshly parsed name should replace what a row already stores.
 // A re-parse may never lose information (an LLM-resolved row must not fall
 // back to UNKNOWN just because the fallback was switched off).

@@ -391,7 +391,8 @@ Still open, with the measured impact:
 7. **`tv` and `movies` do not retry rows in review** for
    `Unparseable filename` / `No metadata match`, which is correct for a
    single pass but means a second pass after a parser improvement needs
-   an explicit re-scan.
+   an explicit re-scan. Addressed for `tv` in 0.4.3 by the
+   `tv_retry_unmatched` switch; `movies` still needs the same.
 8. **`--cli` stdout uses the system code page** (`Logger::write` writes
    the console line with `std::wcout`), so non-ASCII text prints as `?`
    in PowerShell: `An Observation Log of My Fianc?e ... tvdb_id=463583`.
@@ -466,6 +467,12 @@ Two things this re-measurement added to the backlog:
     client cache is keyed on `(name, year)`, so a *year-less retry after
     a no-result* would cut those requests - but a match found for one
     year must never be reused for another (`Ben 10` is not `Ben 10 (2016)`).
+    **Measured in 0.4.3 and closed as specified: `/search/series?name=` is
+    gone from v4 (HTTP 400), the generic search returns nothing for 98 of
+    100 failing names and one result for most of the rest, and 0 of 150
+    sampled failures were blocked only by the year rule. See "Why the TV
+    metadata pile is not a matching problem" below; the part that was worth
+    doing is the retry switch for item 7.**
 
 Item 7 is also largely addressed: names are re-parsed on every scan, so
 a parser improvement now reaches an existing inventory without
@@ -625,6 +632,56 @@ dialogue-free, so the correct answer is to quarantine them, not exempt them, and
 102 of the 127 have another row in the library with the same parsed title and a
 year (`Dragon Ball Z Kai` → 2009), so a scan that carried years across rows of
 one title would date them - a follow-up, not a language-rule problem.
+
+## Why the TV metadata pile is not a matching problem (v0.4.3)
+
+Backlog item 14 said the next TV improvement should be alias/translation-tolerant
+matching, using `/search/series?name=` plus the per-series alias list. Probing
+that against the live API (200+ read-only searches, sampled from the 1,977
+distinct unresolved titles) says the plan does not survive:
+
+| probe | result |
+|---|---|
+| `/search/series?name=<title>` | HTTP 400 for every query - the endpoint the backlog assumed is gone from v4 |
+| `/search?query=<title>&type=series` on failing titles | no result at all for 98 of 100 |
+| result-set size for a cleaned series name | 1 result in 37 of 40 cases, 3 in the rest - so nothing sits past the 5 candidates the client reads |
+| exact normalized name match among the answers | 10 of 150 sampled `(title, year)` pairs; the other 140 have no candidate with that name |
+| blocked only because the file year disagrees with the series year | 0 of 150 |
+
+So a year-tolerant retry would have rescued nothing, and widening the candidate
+window would have found nothing to widen into: TheTVDB does not answer for these
+names. Cleaning the name first (cut at ` - `, drop `The Animation`, brackets,
+`MULTi`/`VOSTFR`) does make TVDB answer - 28 of 60 names - but what comes back is
+the localized official title, and the top hit is often a different show: asking
+`Saekano` returns `マイ・セカンド・アオハル`, asking `Fairy Tail` returns
+`FAIRY TAIL 100 年クエスト` (the 2024 sequel, not the 2009 series). Accepting
+containment matches there would rename files into the wrong series, which is the
+one metadata error this tool should not make.
+
+What *is* wrong is that those rows are never asked again: the tv job selects
+`PARSED`/`PLANNED` rows plus review rows it can fix, and a row it parked as
+`No metadata match` is not in that set, so 2,982 of 7,166 TV rows are invisible
+to every later run no matter how the parser improves. That is backlog item 7, and
+0.4.3 makes it a switch (`tv_retry_unmatched`) rather than a behaviour change.
+
+Running that switch over the library is worth more than the probe suggested,
+because the retry re-queries the parked rows with the *current* parser's names,
+not the ones that failed back then (dry run, same inventory):
+
+| | retry off | retry on |
+|---|---|---|
+| TV rows considered | 4,100 | 7,082 |
+| series resolved | 255 | 640 |
+| planned file moves | 3,102 | 4,110 |
+| `No metadata match` rows | 2,541 | 1,731 |
+| `Ambiguous metadata match` rows | 441 | 1,251 |
+| lookup failures reported | 0 (its failures are parked) | 234 no-result + 94 ambiguous |
+| run time | 2m48s | 15m05s |
+
+1,008 more moves get planned, and 810 rows move from "TVDB knows nothing" to
+"TVDB offered candidates that failed the strict match" - a queue that can
+actually be worked through by hand. Nothing about the acceptance rule changed,
+so none of the extra moves is a looser match.
 
 ## How to re-run this evaluation
 

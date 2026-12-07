@@ -140,6 +140,13 @@ dry run plans the same 3,102 file moves either way, but with the switch on
 are verified in place instead of 24, and 35 directories are renamed rather
 than 2.
 
+`tvRowSelection(retryUnmatched)` is the tv job's row query, exposed so a test
+can run it against a temp database: a row in review is only considered when the
+job can fix the reason it got there, and `tv_retry_unmatched` decides whether
+the job's own two metadata failures count as fixable. Without it a name is
+looked up exactly once per library, which is why 2,982 unresolved TV rows on
+the reference library are untouched by every later run.
+
 ### Quarantine: what may leave the library
 
 `src/core/Quarantine.cpp` is a job, not a policy: the *what* lives in fourteen

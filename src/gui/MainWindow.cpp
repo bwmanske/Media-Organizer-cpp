@@ -196,6 +196,7 @@ void MainWindow::buildToolbar() {
         chk(ID_ADV_DUPES_SERIES, L"Duplicates key = series", &dupesSeries_);
         chk(ID_ADV_FOLDER_SEASONS, L"Season from season folders", &folderSeasons_);
         chk(ID_ADV_LOOSE_DIRS, L"Loose season folder names", &looseDirs_);
+        chk(ID_ADV_TV_RETRY, L"Retry unmatched TV rows", &tvRetry_);
         chk(ID_ADV_REMOVE_EMPTY, L"Remove empty source dirs", &removeEmptyDirs_);
         chk(ID_ADV_PARTIAL_SEASONS, L"Organize partial seasons", &partialSeasons_);
         // Quarantine rules (the "quarantine" job).
@@ -679,6 +680,7 @@ void MainWindow::loadSettingsForm() {
     dupesSeries_ = cfg.dupesUseSeriesName;
     folderSeasons_ = cfg.parseFolderSeasons;
     looseDirs_ = cfg.looseSeasonDirs;
+    tvRetry_ = cfg.tvRetryUnmatched;
     removeEmptyDirs_ = cfg.removeEmptySourceDirs;
     partialSeasons_ = cfg.organizePartialSeasons;
     quarUnusable_ = cfg.quarantineUnusable;
@@ -748,6 +750,7 @@ void MainWindow::saveSettingsForm() {
     cfg.dupesUseSeriesName = dupesSeries_;
     cfg.parseFolderSeasons = folderSeasons_;
     cfg.looseSeasonDirs = looseDirs_;
+    cfg.tvRetryUnmatched = tvRetry_;
     cfg.removeEmptySourceDirs = removeEmptyDirs_;
     cfg.organizePartialSeasons = partialSeasons_;
     cfg.quarantineUnusable = quarUnusable_;

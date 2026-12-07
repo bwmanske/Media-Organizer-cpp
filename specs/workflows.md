@@ -47,8 +47,9 @@ APPLY: quarantine losers (reason `Duplicate`), failures marked `FAILED`.
 
 ## tv
 
-1. Rows: TV + (`PARSED`/`PLANNED`, or `NEEDS_REVIEW` whose review
-   reason this job can resolve).
+1. Rows: TV + (`PARSED`/`PLANNED`, or `NEEDS_REVIEW` whose review reason this
+   job can resolve — `No TVDB API key`, and with `tv_retry_unmatched` also the
+   two metadata failures, which are otherwise never looked at twice).
 2. Group by show + season. Skip incomplete seasons unless
    `organize_partial_seasons`.
 3. TVDB: login (required — job fails loudly if credentials missing);

@@ -1,6 +1,9 @@
 #include "harness.h"
+#include "core/Database.h"
 #include "core/Ffprobe.h"
 #include "core/Jobs.h"
+
+#include <filesystem>
 
 using namespace mo;
 
@@ -203,6 +206,57 @@ static void t_review_context() {
     CHECK(f.find(L"\"note\"") != std::wstring::npos);
 }
 
+static void t_tv_row_selection() {
+    BEGIN_TEST("tvRowSelection: which TV rows the tv job may act on");
+    namespace fs = std::filesystem;
+    const fs::path tmp = fs::temp_directory_path() / (L"mo_tvsel_" + nowReportStamp());
+    Database db;
+    std::wstring err;
+    CHECK(db.open((tmp / "inv.db").wstring(), &err));
+    CHECK(db.initSchema(&err));
+
+    auto add = [&](const wchar_t* path, const wchar_t* type, const wchar_t* status,
+                   const wchar_t* reason) {
+        ScanRecord rec;
+        rec.driveRoot = L"Q:\\Video";
+        rec.filePath = path;
+        rec.fileSize = 1000;
+        rec.fileMtime = 1700000000.0;
+        rec.mediaType = type;
+        rec.parsedTitle = L"Show";
+        rec.season = 1;
+        rec.episode = 1;
+        rec.status = status;
+        const long long id = db.upsertScannedFile(rec);
+        if (reason && *reason)
+            db.updateFile(id, { { "review_reason", SqlValue::of(std::wstring(reason)) } });
+    };
+    add(L"Q:\\Video\\a.mkv", L"TV", L"PARSED", L"");
+    add(L"Q:\\Video\\b.mkv", L"TV", L"PLANNED", L"");
+    add(L"Q:\\Video\\c.mkv", L"TV", L"NEEDS_REVIEW", L"No TVDB API key");
+    add(L"Q:\\Video\\d.mkv", L"TV", L"NEEDS_REVIEW", L"No metadata match");
+    add(L"Q:\\Video\\e.mkv", L"TV", L"NEEDS_REVIEW", L"Ambiguous metadata match");
+    add(L"Q:\\Video\\f.mkv", L"TV", L"NEEDS_REVIEW", L"Low-confidence parse");
+    add(L"Q:\\Video\\g.mkv", L"TV", L"MOVED", L"");
+    add(L"Q:\\Video\\h.mkv", L"MOVIE", L"PARSED", L"");
+
+    // Off (the default): the two metadata failures stay parked. A missing key
+    // is always retryable, a parse the job cannot fix never is.
+    // Off (the default): the two metadata failures stay parked. A missing key
+    // is always retryable, a parse the job cannot fix never is.
+    const auto off = tvRowSelection(false);
+    const auto offRows = db.getFiles(off.first, off.second);
+    const auto onSel = tvRowSelection(true);
+    const auto onRows = db.getFiles(onSel.first, onSel.second);
+    CHECK(offRows.size() == 3);
+    // On: both metadata piles come back for another pass.
+    CHECK(onRows.size() == 5);
+
+    db.close();
+    std::error_code ec;
+    fs::remove_all(tmp, ec);
+}
+
 void tests_scoring() {
     t_quality_score();
     t_dup_rank();
@@ -211,4 +265,5 @@ void tests_scoring() {
     t_adopt_reparse();
     t_derive_name();
     t_review_context();
+    t_tv_row_selection();
 }

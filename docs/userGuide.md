@@ -83,6 +83,7 @@ before it is looked up. Every switch is a plain checkbox.
 | Duplicates key = series | `dupes_use_series` | on | group same-series/same-episode copies instead of same-file-name copies |
 | Season from season folders | `parse_folder_seasons` | on | a `Show (YYYY) S01 E12` folder supplies the season (and year), so `Episode 07 - Title.mkv` resolves |
 | Loose season folder names | `loose_season_dirs` | on | when the TV job looks for the folder a season already sits in, accept `Bewitched Season 2 1080p h265`, `Show () S01 E` and `Show (2023) S01 E12 (complete)` as well as the exact `Show (2001) S02 E24` it writes itself - the season is renamed where it is instead of rebuilt under the destination root |
+| Retry unmatched TV rows | `tv_retry_unmatched` | off | the TV job normally looks up a name once and never again, so this puts its own failures (`No metadata match`, `Ambiguous metadata match`) back in play after a parser change |
 | Remove empty source dirs | `remove_empty_source_dirs` | on | prune source folders emptied by a move |
 | Organize partial seasons | `organize_partial_seasons` | off | plan a season even when episodes are missing |
 | Unusable files | `quarantine_unusable` | on | quarantine files ffprobe could not read |
@@ -99,6 +100,18 @@ before it is looked up. Every switch is a plain checkbox.
 | No-dialogue exempt | `language_exempt_no_dialogue` | on | silent films and titles with no spoken language are never "wrong language" |
 | Silent year < | `language_silent_year_before` | 1931 | a release dated before this year is treated as silent (0 turns it off) |
 | No-dialogue titles (;) | `language_no_dialogue_titles` | empty | titles you know have no dialogue; matched against the parsed title, the official title and the file name |
+
+**Retrying TV lookups.** The TV job normally asks TheTVDB about a series name
+once. When it fails, the row is parked in review as `No metadata match` or
+`Ambiguous metadata match`, and no later TV run looks at it again - so fixing the
+name parser does not help rows that are already parked. Turn on *Retry unmatched
+TV rows* after a parser update to put them back in play. Expect a much longer run
+(15 minutes rather than 3 on the reference library, because it re-issues some
+2,000 searches) and a re-labelled review queue rather than a shorter one: 4,100
+rows considered became 7,082, 255 resolved series became 640, and the plan grew
+from 3,102 moves to 4,110, while 810 rows moved out of "TheTVDB knows nothing"
+into "TheTVDB offered names that did not match", which you can work through by
+hand.
 
 The language rule is the one switch that is a matter of taste rather than a
 fact about the file, which is why it is off until you turn it on. It uses
@@ -120,6 +133,7 @@ accepted at the top level, see `config.example.json`):
   "dupes_use_series": true,
   "parse_folder_seasons": true,
   "loose_season_dirs": true,
+  "tv_retry_unmatched": false,
 
   "quarantine_unusable": true,
   "quarantine_unrecognized": false,

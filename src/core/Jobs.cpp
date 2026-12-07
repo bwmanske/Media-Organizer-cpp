@@ -633,18 +633,39 @@ JobOutcome jobFindDuplicates(JobContext& ctx) {
 // ---------------------------------------------------------------------------
 // Organize TV (organize_tv.py)
 // ---------------------------------------------------------------------------
+// Which review rows the tv job may take another look at. `No TVDB API key` is
+// always resolvable - the key may have appeared since. The two metadata
+// failures are only retried when `tv_retry_unmatched` is on: without that a row
+// is looked up exactly once per library, so a parser improvement never reaches
+// the rows already parked in review.
+std::pair<std::string, std::vector<SqlValue>> tvRowSelection(bool retryUnmatched) {
+    std::vector<std::wstring> reasons{ L"No TVDB API key" };
+    if (retryUnmatched) {
+        reasons.push_back(L"No metadata match");
+        reasons.push_back(L"Ambiguous metadata match");
+    }
+    std::string where =
+        "media_type = ? AND (status IN (?, ?) OR (status = ? AND review_reason IN (";
+    std::vector<SqlValue> args{ SqlValue::of(std::wstring(L"TV")),
+                                SqlValue::of(std::wstring(status::PARSED)),
+                                SqlValue::of(std::wstring(status::PLANNED)),
+                                SqlValue::of(std::wstring(status::NEEDS_REVIEW)) };
+    for (size_t i = 0; i < reasons.size(); ++i) {
+        where += (i ? ", ?" : "?");
+        args.push_back(SqlValue::of(reasons[i]));
+    }
+    where += ")))";   // closes IN (, the review-reason group, and the status group
+    return { where, args };
+}
+
 JobOutcome jobOrganizeTv(JobContext& ctx) {
     const Config& cfg = ctx.cfg;
     Database& db = *ctx.db;
     Logger& log = *ctx.log;
     const std::wstring script = L"organize_tv";
 
-    auto rows = db.getFiles(
-        "media_type = ? AND (status IN (?, ?) OR (status = ? AND review_reason = ?))",
-        { SqlValue::of(std::wstring(L"TV")), SqlValue::of(std::wstring(status::PARSED)),
-          SqlValue::of(std::wstring(status::PLANNED)),
-          SqlValue::of(std::wstring(status::NEEDS_REVIEW)),
-          SqlValue::of(std::wstring(L"No TVDB API key")) });
+    const auto selection = tvRowSelection(cfg.tvRetryUnmatched);
+    auto rows = db.getFiles(selection.first, selection.second);
     std::vector<MediaFile> onDisk;
     for (const auto& r : rows)
         if (pathExists(r.filePath)) onDisk.push_back(r);

@@ -126,6 +126,19 @@ static void t_advanced_section() {
               false);   // flat form reaches the nested accessor too
     }
     {
+        // Retrying the tv job's own metadata failures is opt-in.
+        std::error_code ec;
+        fs::remove(tmp / "config.json", ec);
+        CHECK(!ConfigManager(tmp.wstring()).load().tvRetryUnmatched);
+        std::ofstream(tmp / "config.json", std::ios::binary)
+            << R"({ "advanced": { "tv_retry_unmatched": true } })";
+        CHECK(ConfigManager(tmp.wstring()).load().tvRetryUnmatched);
+        Config cfg;
+        cfg.tvRetryUnmatched = true;
+        CHECK(ConfigManager(tmp.wstring()).save(cfg));
+        CHECK(ConfigManager(tmp.wstring()).load().tvRetryUnmatched);
+    }
+    {
         // Loose season-directory matching: on by default, and it survives a save.
         std::error_code ec;
         fs::remove(tmp / "config.json", ec);

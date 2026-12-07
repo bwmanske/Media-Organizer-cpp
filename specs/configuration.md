@@ -113,6 +113,7 @@ checkbox in the Settings tab.
 | `dupes_use_series` | `true` | group TV duplicates by derived series + S/E rather than raw title + S/E (26 TV groups → 265 with this on) |
 | `parse_folder_seasons` | `true` | take the season (and year) from a `Show (YYYY) S01 E24` directory, so episode-only names resolve |
 | `loose_season_dirs` | `true` | recognize season directories this program did not write, so the TV job renames or reuses the folder the files sit in instead of building a second one under the destination root |
+| `tv_retry_unmatched` | `false` | let the tv job look again at rows its own previous pass could not resolve (`No metadata match`, `Ambiguous metadata match`) |
 
 `loose_season_dirs` decides how the TV job identifies an *existing* season
 directory. Off, only the exact shape this program writes - `Show (2001) S02 E24` -
@@ -127,6 +128,20 @@ Measured on the reference library, the plan is the same 3,102 moves either way,
 but of the 236 directories holding TV rows 46 match strictly and 218 loosely, so
 1,790 files move inside the tree they are already in rather than 521, and 35
 directories are renamed in place instead of 2.
+
+`tv_retry_unmatched` widens which rows the tv job reads. By default a row is
+looked up once: after a failed lookup it sits in review as `No metadata match` or
+`Ambiguous metadata match` and no later `tv` run touches it again, so a parser
+improvement never reaches the rows already parked there - 2,982 of 7,166 TV rows
+on the reference library. Switching this on puts those two reasons back in play:
+measured on that library, the run considers 7,082 rows instead of 4,100, resolves
+640 series instead of 255, and plans 4,110 moves instead of 3,102 - at 15 minutes
+instead of 3, since it re-issues some 2,000 searches. It is off by default for
+that cost, and because TheTVDB still refuses most of those names: of 150 sampled
+failing `(title, year)` pairs (237 rows), 140 come back with no candidate
+carrying that name at all, and not one was blocked only by a year disagreement.
+`No TVDB API key` rows are always retried, with or without this switch, since the
+key may have appeared since.
 
 Order of series-name guesses: split title, then the nearest plausible folder
 (`Unsorted`, `TV`, `HDTV`, ... never count as a series), then the raw title —

@@ -52,6 +52,16 @@ struct Config {
     // the job moves the files to a new folder under the destination root
     // instead of renaming the one they already sit in.
     bool looseSeasonDirs = true;
+    // Retry TV rows the tv job itself could not resolve ("No metadata match",
+    // "Ambiguous metadata match"). They are the largest review population on a
+    // real library - 2,982 of 7,166 TV rows on the reference one - and a row is
+    // normally never looked at twice, so a parser improvement or a TVDB index
+    // change never reaches rows already in the queue. Retrying costs one TVDB
+    // search per distinct series name again, and TheTVDB refuses most of these
+    // names twice: measured on 150 sampled (title, year) pairs, 140 got no
+    // candidate with that name at all, so the default keeps them parked and
+    // leaves the retry for after a parser change.
+    bool tvRetryUnmatched = false;
 
     // --- 2c. Quarantine job (Settings tab > "Advanced") ---------------------
     // What the quarantine job may move. Three independent rules - unusable
