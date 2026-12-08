@@ -2,6 +2,8 @@
   "_comment": "Copy this file to config.json next to MediaOrganizer.exe and edit. Secrets (API keys) do NOT belong here: put them in config_local.json or set the TVDB_API_KEY / TVDB_PIN / TMDB_API_KEY / OPENROUTER_API_KEY environment variables (environment wins).",
 
   "source_drives": ["D:\\Media"],
+  "plex_drives": [],
+  "_plex_drives_comment": "Roots of the library that is already curated (the folders a Plex server serves). Scanned into the same inventory but marked as curated, kept out of the organizing jobs, and used by the report-only 'plex' job to say which copy of a title is better.",
   "tv_destination_root": "D:\\TV",
   "movie_destination_root": "D:\\Movies",
   "quarantine_dir": "D:\\Quarantine",
@@ -75,6 +77,22 @@
     "_no_dialogue_comment": "A file with nothing to say is not in the wrong language: silent-era releases, files whose audio is tagged zxx ('no linguistic content'), and titles you list yourself. Any one signal exempts the row. language_silent_year_before exempts films from before that year (0 turns it off); language_no_dialogue_titles are matched case-insensitively against the parsed title, the official title and the file name, dots and dashes count as spaces, and '*' is a wildcard.",
     "language_exempt_no_dialogue": true,
     "language_silent_year_before": 1931,
-    "language_no_dialogue_titles": []
+    "language_no_dialogue_titles": [],
+
+    "_plex_comment": "A second source list: plex_drives (top of this file) holds the roots of the library that is already finished - the folders a Plex server serves. The scan crawls both lists and records which is which, and the organizing jobs (duplicates, tv, movies, quarantine) then leave the curated files alone unless plex_allow_jobs is on. The scan also stores what a copy comparison needs: codec profile and level, HDR tag, pixel format, and one entry per audio and subtitle track with its language and whether a player would pick it by default. Rows written before that existed have nothing to score, so plex_backfill_probe re-probes them once - on a large library that is the slow part of the next scan. plex_hash_files reads head and tail of every curated file so byte-identical copies are recognized; off saves that read on a 30,000-file library.",
+    "plex_mark_curated": true,
+    "plex_hash_files": true,
+    "plex_backfill_probe": true,
+    "plex_allow_jobs": false,
+
+    "_plex_compare_comment": "The 'plex' job, report only: it pairs every uncurated title with the curated copy of the same title and says which copy is better. Each rule is a switch because a rule that reads wrong on one library should not be forced on another. plex_rule_codec is the one stated without a trade-off: an H.264 High profile at level 4.1 copy beats a copy in another codec outright, whatever else that copy has. plex_rule_height compares against plex_movie_height / plex_tv_height. plex_rule_subs prefers subtitle tracks in a preferred language; a copy with no subtitle tracks at all costs nothing when its default audio is already a language you watch. plex_rule_anime asks TMDB whether a title is animation (answers are cached); only the file's own signals - CJK audio you would actually hear, a CJK title, an Anime folder - make it anime, which is what triggers the signs/songs subtitle rules. Colour is never scored: an HDR or pixel-format difference is reported as something to check by eye.",
+    "plex_compare_probe": true,
+    "plex_rule_codec": true,
+    "plex_rule_height": true,
+    "plex_rule_audio": true,
+    "plex_rule_subs": true,
+    "plex_rule_anime": true,
+    "plex_movie_height": 1080,
+    "plex_tv_height": 720
   }
 }
