@@ -16,13 +16,19 @@ a scriptable CLI.
 - **Real data** — ffprobe quality metadata, SHA-256 duplicate
   detection with quality-ranked keep decisions, TVDB v4 and TMDB
   lookups with persistent caches.
-- **Quarantine** — a switch per category: files ffprobe cannot read (each
+- **Quarantine** - a switch per category: files ffprobe cannot read (each
   confirmed by a second probe), files whose names could never be worked out,
-  and — off by default, with its own switches — files whose audio is in a
+  and - off by default, with its own switches - files whose audio is in a
   language outside your `preferred_languages` with no subtitle to fall back on,
   silent and no-dialogue titles excepted. All of it moves to reason folders under
   `quarantine_dir`, with an apply-time cap on how much of the library one run
   may move.
+- **Curated vs uncurated** - a second source list (`plex_drives`) marks the
+  folders an already-curated library lives in, keeps them out of the organizing
+  jobs, and lets a report-only job compare every uncurated title against its
+  curated copy: encode, resolution, audio and subtitle tracks (including the
+  anime rules about signs/songs subtitles and which track is the default), with
+  colour differences flagged for the eye rather than scored.
 - **Native GUI** — single window, dark theme, custom-drawn grid/log/
   progress, jobs on a worker thread.
 
@@ -60,6 +66,7 @@ MediaOrganizer.exe --cli movies
 MediaOrganizer.exe --cli review
 MediaOrganizer.exe --cli apply      # executes data\decisions.json
 MediaOrganizer.exe --cli quarantine # unusable, unnameable (+ wrong-language, if switched on)
+MediaOrganizer.exe --cli plex       # compare uncurated files with the curated copies (report only)
 ```
 
 Add `--apply` to actually move files, `--dry-run` to force plan-only,
@@ -73,8 +80,9 @@ queue) lives next to the executable and is git-ignored.
 - `docs/userGuide.md` — how to use it
 - `docs/implementation.md` — architecture and build internals
 - `docs/tests.md` — test suite
-- `docs/engineEvaluation.md` — measured behaviour on a real 9,478-file library (dry run)
-- `docs/history.md` - version history (current: **0.4.3**)
+- `docs/engineEvaluation.md` - measured behaviour on a real library (9,478
+  unorganized files plus a 30,692-file curated Plex library, dry runs)
+- `docs/history.md` - version history (current: **0.5.0**)
 - `specs/` — platform-independent specifications (porting target)
 
 ## Repository layout

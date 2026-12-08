@@ -435,7 +435,7 @@ JobOutcome jobQuarantine(JobContext& ctx) {
         return { false, msg };
     }
 
-    auto rows = db.getFiles("status IN (?, ?, ?, ?, ?)", {
+    auto rows = db.getFiles("status IN (?, ?, ?, ?, ?)" + plexRowFilter(cfg), {
         SqlValue::of(std::wstring(status::SCANNED)),
         SqlValue::of(std::wstring(status::PARSED)),
         SqlValue::of(std::wstring(status::NEEDS_REVIEW)),

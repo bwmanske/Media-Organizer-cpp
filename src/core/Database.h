@@ -47,6 +47,17 @@ struct MediaFile {
     std::wstring quarantineReason;
     std::wstring reviewReason;
     std::wstring updatedAt;
+    std::wstring sourceKind;         // "source" (uncurated) | "plex" (already in Plex)
+    std::wstring videoProfile;       // ffprobe video profile, e.g. "High", "Main 10"
+    int videoLevel = 0;              // ffprobe raw level (h264 41 = 4.1, hevc 120 = 4.0)
+    std::wstring videoHdr;           // "" | HDR10 | HLG | BT2020
+    std::wstring audioTracks;        // "eng|aac|1;jpn|ac3|0" (see Ffprobe.h)
+    std::wstring subTracks;          // "eng|Signs|0|0;eng|Dialogue|1|0"
+    std::wstring videoPixFmt;        // "yuv420p" (8-bit) | "yuv420p10le" (10-bit)
+
+    // True when this row was scanned from a Plex drive, i.e. the file is part
+    // of the already-curated library.
+    bool isPlex() const { return sourceKind == L"plex"; }
 };
 
 // Bindable SQL value.
@@ -88,6 +99,13 @@ struct ScanRecord {
     double parseConfidence = 0;
     std::wstring status;
     std::wstring quarantineReason; // empty = NULL
+    std::wstring sourceKind;       // "source" | "plex" (empty = "source")
+    std::wstring videoProfile;
+    int videoLevel = 0;
+    std::wstring videoHdr;
+    std::wstring audioTracks;      // serialized, see Ffprobe.h
+    std::wstring subTracks;
+    std::wstring videoPixFmt;
 };
 
 struct ActionRow {
@@ -145,6 +163,11 @@ public:
                           const std::vector<std::wstring>& aliases);
     bool tvdbEpisodeEngGet(long long episodeId, std::wstring& engName);
     void tvdbEpisodeEngPut(long long episodeId, const std::wstring& engName);
+
+    // tmdb genre cache - the Plex comparison asks "is this anime?" per title, and
+    // TMDB should not be asked again on every run. isAnime: 1 yes, 0 no, -1 unknown
+    bool tmdbGenreGet(const std::wstring& key, int& isAnime, std::wstring& genresOut);
+    void tmdbGenrePut(const std::wstring& key, int isAnime, const std::wstring& genres);
 
     // Stats -----------------------------------------------------------------------
     long long countFiles();

@@ -7,7 +7,7 @@ GDI+; any toolkit (Qt, wxWidgets, SwiftUI, web) can satisfy them.
 
 - Single window. Tab strip with exactly these tabs, in order:
   **Dashboard, Inventory, Cleanup, Duplicates, TV, Movies, Review,
-  Apply, Quarantine, Settings.**
+  Apply, Quarantine, Plex, Settings.**
 - Tab body areas:
   - *Toolbar*: the action buttons for the active tab plus a **Cancel**
     button that is only enabled during a job. All job buttons are
@@ -26,27 +26,35 @@ GDI+; any toolkit (Qt, wxWidgets, SwiftUI, web) can satisfy them.
   weights, templates, extension/junk lists) with Save; secrets are
   neither shown nor written (they live in env vars / `config_local.json`).
 - Settings tab, **Advanced** block: every behaviour switch is a checkbox
-  there, grouped in two captioned columns - *Matching & general* (split
+  there, grouped in up to three captioned columns - *Matching & general* (split
   titles, folder series, raw title first, duplicates key, season
   folders, loose season folder names, retry unmatched TV rows, remove
   empty source dirs, organize
-  partial seasons) and
-  *Quarantine rules* (unusable files, unrecognized formats, unparseable
+  partial seasons), *Quarantine rules* (unusable files, unrecognized formats, unparseable
   names, low-confidence parses, re-probe before moving, then the audio
   language rule under its own sub-caption: wrong audio language,
   preferred subs count, no audio language tag, untagged subs = none,
-  fold language aliases, no-dialogue exempt). The columns also hold
+  fold language aliases, no-dialogue exempt) and *Plex library* (curated
+  marking, hashing curated files, refresh probe detail, re-probe while
+  comparing, whether the jobs may move curated rows, then the copy rules
+  under their own sub-caption: preferred encode, target size, preferred
+  audio, preferred subtitle set, anime lookup). With only two columns the
+  Plex switches split across them under their own captions; with one they
+  stack. The columns also hold
   their numeric fields (series folder levels; max share moved % and
-  silent year <), and the no-dialogue title list is a semicolon field
+  silent year <; movie and TV target heights), and the no-dialogue title list is a semicolon field
   in the left-hand form. The columns sit beside the path/key fields in
   a wide window and stack under them in a narrow one; nothing is
-  clipped at the minimum size.
-- The "Source drives" field has a pencil edit button opening a modal
+  clipped at the minimum size, and the block always ends above the log
+  view - the row pitch shrinks if it would not.
+- The "Source drives" and "Plex drives" fields each have a pencil edit
+  button opening the same modal
   list editor: one entry per line, edit the selected line (Update or
   Enter), add typed entries, add via the shell folder-tree picker,
   reorder (Move Up / Move Down), remove; case-insensitive duplicate
   entries are rejected. OK rewrites the `;`-joined field; the edit is
-  only persisted when the user presses Save.
+  only persisted when the user presses Save. "Plex drives" sits above
+  "Source drives" in the form.
 
 ## Behavior
 

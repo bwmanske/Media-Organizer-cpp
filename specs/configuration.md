@@ -19,6 +19,7 @@ paths; trailing separators on roots are trimmed.
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `source_drives` | string[] | — | roots to crawl (also used by cleanup/duplicates) |
+| `plex_drives` | string[] | — | roots of the **already curated** library (the folders a Plex server serves). Scanned into the same inventory, but marked `source_kind='plex'` and left out of the organizing jobs |
 | `tv_destination_root` | string | — | destination for organized TV |
 | `movie_destination_root` | string | — | destination for organized movies |
 | `quarantine_dir` | string | — | quarantine destination |
@@ -244,4 +245,55 @@ libraries that do contain `.vob`/`.rmvb`/`.m2ts` containers.
 | `llm_base_url` | `https://openrouter.ai/api/v1` | OpenAI-compatible endpoint |
 | `llm_model` | `nvidia/nemotron-3-ultra-550b-a55b:free` | model id |
 | `llm_timeout` | 300 s | request timeout |
-| (secret) `OPENROUTER_API_KEY` | — | bearer token |
+| (secret) `OPENROUTER_API_KEY` | - | bearer token |
+
+## 12. Advanced: the Plex library, and which copy of a title is better
+
+`plex_drives` says which folders are already curated. Nothing else in the
+program asks whether a file came from Plex: the scan writes
+`media_files.source_kind` and every later job filters on that column. The
+switches below decide what the scan records and what the `plex` comparison job
+counts as better.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `plex_mark_curated` | `true` | write `source_kind='plex'` for rows found under `plex_drives`. Off: they are scanned as ordinary files |
+| `plex_hash_files` | `true` | compute the quick hash (head + tail of the file) for Plex rows too, so byte-identical copies on both sides are recognized. Off saves that read on a large library, and the comparison then says "same size, unverified" instead of "identical" |
+| `plex_backfill_probe` | `true` | one-time: re-probe rows written before codec profile and per-track languages were recorded, so the comparison has something to score. Rows already carrying a profile are left alone |
+| `plex_allow_jobs` | `false` | let the duplicates/tv/movies/quarantine jobs select Plex rows. Off by default because those jobs move files, and the curated library is where finished files live |
+| `plex_compare_probe` | `true` | during a comparison, ffprobe a side whose row has no codec/track detail instead of scoring it as unknown |
+
+The comparison itself pairs each uncurated row with its Plex copy (same title
+and season/episode, or title and year - the same keying the duplicates job
+uses) and answers one question: which copy would this library rather keep.
+Every rule is a switch, because a rule that reads wrong on one library can be
+turned off without a rebuild.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `plex_rule_codec` | `true` | prefer the encode this library standardizes on: H.264 High profile at level 4.1. Not a trade-off: an H.264 High@4.1 copy beats a copy in another codec outright, whatever else that copy has |
+| `plex_rule_height` | `true` | prefer the target height (`plex_movie_height` / `plex_tv_height`): exact target > above target > a little below > well below |
+| `plex_rule_audio` | `true` | prefer a track in `preferred_languages`, and prefer the track a player picks by default to be one |
+| `plex_rule_subs` | `true` | prefer subtitle tracks in a preferred language. No subtitle track at all costs nothing when the audio is already a language you watch (most store-bought m4v is in that shape), and costs 20 when it is not |
+| `plex_rule_anime` | `true` | ask TMDB whether a title is animation, and remember the answer in `tmdb_genre_cache` |
+| `plex_movie_height` | 1080 | the height a movie should be |
+| `plex_tv_height` | 720 | the height a TV episode should be |
+
+For animation there are two more specific preferences, applied only when the
+file itself says it is anime - Japanese/Chinese/Korean audio, a CJK title, or an
+Anime folder - and not when TMDB merely reports the genre:
+
+- a second English subtitle track for on-screen text (signs, songs, notices) is
+  preferred, and its absence is a loss;
+- with the original-language audio, the preferred-language **dialogue** track
+  should be the one that turns itself on;
+- with an English dub, the **signs/songs** track should be the default instead.
+
+"Default" follows what a player does: `disposition.default` when the muxer wrote
+one, otherwise the first track of that kind - which is how Plex itself picks.
+
+The comparison never moves anything and never plans a move: it writes a CSV/JSON
+report, one row per title, with both copies' encode, audio, subtitles, score and
+the reason for the verdict. Colour differences are not scored at all: whether a
+conversion threw away HDR or introduced banding is a judgement only a viewer can
+make, so the report says "check by eye" and leaves the choice there.

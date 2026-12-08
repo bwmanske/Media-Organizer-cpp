@@ -683,6 +683,62 @@ not the ones that failed back then (dry run, same inventory):
 actually be worked through by hand. Nothing about the acceptance rule changed,
 so none of the extra moves is a looser match.
 
+## The curated library and the copy comparison (v0.5.0)
+
+The tool was run against a second library for the first time in 0.5.0: the three
+folders a Plex server serves (`F:\Video\Movies`, `F:\Video\TV`,
+`F:\Video\Cartoon Shorts`), which is where the finished files live.
+
+| measurement | result |
+|---|---|
+| files crawled | 30,692 (7,815 movies + 22,412 TV + 465 shorts) |
+| scan wall time | 93.6 min, i.e. **0.18 s per file** - ffprobe-bound, same as the source drives |
+| rows usable | 29,928 `PARSED`, 762 `NEEDS_REVIEW`, 2 `SCANNED` |
+| probe detail recorded | 30,692 rows with a video profile, 30,681 with per-track language |
+| quick hash | 30,690 of 30,692 rows carry one |
+| title kinds in the pairs | 384 unflagged, 25 animation (TMDB), 5 anime (own streams) |
+
+Pairing the 29,928 curated rows against the 9,478 uncurated ones finds
+**414 titles on both sides** - 412 movies, 2 TV episodes:
+
+| outcome | count |
+|---|---|
+| curated copy better | 249 |
+| uncurated copy better | 138 |
+| tied | 27 |
+| byte-identical | 0 |
+| pairs decided by the H.264 High 4.1 override | 89 (all of them curated H.264 vs uncurated HEVC, all kept the curated copy) |
+| pairs with a `check by eye:` colour note | 14 |
+| re-probes during the run | 414 (every pair had at least one side without stored detail) |
+| TMDB genre lookups | 410, all served from `tmdb_genre_cache` on the next run |
+| comparison wall time | 146 s cold, **22 s** warm (only the 414 re-probes left) |
+
+Two numbers here are the rules being wrong rather than the library being odd. The
+first draft of the scoring said **62 / 197 / 19**, i.e. the uncurated rip was
+better in nearly half the pairs. Almost all of those were store-bought m4v with
+*no subtitle tracks at all* losing to an HEVC rip with subtitles, so the subtitle
+rule was charging for a missing track that costs nothing when the default audio is
+already a language you watch. Adding that exemption plus the codec override moved
+it to 249 / 138 / 27, and the 89 pairs the override decides are all cross-codec:
+of the 91 pairs where the uncurated copy is HEVC and the curated one H.264, 87
+keep the curated copy, and the 4 exceptions have a curated copy that is not the
+preferred encode at all (`h264 Main 4.0 720p`) and 300+ pixels under the target.
+
+The anime signal needed the same treatment: 6 titles were flagged, one of them
+`Song of the South`, whose disc carries a Japanese dub among eight audio tracks.
+CJK audio now only counts when it is the track a player would pick, or most of the
+track list - 5 titles flagged, and the verdicts did not change.
+
+Two things the measurement says about the *pairing*, which the rules cannot fix:
+
+- **Only 2 of 414 pairs are TV.** The unorganized TV pile and the Plex TV library
+  are almost disjoint - this inbox is mostly anime series that are not in Plex yet,
+  and Plex holds 22,412 files that were never in the inbox. So the report is
+  effectively a movie report until the TV job has run.
+- **A title appears once per side.** 3,361 of the 9,478 uncurated rows are
+  `NEEDS_REVIEW` and have no title to pair on, so they cannot appear; the report
+  is complete only after scanning and parsing, which is the order the guide gives.
+
 ## How to re-run this evaluation
 
 See the "Real-library dry run" section of `docs/tests.md` (process

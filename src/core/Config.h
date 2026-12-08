@@ -24,6 +24,12 @@ struct Config {
     std::wstring quarantineDir;
     std::wstring tmpWorkDir;
 
+    // --- 1b. Plex library drives (already-curated content) ------------------
+    // Scanned like any other source, but every row found under one of these
+    // roots is marked curated in media_files.source_kind, and the Plex
+    // comparison treats those rows as the incumbent copy of a title.
+    std::vector<std::wstring> plexDrives;
+
     // --- 2. Execution & safety flags ---------------------------------------
     bool dryRun = true;
     bool removeEmptySourceDirs = true;
@@ -114,6 +120,35 @@ struct Config {
     // the file name; '*' works as a wildcard ("koyaanisq*"). Empty by default:
     // only the user knows which titles in their library have no dialogue.
     std::vector<std::wstring> languageNoDialogueTitles;
+
+    // --- 2e. Plex library (Settings tab > "Advanced") ------------------------
+    // What the scan records for files found under the Plex drives. The rows
+    // are still inventory rows: they get probed, hashed and parsed like any
+    // other file, and no job ever moves them.
+    bool plexMarkCurated = true; // write source_kind='plex' for rows under those roots
+    bool plexHashFiles = true;   // hash them too, so byte-identical copies are found
+    // Rows scanned before this version have no codec profile / per-track
+    // language detail, so the scan re-probes those once instead of requiring a
+    // hand-run --refresh over the whole inventory. Switch off to keep scans as
+    // fast as they were and let the comparison probe files itself.
+    bool plexBackfillProbe = true;
+    // The other jobs treat the curated library as untouchable: the TV, movies,
+    // duplicates and quarantine jobs skip rows marked curated, because those
+    // files are already where they belong. Switch on to let them act on Plex
+    // rows as well (for example to quarantine a Plex copy that is corrupt).
+    bool plexAllowJobs = false;
+    // The comparison needs codec profile and per-track language detail. Rows
+    // without it are re-probed during the comparison instead of being skipped.
+    bool plexCompareProbe = true;
+    // What counts as the better copy of a title that exists on both sides. Each
+    // rule is one line of the verdict, and each can be switched off.
+    bool plexRuleCodec = true;   // prefer H.264 High profile at level 4.1 over HEVC
+    bool plexRuleHeight = true;  // prefer the target height below
+    bool plexRuleAudio = true;   // prefer a preferred-language audio track
+    bool plexRuleSubs = true;    // prefer the English subtitle set (incl. signs/songs)
+    bool plexRuleAnime = true;   // ask TMDB whether a title is animation
+    int plexMovieHeight = 1080;  // the size a movie should be
+    int plexTvHeight = 720;      //   ... and a TV episode
 
     // --- 3. API credentials (resolved: env > config_local.json > empty) ----
     std::wstring tvdbApiKey;

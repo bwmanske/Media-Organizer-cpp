@@ -23,6 +23,8 @@ int main() {
     tests_db();
     tests_fileops();
     tests_scoring();
+    tests_ffprobe();
+    tests_plex();
     tests_config();
     tests_quarantine();
     tests_tvdb();

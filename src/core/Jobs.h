@@ -78,6 +78,12 @@ bool dupRankLess(const MediaFile& a, const MediaFile& b);
 // fixable, which is what lets a parser improvement reach rows already queued.
 std::pair<std::string, std::vector<SqlValue>> tvRowSelection(bool retryUnmatched);
 
+// SQL fragment appended to every job's row selection. A row scanned from a Plex
+// drive is part of the library that is already curated: it sits where it
+// belongs, so by default no job may move, rename or quarantine it. Switching
+// advanced.plex_allow_jobs on lets the jobs act on those rows too.
+std::string plexRowFilter(const Config& cfg);
+
 // true when a freshly parsed name should replace what a row already stores.
 // A re-parse may never lose information (an LLM-resolved row must not fall
 // back to UNKNOWN just because the fallback was switched off).

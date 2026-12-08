@@ -40,6 +40,8 @@ void tests_hash();
 void tests_db();
 void tests_fileops();
 void tests_scoring();
+void tests_ffprobe();
+void tests_plex();
 void tests_config();
 void tests_quarantine();
 void tests_tvdb();

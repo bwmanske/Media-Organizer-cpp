@@ -144,6 +144,16 @@ static bool reparseCandidate(const MediaFile& f) {
            f.status == status::NEEDS_REVIEW;
 }
 
+// True when a row carries the 0.5 probe detail (codec profile/level, HDR and
+// the per-track language lists) that the Plex comparison needs. Rows written by
+// an older scan do not, and the scan re-probes those once - the alternative is
+// asking anyone to run --refresh over 9,000 files by hand. The scan always
+// writes a video_profile ("-" when ffprobe reports none), so an empty one means
+// "never deep-probed" rather than "this file has no profile".
+static bool hasProbeDetail(const MediaFile& f) {
+    return !f.videoProfile.empty();
+}
+
 // Re-run only the name-parsing stage for a row that already has probe data.
 // Turning on the LLM fallback must not force a full ffprobe re-scan.
 static bool reparseExisting(Database& db, Logger& log, const Config& cfg,
@@ -206,14 +216,23 @@ JobOutcome jobScanInventory(JobContext& ctx, bool refreshAll) {
     }
 
     ctx.plan.columns = { L"path", L"media_type", L"status", L"title" };
-    int scanned = 0, skipped = 0, reparsed = 0;
+    int scanned = 0, skipped = 0, reparsed = 0, backfilled = 0;
 
-    for (const auto& rootDir : cfg.sourceDrives) {
+    // Both lists are crawled the same way; the only difference is the
+    // provenance written with the row (media_files.source_kind), which the Plex
+    // comparison uses to tell the curated library from the uncurated piles.
+    std::vector<std::pair<std::wstring, std::wstring>> roots;
+    for (const auto& root : cfg.sourceDrives) roots.push_back({ root, L"source" });
+    for (const auto& root : cfg.plexDrives)   roots.push_back({ root, L"plex" });
+
+    for (const auto& [rootDir, rootKind] : roots) {
+        const bool isPlexRoot = rootKind == L"plex" && cfg.plexMarkCurated;
         if (!isDirectory(rootDir)) {
             log.warning(L"[SCAN] Path not found, skipping: " + rootDir);
             continue;
         }
-        log.info(L"[SCAN] Crawling " + rootDir + L" ...");
+        log.info(L"[SCAN] Crawling " + rootDir +
+                 (isPlexRoot ? L" (Plex library) ..." : L" ..."));
         walkFiles(rootDir, [&](const std::wstring& fullPath) -> bool {
             if (ctx.cancelRequested()) return false;
             const std::wstring filename = baseNameOf(fullPath);
@@ -250,6 +269,7 @@ JobOutcome jobScanInventory(JobContext& ctx, bool refreshAll) {
                     rec.mediaType = L"UNKNOWN";
                     rec.status = status::SCANNED;
                     rec.quarantineReason = L"Not a recognized file format";
+                    rec.sourceKind = isPlexRoot ? L"plex" : L"source";
                     id = db.upsertScannedFile(rec);
                 }
                 log.info(L"[SCAN] Unrecognized format: " + fullPath);
@@ -259,7 +279,9 @@ JobOutcome jobScanInventory(JobContext& ctx, bool refreshAll) {
                 return true;
             }
 
-            if (existing && !refreshAll && existing->fileSize == size &&
+            const bool detailMissing =
+                cfg.plexBackfillProbe && existing && !hasProbeDetail(*existing);
+            if (existing && !refreshAll && !detailMissing && existing->fileSize == size &&
                 std::fabs((existing->fileMtime ? existing->fileMtime : 0.0) - mtime) < 1.0) {
                 // Unchanged file: no ffprobe/hash pass, but the name is
                 // re-parsed every scan. It is pure string work, and it is how
@@ -276,9 +298,11 @@ JobOutcome jobScanInventory(JobContext& ctx, bool refreshAll) {
 
             const ProbeResult meta = ffprobeInspect(fullPath);
             const double score = calculateQualityScore(meta, cfg);
+            if (detailMissing) ++backfilled;
 
             std::wstring qhash;
-            if (meta.ok && size >= cfg.minValidFileSize) {
+            if (meta.ok && size >= cfg.minValidFileSize &&
+                (!isPlexRoot || cfg.plexHashFiles)) {
                 qhash = wideFromUtf8(quickHash(fullPath));
                 if (qhash.empty())
                     log.warning(L"[SCAN] Could not hash " + fullPath);
@@ -321,6 +345,17 @@ JobOutcome jobScanInventory(JobContext& ctx, bool refreshAll) {
             rec.parseConfidence = parsed.confidence;
             rec.status = statusStr;
             rec.quarantineReason = quarantineReason;
+            rec.sourceKind = isPlexRoot ? L"plex" : L"source";
+            // Deep probe detail for the Plex comparison. A probe that reports
+            // no profile still stores "-", so an empty video_profile always
+            // means "never deep-probed" and the row is picked up once by the
+            // backfill rather than on every scan.
+            rec.videoProfile = meta.videoProfile.empty() ? L"-" : meta.videoProfile;
+            rec.videoLevel = meta.videoLevel;
+            rec.videoHdr = meta.hdr;
+            rec.audioTracks = serializeAudioTracks(meta.audioTracks);
+            rec.subTracks = serializeSubTracks(meta.subTracks);
+            rec.videoPixFmt = meta.pixFmt;
             const long long fileId = db.upsertScannedFile(rec);
 
             if (statusStr == status::NEEDS_REVIEW) {
@@ -477,6 +512,13 @@ JobOutcome jobCleanupJunk(JobContext& ctx) {
 // ---------------------------------------------------------------------------
 // Duplicates (find_duplicates.py)
 // ---------------------------------------------------------------------------
+std::string plexRowFilter(const Config& cfg) {
+    if (cfg.plexAllowJobs) return {};
+    // Rows written before the column existed are ordinary source rows, so NULL
+    // has to pass the filter.
+    return " AND (source_kind IS NULL OR source_kind <> 'plex')";
+}
+
 bool dupRankLess(const MediaFile& a, const MediaFile& b) {
     if (a.qualityScore != b.qualityScore) return a.qualityScore > b.qualityScore;
     if (a.fileSize != b.fileSize) return a.fileSize > b.fileSize;
@@ -563,7 +605,7 @@ JobOutcome jobFindDuplicates(JobContext& ctx) {
     Database& db = *ctx.db;
     Logger& log = *ctx.log;
 
-    auto rows = db.getFiles("status IN (?, ?) AND media_type != ?",
+    auto rows = db.getFiles("status IN (?, ?) AND media_type != ?" + plexRowFilter(cfg),
                             { SqlValue::of(std::wstring(status::PARSED)),
                               SqlValue::of(std::wstring(status::PLANNED)),
                               SqlValue::of(std::wstring(L"UNKNOWN")) });
@@ -665,7 +707,7 @@ JobOutcome jobOrganizeTv(JobContext& ctx) {
     const std::wstring script = L"organize_tv";
 
     const auto selection = tvRowSelection(cfg.tvRetryUnmatched);
-    auto rows = db.getFiles(selection.first, selection.second);
+    auto rows = db.getFiles(selection.first + plexRowFilter(cfg), selection.second);
     std::vector<MediaFile> onDisk;
     for (const auto& r : rows)
         if (pathExists(r.filePath)) onDisk.push_back(r);
@@ -999,7 +1041,8 @@ JobOutcome jobOrganizeMovies(JobContext& ctx) {
     const std::wstring script = L"organize_movies";
 
     auto rows = db.getFiles(
-        "media_type = ? AND (status IN (?, ?) OR (status = ? AND review_reason = ?))",
+        "media_type = ? AND (status IN (?, ?) OR (status = ? AND review_reason = ?))" +
+            plexRowFilter(cfg),
         { SqlValue::of(std::wstring(L"MOVIE")), SqlValue::of(std::wstring(status::PARSED)),
           SqlValue::of(std::wstring(status::PLANNED)),
           SqlValue::of(std::wstring(status::NEEDS_REVIEW)),

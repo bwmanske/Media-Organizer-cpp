@@ -4,6 +4,8 @@
 #include <sqlite3/sqlite3.h>
 
 #include <filesystem>
+#include <set>
+#include <string>
 
 namespace mo {
 
@@ -40,7 +42,14 @@ static const char* kSchemaSql = R"SQL(
             target_path TEXT,
             quarantine_reason TEXT,
             review_reason TEXT,
-            updated_at TEXT
+            updated_at TEXT,
+            source_kind TEXT DEFAULT 'source',
+            video_profile TEXT,
+            video_level INTEGER,
+            video_hdr TEXT,
+            audio_tracks TEXT,
+            sub_tracks TEXT,
+            video_pix_fmt TEXT
         );
         CREATE TABLE IF NOT EXISTS llm_cache (
             filename TEXT PRIMARY KEY,
@@ -58,6 +67,12 @@ static const char* kSchemaSql = R"SQL(
             eng_aliases TEXT,
             created_at TEXT
         );
+        CREATE TABLE IF NOT EXISTS tmdb_genre_cache (
+            media_key TEXT PRIMARY KEY,
+            is_anime INTEGER,
+            genre_text TEXT,
+            created_at TEXT
+        );
         CREATE TABLE IF NOT EXISTS actions_log (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             timestamp TEXT,
@@ -73,7 +88,9 @@ static const char* kSchemaSql = R"SQL(
         CREATE INDEX IF NOT EXISTS idx_media_path ON media_files(file_path);
 )SQL";
 
-// Column order of media_files (must match the schema above).
+// Column order of media_files (must match the schema above, and must stay in
+// the same order as kAddedColumns below: ALTER TABLE appends, so a database
+// created before a column existed gets it in exactly that position).
 enum Col {
     COL_ID = 0, COL_DRIVE_ROOT, COL_FILE_PATH, COL_FILE_SIZE, COL_FILE_MTIME,
     COL_MEDIA_TYPE, COL_PARSED_TITLE, COL_SEASON, COL_EPISODE, COL_YEAR,
@@ -82,7 +99,24 @@ enum Col {
     COL_PARSE_SOURCE, COL_PARSE_CONFIDENCE, COL_TVDB_ID, COL_TMDB_ID,
     COL_OFFICIAL_NAME, COL_OFFICIAL_YEAR, COL_EPISODE_NAME, COL_STATUS,
     COL_TARGET_PATH, COL_QUARANTINE_REASON, COL_REVIEW_REASON, COL_UPDATED_AT,
+    COL_SOURCE_KIND, COL_VIDEO_PROFILE, COL_VIDEO_LEVEL, COL_VIDEO_HDR,
+    COL_AUDIO_TRACKS, COL_SUB_TRACKS, COL_VIDEO_PIX_FMT,
     COL_COUNT
+};
+
+// Columns added after the 0.4.x schema. initSchema() runs kSchemaSql first, so
+// the table always exists here; anything missing is ALTERed in. Column presence
+// (not a version number) is the migration test, so two branches that each add
+// a column cannot fight over a counter.
+struct AddedColumn { const char* name; const char* ddl; };
+static const AddedColumn kAddedColumns[] = {
+    { "source_kind",  "source_kind TEXT DEFAULT 'source'" },
+    { "video_profile", "video_profile TEXT" },
+    { "video_level",   "video_level INTEGER" },
+    { "video_hdr",     "video_hdr TEXT" },
+    { "audio_tracks",  "audio_tracks TEXT" },
+    { "sub_tracks",    "sub_tracks TEXT" },
+    { "video_pix_fmt", "video_pix_fmt TEXT" },
 };
 
 static std::wstring colText(sqlite3_stmt* st, int col) {
@@ -138,6 +172,14 @@ static MediaFile rowToMediaFile(sqlite3_stmt* st) {
     m.quarantineReason = colText(st, COL_QUARANTINE_REASON);
     m.reviewReason = colText(st, COL_REVIEW_REASON);
     m.updatedAt = colText(st, COL_UPDATED_AT);
+    m.sourceKind = colText(st, COL_SOURCE_KIND);
+    if (m.sourceKind.empty()) m.sourceKind = L"source";
+    m.videoProfile = colText(st, COL_VIDEO_PROFILE);
+    m.videoLevel = static_cast<int>(colInt64Or(st, COL_VIDEO_LEVEL, 0));
+    m.videoHdr = colText(st, COL_VIDEO_HDR);
+    m.audioTracks = colText(st, COL_AUDIO_TRACKS);
+    m.subTracks = colText(st, COL_SUB_TRACKS);
+    m.videoPixFmt = colText(st, COL_VIDEO_PIX_FMT);
     return m;
 }
 
@@ -174,8 +216,42 @@ void Database::close() {
     }
 }
 
+// Adds any media_files column that an older database does not have yet.
+static bool migrateColumns(sqlite3* db, std::wstring* errorOut) {
+    std::set<std::string> have;
+    sqlite3_stmt* st = nullptr;
+    if (sqlite3_prepare_v2(db, "PRAGMA table_info(media_files)", -1, &st, nullptr) != SQLITE_OK) {
+        if (errorOut) *errorOut = wideFromUtf8(sqlite3_errmsg(db));
+        return false;
+    }
+    while (sqlite3_step(st) == SQLITE_ROW) {
+        const unsigned char* name = sqlite3_column_text(st, 1);
+        if (name) have.insert(reinterpret_cast<const char*>(name));
+    }
+    sqlite3_finalize(st);
+
+    for (const auto& col : kAddedColumns) {
+        if (have.count(col.name)) continue;
+        const std::string sql =
+            std::string("ALTER TABLE media_files ADD COLUMN ") + col.ddl + ";";
+        char* msg = nullptr;
+        if (sqlite3_exec(db, sql.c_str(), nullptr, nullptr, &msg) != SQLITE_OK) {
+            if (errorOut) *errorOut = L"schema upgrade failed: " +
+                                      wideFromUtf8(msg ? msg : sqlite3_errmsg(db));
+            if (msg) sqlite3_free(msg);
+            return false;
+        }
+    }
+    return true;
+}
+
 bool Database::initSchema(std::wstring* errorOut) {
-    return exec(kSchemaSql, errorOut);
+    // The index on source_kind is created only after the upgrade, because on a
+    // pre-0.5 database that column does not exist when kSchemaSql runs.
+    if (!exec(kSchemaSql, errorOut)) return false;
+    if (!migrateColumns(db_, errorOut)) return false;
+    return exec("CREATE INDEX IF NOT EXISTS idx_media_source ON media_files(source_kind);",
+                errorOut);
 }
 
 bool Database::prepare(const std::string& sql, sqlite3_stmt** stmt, std::wstring* errorOut) {
@@ -262,7 +338,7 @@ std::optional<long long> Database::findFileByPath(const std::wstring& path) {
 
 long long Database::upsertScannedFile(const ScanRecord& rec) {
     // Values shared by the UPDATE SET list and the INSERT column list, in the
-    // same order (file_path and updated_at handled separately below).
+    // same order (file_path, source_kind and updated_at handled separately).
     std::vector<SqlValue> common = {
         SqlValue::fromStr(rec.driveRoot),
         SqlValue::of(rec.fileSize), SqlValue::of(rec.fileMtime),
@@ -275,16 +351,28 @@ long long Database::upsertScannedFile(const ScanRecord& rec) {
         SqlValue::fromStr(rec.quickHash), SqlValue::fromStr(rec.parseSource),
         SqlValue::of(rec.parseConfidence), SqlValue::of(rec.status),
         SqlValue::fromStr(rec.quarantineReason),
+        SqlValue::fromStr(rec.videoProfile), SqlValue::of(rec.videoLevel),
+        SqlValue::fromStr(rec.videoHdr), SqlValue::fromStr(rec.audioTracks),
+        SqlValue::fromStr(rec.subTracks), SqlValue::fromStr(rec.videoPixFmt),
     };
+    const std::wstring kind = rec.sourceKind.empty() ? L"source" : rec.sourceKind;
     // Update first (file_path is unique); insert when nothing matched.
     auto updParams = common;
+    // A row already marked as curated Plex content stays curated even if the
+    // same path is later reached through an ordinary source drive.
+    updParams.emplace_back(SqlValue::of(kind));
+    updParams.emplace_back(SqlValue::of(kind));
     updParams.emplace_back(SqlValue::of(wideFromUtf8(nowIso())));
     updParams.emplace_back(SqlValue::of(rec.filePath));
     if (!run("UPDATE media_files SET drive_root=?, file_size=?, file_mtime=?,"
              " media_type=?, parsed_title=?, season=?, episode=?, year=?,"
              " video_height=?, bitrate=?, duration=?, video_codec=?, audio_langs=?,"
              " sub_langs=?, quality_score=?, quick_hash=?, parse_source=?,"
-             " parse_confidence=?, status=?, quarantine_reason=?, updated_at=?"
+             " parse_confidence=?, status=?, quarantine_reason=?,"
+             " video_profile=?, video_level=?, video_hdr=?, audio_tracks=?,"
+             " sub_tracks=?, video_pix_fmt=?,"
+             " source_kind=CASE WHEN source_kind='plex' AND ?<>'plex'"
+             " THEN 'plex' ELSE ? END, updated_at=?"
              " WHERE file_path = ?", updParams, nullptr)) {
         return 0;
     }
@@ -295,14 +383,17 @@ long long Database::upsertScannedFile(const ScanRecord& rec) {
     std::vector<SqlValue> insParams;
     insParams.emplace_back(SqlValue::of(rec.filePath));
     insParams.insert(insParams.end(), common.begin(), common.end());
+    insParams.emplace_back(SqlValue::of(kind));
     insParams.emplace_back(SqlValue::of(wideFromUtf8(nowIso())));
     if (!run("INSERT INTO media_files (file_path, drive_root, file_size,"
              " file_mtime, media_type, parsed_title, season, episode, year,"
              " video_height, bitrate, duration, video_codec, audio_langs,"
              " sub_langs, quality_score, quick_hash, parse_source,"
-             " parse_confidence, status, quarantine_reason, updated_at)"
+             " parse_confidence, status, quarantine_reason,"
+             " video_profile, video_level, video_hdr, audio_tracks, sub_tracks,"
+             " video_pix_fmt, source_kind, updated_at)"
              " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,"
-             " ?, ?, ?, ?, ?)", insParams, nullptr)) {
+             " ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", insParams, nullptr)) {
         return 0;
     }
     return static_cast<long long>(sqlite3_last_insert_rowid(db_));
@@ -428,6 +519,26 @@ void Database::tvdbEpisodeEngPut(long long episodeId, const std::wstring& engNam
         " VALUES (?, ?, ?)",
         { SqlValue::of(episodeId), SqlValue::fromStr(engName),
           SqlValue::of(wideFromUtf8(nowIso())) }, nullptr);
+}
+
+bool Database::tmdbGenreGet(const std::wstring& key, int& isAnime, std::wstring& genresOut) {
+    StmtGuard g;
+    if (!prepare("SELECT is_anime, genre_text FROM tmdb_genre_cache WHERE media_key = ?",
+                 &g.stmt, nullptr))
+        return false;
+    sqlite3_bind_text(g.stmt, 1, utf8FromWide(key).data(), -1, SQLITE_TRANSIENT);
+    if (sqlite3_step(g.stmt) != SQLITE_ROW) return false;
+    isAnime = sqlite3_column_type(g.stmt, 0) == SQLITE_NULL
+                  ? -1 : sqlite3_column_int(g.stmt, 0);
+    genresOut = colText(g.stmt, 1);
+    return true;
+}
+
+void Database::tmdbGenrePut(const std::wstring& key, int isAnime, const std::wstring& genres) {
+    run("INSERT OR REPLACE INTO tmdb_genre_cache (media_key, is_anime, genre_text, created_at)"
+        " VALUES (?, ?, ?, ?)",
+        { SqlValue::of(key), isAnime < 0 ? SqlValue::null() : SqlValue::of(isAnime),
+          SqlValue::fromStr(genres), SqlValue::of(wideFromUtf8(nowIso())) }, nullptr);
 }
 
 long long Database::countFiles() {

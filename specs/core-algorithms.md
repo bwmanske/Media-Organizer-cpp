@@ -61,6 +61,16 @@ Run `ffprobe -v error -print_format json -show_format -show_streams`.
 Store: height of the largest video stream, overall bitrate, duration,
 video codec, sorted unique audio/subtitle language tags.
 
+Since 0.5 the probe also stores what a copy comparison needs: the video
+profile and level (normalized so h264 `41` and hevc `120` both read as 4.0/4.1
+style levels), the HDR tag derived from `color_transfer` / `color_primaries`
+(`smpte2084` or `pq` = HDR10, `arib-std-b67` or `hlg` = HLG, bt2020 primaries =
+BT2020), `pix_fmt`,
+and one entry per audio and per subtitle track holding
+`tag|language|default|title` (`und` when the file tags no language). Track
+dispositions are often unset in this kind of library, so "the default track"
+falls back to the first track of that kind, which is what a player does.
+
 Quality score:
 
 ```
@@ -217,3 +227,59 @@ Exclusions and invariants:
 * Apply mode refuses the whole run when the plan exceeds
   `quarantine_max_share_percent` of the inventory row count; a dry run is
   never refused.
+
+## 8. Copy comparison (the plex job)
+
+Report-only: it answers "which copy of this title is better" and never plans a
+move. Both copies are described by the same fields the scan stores: video
+codec/profile/level/height, HDR tag, pixel format, and the audio and subtitle
+track lists with language, title and default flag.
+
+**Pairing.** Reuse the duplicates job's candidate keying (content groups by size +
+quick hash; TV: derived series + season + episode; movie: normalized title + year)
+so "the same title" means the same thing in both reports. Keep only groups holding
+at least one curated row and one uncurated row; when a side has several candidates,
+take that job's own quality ranking for each side. A row with no stored stream
+detail is re-probed first when that switch is on, otherwise it scores as unknown
+(0) and the report says so.
+
+**The one override.** "Prefer H.264 High profile at level 4.1" is stated without a
+trade-off, so it is not a weight: if one copy is that exact encode and the other is
+not H.264 at all, that copy wins the pair regardless of the score, and the report
+notes it. Between two H.264 encodes the ordinary score still weighs profile and
+level, and a preferred copy that is merely not High@4.1 does not override anything.
+
+**Scores.** Each copy is scored independently; every rule is a switch, and the
+preferred-language list is the shared `preferred_languages`.
+
+| rule | effect |
+|---|---|
+| encode | H.264 High@4.1 +96, H.264 High at another level +72, HEVC +48, any other H.264 profile +24 (rank x 24) |
+| size | movie target / TV target: exact +30, above target +18, at least 3/4 of target +10, below that +0 |
+| audio | a preferred-language track present +25, no such track and the default audio is a known foreign language -15, anime with original-language audio only -5, no language tags at all 0 |
+| default audio | the default (or first) audio track is a preferred language +8; otherwise -5 for non-anime with a known language |
+| subtitles | a preferred-language subtitle track +15, only foreign subtitle tracks -15, no subtitles at all while the audio is also not preferred -20, **no subtitles and the audio already needs no translation 0**, no track information at all 0 |
+| default subtitle, non-anime | a preferred-language subtitle is the default (or first) +5 |
+| anime, signs/songs track | present +12, absent -8 |
+| anime, default subtitle | English/ preferred audio: the signs/songs track is the default +12, otherwise when one exists -8. Original-language audio: the default subtitle is a preferred-language dialogue track +12, otherwise when one exists -8 |
+
+**What counts as anime.** Only signals from the file itself: an audio track tagged
+Japanese/Chinese/Korean that is the default (or the majority of the tracks - a
+dubbed release carries the original language among many, which is not anime), a
+title written in CJK characters, or an `Anime` folder segment in the path. A TMDB
+*Animation* genre match marks a title as animation and never triggers the
+signs/songs rules; the genre answer is cached (keyed by media type + title + year)
+so re-runs cost no requests.
+
+**What is never scored.** Colour: differing HDR tags or pixel formats produce a
+`check by eye:` note and leave the verdict alone, because a bad conversion is a
+judgement only a viewer can make. Byte-identical copies are reported as identical
+when the hashes match, and as "same size, unverified" when curated files were not
+hashed.
+
+**Output.** One plan row per title: group key, title kind, both row ids and paths,
+both video strings, both track lists, both scores, the verdict
+(`keep Plex` / `keep uncurated` / `identical copy` / `tie`) and the concatenated
+notes that explain the difference. Rows follow the duplicates job's group order
+(content groups first, then title keys in sort order), so a re-run is
+reproducible. No apply path exists for this job.

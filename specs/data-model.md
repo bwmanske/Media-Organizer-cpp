@@ -34,9 +34,21 @@ UTF-8 in storage; the engine maps to wide strings in memory.
 | `target_path` | TEXT | planned destination once planned |
 | `quarantine_reason` | TEXT | one of configured reasons |
 | `review_reason` | TEXT | why it is in the review queue |
+| `source_kind` | TEXT | `source` \| `plex`: which drive list the scan found it under, so the curated library can be told apart from the files still to organize. Once a path is recorded as `plex` it stays `plex` |
+| `video_profile` | TEXT | codec profile from ffprobe (`High`, `Main 10`, …); `-` when probed and none was reported |
+| `video_level` | INTEGER | ffprobe's raw level number (h264 `41` = 4.1, hevc `120` = 4.0) |
+| `video_hdr` | TEXT | `HDR10` \| `HLG` \| `BT2020` \| empty for standard colour |
+| `audio_tracks` | TEXT | `lang\|codec\|default;…` per audio stream (see `Ffprobe.h`) |
+| `sub_tracks` | TEXT | `lang\|title\|default\|forced;…` per subtitle stream |
+| `video_pix_fmt` | TEXT | `yuv420p` (8-bit), `yuv420p10le` (10-bit), … |
 | `updated_at` | TEXT | ISO-8601 local |
 
-Indexes on `status`, `media_type`, `file_path`.
+Indexes on `status`, `media_type`, `file_path`, `source_kind`.
+
+The seven columns above arrived with 0.5.0. `initSchema()` adds any missing
+column by comparing against `PRAGMA table_info`, so an inventory written by an
+older build upgrades in place on first open - no version counter, and existing
+rows keep their data with `source_kind` filled in as `source`.
 
 ## Status lifecycle
 

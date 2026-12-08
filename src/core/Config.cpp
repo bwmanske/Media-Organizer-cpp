@@ -102,6 +102,7 @@ Config ConfigManager::load(std::wstring* errorOut) const {
         return cfg;
     if (j.is_object()) {
         cfg.sourceDrives        = getStrArray(j, "source_drives", cfg.sourceDrives);
+        cfg.plexDrives          = getStrArray(j, "plex_drives", cfg.plexDrives);
         cfg.tvDestinationRoot   = getStr(j, "tv_destination_root", cfg.tvDestinationRoot);
         cfg.movieDestinationRoot= getStr(j, "movie_destination_root", cfg.movieDestinationRoot);
         cfg.quarantineDir       = getStr(j, "quarantine_dir", cfg.quarantineDir);
@@ -152,6 +153,28 @@ Config ConfigManager::load(std::wstring* errorOut) const {
             cfg.languageSilentYearBefore = static_cast<int>(std::clamp(silentYear, 0.0, 9999.0));
             cfg.languageNoDialogueTitles =
                 getStrArray(adv, "language_no_dialogue_titles", cfg.languageNoDialogueTitles);
+
+            cfg.plexMarkCurated =
+                getBool(adv, "plex_mark_curated", cfg.plexMarkCurated);
+            cfg.plexHashFiles =
+                getBool(adv, "plex_hash_files", cfg.plexHashFiles);
+            cfg.plexBackfillProbe =
+                getBool(adv, "plex_backfill_probe", cfg.plexBackfillProbe);
+            cfg.plexAllowJobs =
+                getBool(adv, "plex_allow_jobs", cfg.plexAllowJobs);
+            cfg.plexCompareProbe =
+                getBool(adv, "plex_compare_probe", cfg.plexCompareProbe);
+            cfg.plexRuleCodec = getBool(adv, "plex_rule_codec", cfg.plexRuleCodec);
+            cfg.plexRuleHeight = getBool(adv, "plex_rule_height", cfg.plexRuleHeight);
+            cfg.plexRuleAudio = getBool(adv, "plex_rule_audio", cfg.plexRuleAudio);
+            cfg.plexRuleSubs = getBool(adv, "plex_rule_subs", cfg.plexRuleSubs);
+            cfg.plexRuleAnime = getBool(adv, "plex_rule_anime", cfg.plexRuleAnime);
+            const double movieH = getNum(adv, "plex_movie_height",
+                                         static_cast<double>(cfg.plexMovieHeight));
+            cfg.plexMovieHeight = static_cast<int>(std::clamp(movieH, 0.0, 4321.0));
+            const double tvH = getNum(adv, "plex_tv_height",
+                                      static_cast<double>(cfg.plexTvHeight));
+            cfg.plexTvHeight = static_cast<int>(std::clamp(tvH, 0.0, 4321.0));
         }
 
         cfg.useLlmFallback   = getBool(j, "use_llm_fallback", cfg.useLlmFallback);
@@ -222,6 +245,7 @@ static bool writeJsonFile(const std::wstring& path, const json& j, std::wstring*
 bool ConfigManager::save(const Config& cfg, std::wstring* errorOut) const {
     json j;
     j["source_drives"]            = toJsonArray(cfg.sourceDrives);
+    j["plex_drives"]              = toJsonArray(cfg.plexDrives);
     j["tv_destination_root"]      = wideToJson(cfg.tvDestinationRoot);
     j["movie_destination_root"]   = wideToJson(cfg.movieDestinationRoot);
     j["quarantine_dir"]           = wideToJson(cfg.quarantineDir);
@@ -253,6 +277,18 @@ bool ConfigManager::save(const Config& cfg, std::wstring* errorOut) const {
         { "language_match_alias_tags", cfg.languageMatchAliasTags },
         { "language_exempt_no_dialogue", cfg.languageExemptNoDialogue },
         { "language_silent_year_before", cfg.languageSilentYearBefore },
+        { "plex_mark_curated", cfg.plexMarkCurated },
+        { "plex_hash_files", cfg.plexHashFiles },
+        { "plex_backfill_probe", cfg.plexBackfillProbe },
+        { "plex_allow_jobs", cfg.plexAllowJobs },
+        { "plex_compare_probe", cfg.plexCompareProbe },
+        { "plex_rule_codec", cfg.plexRuleCodec },
+        { "plex_rule_height", cfg.plexRuleHeight },
+        { "plex_rule_audio", cfg.plexRuleAudio },
+        { "plex_rule_subs", cfg.plexRuleSubs },
+        { "plex_rule_anime", cfg.plexRuleAnime },
+        { "plex_movie_height", cfg.plexMovieHeight },
+        { "plex_tv_height", cfg.plexTvHeight },
     };
     j["advanced"]["language_no_dialogue_titles"] = toJsonArray(cfg.languageNoDialogueTitles);
 

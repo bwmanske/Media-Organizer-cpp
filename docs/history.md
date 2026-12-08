@@ -1,5 +1,80 @@
 # Version History
 
+## 0.5.0 - 2026-12-07 (a Plex library as a second source, and which copy is better)
+
+The library on disk is two libraries: the folders a Plex server serves are
+already curated - named, encoded, watched - and the rest is the inbox. Until now
+the toolkit treated every drive it crawls as the same pile, so the duplicates job
+was just as willing to quarantine a curated file as a bad rip, and there was no
+way to ask the question that actually matters about the inbox: *for a title I
+already have in Plex, which copy is the better one?*
+
+- **Plex drives** is a second source on Settings, above *Source drives*, with the
+  same multi-drive editor and its own pencil button. `scan` crawls both lists and
+  stamps each row `media_files.source_kind` = `plex` or `source`. That column is
+  the only place provenance lives, and every other job filters on it
+  (`plexRowFilter`), so the curated library is skipped by duplicates/TV/movies/
+  quarantine unless *Jobs may move Plex rows* is switched on. Provenance is
+  sticky toward `plex`.
+- **The probe records what a comparison needs.** Each scan now stores video
+  profile and level (`High`/4.1), the HDR tag, pixel format, and one line per
+  audio and subtitle track (`tag|language|default|title`). Seven new columns,
+  added by a `PRAGMA table_info` diff at open - the schema has no version counter,
+  so an old database simply gains the missing columns and stamps its existing rows
+  `source`. Rows written before the change have no detail to score, so a scan
+  re-probes them once (`plex_backfill_probe`) and the comparison can also re-probe
+  on demand (`plex_compare_probe`).
+- **A ninth job: `plex` (report-only).** `--cli plex` or the Plex tab pairs each
+  uncurated row with the curated copy of the same title - the duplicates job's
+  keying, so the two reports agree about what "the same title" means - scores both
+  copies and writes `plex_compare_comparison_*.{csv,json}`. It never moves
+  anything, in either mode, and there is no apply path.
+- **The preferences are switches**, because a rule that reads wrong on one
+  library has to be switchable: *Prefer H.264 High 4.1*, *Prefer target size*
+  (+ `plex_movie_height` 1080 / `plex_tv_height` 720), *Prefer English audio*,
+  *Prefer English subtitle set*, *Look up anime on TMDB*, plus the three that
+  decide what the scan records and what the other jobs may touch.
+- Two of them encode a decision rather than a weight. "Prefer H.264 High 4.1" is
+  an override: when one copy is that encode and the other is not H.264 at all, the
+  pair is decided there, because otherwise a bigger HEVC file with more subtitles
+  would win the trade-off. And a copy with no subtitle tracks is not penalized when
+  its default audio is already a preferred language - 272 of the 278 pairs in the
+  first measured run were store-bought m4v in exactly that shape, and the first
+  draft of the rules preferred a rip over all of them.
+- **Anime is decided by the file, not by TMDB.** CJK audio, a CJK title, or an
+  `Anime` folder segment makes a title anime; TMDB's *Animation* genre is cached in
+  `tmdb_genre_cache` and only marks a title as animation, which does not demand the
+  signs/songs subtitle track. CJK audio counts only when it is the audio you
+  actually hear - the dubbed `Song of the South` here carries a Japanese track
+  among eight, and that is a dub, not anime.
+- **Colour is never scored.** An HDR tag or pixel format that differs is reported
+  as `check by eye: ...`, because "HDR converted to standard colour space by a bad
+  video conversion" is something only a viewer can confirm.
+- **Measured on the real library.** The Plex drives here (`F:\Video\Movies`,
+  `TV`, `Cartoon Shorts`) hold 30,692 files: the scan took 94 minutes (~0.2 s per
+  file, ffprobe-bound) and 29,928 of those rows are usable for comparison.
+  Against the 9,478 uncurated rows: **414 titles exist on both sides** - 249 where
+  the curated copy is better, 138 where the uncurated copy is, 27 ties, 0 byte
+  identical; 89 pairs were decided by the H.264 High 4.1 rule and all 89 are
+  cross-codec pairs where the curated copy won. Of the 91 pairs where the uncurated
+  copy is HEVC and the curated one H.264, 87 keep the curated copy; the 4 that do
+  not are curated copies that are not High@4.1 (`h264 Main 4.0 720p`) and well below
+  the target height, which is the rule working as stated. 14 pairs carry a colour
+  note; 25 titles were marked animation by TMDB and 5 were anime by their own
+  streams. The second comparison run took 22 seconds (414 sides re-probed, no TMDB
+  lookups left to do).
+  Before the two rule changes above, the same run said 62 / 197 / 19 - the rules
+  were preferring rips over the store-bought m4v this library is curated with.
+- **GUI**: the Plex tab (*Compare with Plex*), the Plex drives field, and an
+  Advanced block that now uses up to three captioned columns - *Matching &
+  general*, *Quarantine rules*, *Plex library* - with the group captions and the
+  numeric fields placed per column, so nothing is clipped at any window width.
+  The default window is 1400x820.
+- **Tests**: `test_ffprobe.cpp` (deep probe parsing, the track-list encoding, the
+  column migration) and `test_plex.cpp` (the copy preferences: codec override,
+  height targets, audio/subtitle/default-track rules, the anime set, `localTitleKind`,
+  pairing, the genre cache, the pair verdict) take the suite from 698 to **875 checks, 0 failures**.
+
 ## 0.4.3 - 2026-12-07 (TV job: its own failures can be retried)
 
 Working the backlog, item 4 (loose season folders) shipped as 0.4.2 and item 14

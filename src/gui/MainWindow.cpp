@@ -11,6 +11,7 @@
 #include <sstream>
 
 #include "core/LlmClient.h"
+#include "core/PlexCompare.h"
 #include "core/Quarantine.h"
 #include "core/TvdbClient.h"
 #include "gui/DrivesDialog.h"
@@ -46,9 +47,11 @@ bool MainWindow::create(HINSTANCE instance, int showCmd) {
 
     auto* self = new MainWindow(instance);
     const wchar_t* title = L"Media Organizer";
+    // Wide enough that the Advanced area shows three captioned columns; a
+    // narrower window reflows it to two (see layoutSettingsForm).
     HWND hwnd = CreateWindowExW(
         0, kClassName, title, WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
-        1200, 780, nullptr, nullptr, instance, self);
+        1400, 820, nullptr, nullptr, instance, self);
     if (!hwnd) {
         delete self;
         return false;
@@ -62,7 +65,7 @@ const wchar_t* MainWindow::tabName(int tab) {
     static const wchar_t* names[TAB_COUNT] = {L"Dashboard", L"Inventory", L"Cleanup",
                                               L"Duplicates", L"TV",        L"Movies",
                                               L"Review",     L"Apply",     L"Quarantine",
-                                              L"Settings"};
+                                              L"Plex",       L"Settings"};
     return names[tab];
 }
 
@@ -75,7 +78,8 @@ const wchar_t* const* MainWindow::fieldLabels() {
         L"Quarantine directory", L"LLM base URL", L"LLM model", L"LLM API key",
         L"TVDB API key", L"TVDB PIN", L"TMDB API key", L"Max path length",
         L"Max name length", L"No-dialogue titles (;)", L"Series folder levels",
-        L"Max share moved %", L"Silent year <"};
+        L"Max share moved %", L"Silent year <", L"Plex drives (;)",
+        L"Movie height p", L"TV height p"};
     return labels;
 }
 
@@ -177,16 +181,21 @@ void MainWindow::buildToolbar() {
     case TAB_QUARANTINE:
         btn(ID_QUARANTINE, L"Quarantine Files", true, true);
         break;
+    case TAB_PLEX:
+        btn(ID_PLEX, L"Compare with Plex", true);
+        break;
     case TAB_SETTINGS:
         btn(ID_SAVE_SETTINGS, L"Save Settings", true);
         btn(ID_TEST_LLM, L"Test LLM");
         btn(ID_TEST_TVDB, L"Test TVDB");
         break;
     }
-    // Pencil button next to the "Source drives" field (positioned by
+    // Pencil buttons beside the two drive-list fields (positioned by
     // layoutSettingsForm, drawn/hit-tested with the toolbar buttons).
     if (tab_ == TAB_SETTINGS) {
         btn(ID_EDIT_DRIVES, L"");
+        buttons_.back().icon = Button::kIconPencil;
+        btn(ID_EDIT_PLEX_DRIVES, L"");
         buttons_.back().icon = Button::kIconPencil;
         // Advanced switches: drawn in the form body, positioned by
         // layoutSettingsForm, saved by "Save Settings".
@@ -213,6 +222,18 @@ void MainWindow::buildToolbar() {
         chk(ID_ADV_LANG_UNKNOWN_SUBS, L"Untagged subs = none", &langUnknownSubs_);
         chk(ID_ADV_LANG_ALIASES, L"Fold language aliases", &langAliases_);
         chk(ID_ADV_LANG_NO_DIALOGUE, L"No-dialogue exempt", &langNoDialogue_);
+        // The Plex library: what the scan records for the curated copies.
+        chk(ID_ADV_PLEX_MARK, L"Plex rows = curated", &plexMark_);
+        chk(ID_ADV_PLEX_HASH, L"Hash Plex files", &plexHash_);
+        chk(ID_ADV_PLEX_DETAIL, L"Refresh probe detail", &plexDetail_);
+        chk(ID_ADV_PLEX_PROBE, L"Re-probe when comparing", &plexProbe_);
+        chk(ID_ADV_PLEX_PROCESS, L"Jobs may move Plex rows", &plexProcess_);
+        // What makes one copy of a title better than the other.
+        chk(ID_ADV_PLEX_CODEC, L"Prefer H.264 High 4.1", &plexCodec_);
+        chk(ID_ADV_PLEX_SIZE, L"Prefer target size", &plexSize_);
+        chk(ID_ADV_PLEX_AUDIO, L"Prefer English audio", &plexAudio_);
+        chk(ID_ADV_PLEX_SUBS, L"Prefer English subtitle set", &plexSubs_);
+        chk(ID_ADV_PLEX_ANIME, L"Look up anime on TMDB", &plexAnime_);
     }
     // Shared state indicators (drawn after the tab buttons).
     chk(ID_DRYRUN, L"Dry run", &dryRun_);
@@ -225,7 +246,7 @@ void MainWindow::setJobButtonsEnabled(bool enabled) {
     for (auto& b : buttons_) {
         const bool jobBtn = b.id == ID_SCAN || b.id == ID_CLEANUP || b.id == ID_DUPES ||
                             b.id == ID_TV || b.id == ID_MOVIES || b.id == ID_REVIEW ||
-                            b.id == ID_APPLY || b.id == ID_QUARANTINE ||
+                            b.id == ID_APPLY || b.id == ID_QUARANTINE || b.id == ID_PLEX ||
                             b.id == ID_TEST_LLM || b.id == ID_TEST_TVDB ||
                             b.id == ID_SAVE_SETTINGS;
         if (jobBtn) b.enabled = enabled;
@@ -349,32 +370,30 @@ void MainWindow::onPaint() {
                 // The three Advanced numbers carry their own labels.
                 if (i == kFieldFolderLevels || i == kFieldQuarantineShare ||
                     i == kFieldSilentYear) continue;
-                const int y = grid_.rc.Y + i * 32;
+                const int y = grid_.rc.Y + fieldRow(i) * 32;
                 const gp::Rect lr(grid_.rc.X + 4, y, 220, 24);
                 drawText(g, lr, labels[i], *fUi, Theme::kText);
             }
             // Advanced section: heading and column captions; layoutSettingsForm
             // positions the widgets themselves.
-            const int advSpan = advColumns_ == 2 ? 2 * advWidth_ + 24 : advWidth_;
+            const int advSpan = advColumns_ == 3 ? 3 * advWidth_ + 48
+                            : advColumns_ == 2 ? 2 * advWidth_ + 24 : advWidth_;
             drawText(g, gp::Rect(advOrigin_.X, advOrigin_.Y, advSpan, 22), L"Advanced",
                      *fBold, Theme::kText);
             gp::Pen sep(Theme::kGridline);
             const int ruleEnd = std::min(advOrigin_.X + std::max(advSpan, 320) - 4, w - 8);
             g.DrawLine(&sep, advOrigin_.X, advOrigin_.Y + 22, ruleEnd, advOrigin_.Y + 22);
-            const int capW = advColumns_ == 2 ? advWidth_ : std::max(advSpan, 320);
+            const int capW = advColumns_ == 1 ? std::max(advSpan, 320) : advWidth_;
             drawText(g, gp::Rect(advOrigin_.X, advOrigin_.Y + 25, capW, 20),
                      L"Matching & general", *fUi, Theme::kTextDim);
-            if (advColumns_ == 2)
+            if (advColumns_ >= 2)
                 drawText(g, gp::Rect(advCol2X_, advOrigin_.Y + 25, capW, 20),
                          L"Quarantine rules", *fUi, Theme::kTextDim);
-            if (advSubCaption_.Width > 0)
-                drawText(g, advSubCaption_, L"Audio language rule", *fUi, Theme::kTextDim);
-            drawText(g, gp::Rect(advOrigin_.X + 4, advFieldY_, advEditOff_ - 8, 24),
-                     labels[kFieldFolderLevels], *fUi, Theme::kText);
-            drawText(g, gp::Rect(advCol2X_ + 4, advField2Y_, advEditOff_ - 8, 24),
-                     labels[kFieldQuarantineShare], *fUi, Theme::kText);
-            drawText(g, gp::Rect(advCol2X_ + 4, advField3Y_, advEditOff_ - 8, 24),
-                     labels[kFieldSilentYear], *fUi, Theme::kText);
+            if (advColumns_ >= 3)
+                drawText(g, gp::Rect(advCol3X_, advOrigin_.Y + 25, capW, 20),
+                         L"Plex library", *fUi, Theme::kTextDim);
+            for (const auto& cap : advCaptions_)
+                drawText(g, cap.first, cap.second.c_str(), *fUi, Theme::kTextDim);
         } else {
             grid_.draw(g, mouse_, *fUi, *fBold);
         }
@@ -382,6 +401,15 @@ void MainWindow::onPaint() {
         // Log + progress + cancel.
         log_.draw(g, *fMono);
         progress_.draw(g);
+        if (tab_ == TAB_SETTINGS) {
+            // The numeric Advanced fields' labels are painted last: the log panel
+            // fills its whole rectangle, and a short window can bring a column of
+            // switches and numbers right up against it.
+            const wchar_t* const* labels = fieldLabels();
+            for (int i = 0; i < kNumFieldCount; ++i)
+                drawText(g, gp::Rect(advNumX_[i] + 4, advNumY_[i], advEditOff_ - 8, 24),
+                         labels[numericFields()[i]], *fUi, Theme::kText);
+        }
         if (runner_ && runner_->busy()) {
             Button cancelBtn;
             cancelBtn.id = ID_CANCEL;
@@ -432,7 +460,8 @@ void MainWindow::refreshGrid() {
         if (name == L"id") return 60;
         if (name == L"path" || name == L"file_path" || name == L"from" ||
             name == L"to" || name == L"reason" || name == L"keep" ||
-            name == L"quarantine" || name == L"files" || name == L"have")
+            name == L"quarantine" || name == L"files" || name == L"have" ||
+            name == L"plex_path" || name == L"new_path")
             return 420;
         return 140;
     };
@@ -473,6 +502,7 @@ void MainWindow::applyJobPlan(const std::wstring& script) {
     else if (script == L"review_queue") tab = TAB_REVIEW;
     else if (script == L"apply_decisions") tab = TAB_APPLY;
     else if (script == L"quarantine") tab = TAB_QUARANTINE;
+    else if (script == L"plex_compare") tab = TAB_PLEX;
     if (tab >= 0 && !runner_->lastPlan.columns.empty()) plans_[tab] = runner_->lastPlan;
 }
 
@@ -527,99 +557,175 @@ void MainWindow::layoutSettingsForm() {
     const int editX = grid_.rc.X + 230;
     const int formW = grid_.rc.Width - 30;
 
-    // Advanced: two captioned columns - how series names are matched, and what
-    // a job may move. They sit to the right of the path/key edits whenever the
-    // window is wide enough for both, otherwise the whole area stacks below
-    // them. advOrigin_ also anchors the heading onPaint draws, so both places
-    // stay in sync.
+    // Advanced: up to three captioned columns - how series names are matched,
+    // what a job may move, and what the Plex library means. They sit to the right
+    // of the path/key edits whenever the window is wide enough, otherwise the
+    // whole area stacks below them. A column is only added when it really fits
+    // beside a still-usable form column: advOrigin_ also anchors the heading
+    // onPaint draws, so both places stay in sync.
     const int advW = advLabelWidth();
-    const int advAll = 2 * advW + 24;                       // both columns
+    const int gap = 24;
+    const int minFormW = 220;             // path/key edits never get narrower
+    const int gridRight = grid_.rc.X + grid_.rc.Width - 4;
     const bool sideBySide =
-        grid_.rc.Width >= 820 && formW - 230 - 40 - advW >= 220;
+        grid_.rc.Width >= 820 &&
+        grid_.rc.X + 230 + minFormW + 40 + advW <= gridRight;
     const bool twoCols =
-        grid_.rc.Width >= 820 && formW - 230 - 40 - advAll >= 220;
+        sideBySide &&
+        grid_.rc.X + 230 + minFormW + 40 + 2 * advW + gap <= gridRight;
+    const bool threeCols =
+        twoCols &&
+        grid_.rc.X + 230 + minFormW + 40 + 3 * advW + 2 * gap <= gridRight;
+    const int advSpan = threeCols ? 3 * advW + 2 * gap
+                    : twoCols     ? 2 * advW + gap
+                                  : advW;
     int w = std::min(std::min(560, formW), formW - 230); // never past the right edge
     if (sideBySide)
-        w = std::max(220, std::min(w, formW - 230 - 40 - (twoCols ? advAll : advW)));
+        w = std::max(minFormW, std::min(w, gridRight - (grid_.rc.X + 230) - 40 - advSpan));
     const int advX = sideBySide ? editX + w + 40 : grid_.rc.X + 4;
     // Stacked: below the last visible form row (the Advanced numbers do not
     // occupy a row of their own).
-    const int advY = sideBySide ? grid_.rc.Y
-                                : grid_.rc.Y + kFieldNoDialogueTitles * 32 + 40;
+    const int advY = sideBySide
+                         ? grid_.rc.Y
+                         : grid_.rc.Y + (fieldRow(kFieldNoDialogueTitles) + 1) * 32 + 8;
     advWidth_ = advW;
-    advColumns_ = twoCols ? 2 : 1;
-    advCol2X_ = twoCols ? advX + advW + 24 : advX;
+    advColumns_ = threeCols ? 3 : (twoCols ? 2 : 1);
+    advCol2X_ = advColumns_ >= 2 ? advX + advW + gap : advX;
+    advCol3X_ = advColumns_ >= 3 ? advCol2X_ + advW + gap : advCol2X_;
 
-    // Field 0 (source drives) leaves room on its right for the pencil button.
+    // Both drive lists leave room on their right for a pencil button.
     const int drivesW = std::max(120, w - 36);
     for (int i = 0; i < kFieldCount; ++i) {
-        // The three Advanced numbers follow their column instead of this grid.
-        if (!edits_[i] || i == kFieldFolderLevels || i == kFieldQuarantineShare ||
-            i == kFieldSilentYear)
-            continue;
-        MoveWindow(edits_[i], editX, grid_.rc.Y + i * 32, i == 0 ? drivesW : w, 26, TRUE);
+        // The Advanced numbers follow their column instead of this grid, and the
+        // drive lists get their own width for the pencil button beside them.
+        if (!edits_[i]) continue;
+        const bool drives = (i == kFieldSourceDrives || i == kFieldPlexDrives);
+        if (!drives && isNumericField(i)) continue;
+        MoveWindow(edits_[i], editX, grid_.rc.Y + fieldRow(i) * 32,
+                   drives ? drivesW : w, 26, TRUE);
     }
     for (auto& b : buttons_) {
-        if (b.id == ID_EDIT_DRIVES)
-            b.rc = gp::Rect(editX + drivesW + 6, grid_.rc.Y - 1, 30, 28);
+        const int field = b.id == ID_EDIT_PLEX_DRIVES ? kFieldPlexDrives
+                        : b.id == ID_EDIT_DRIVES      ? kFieldSourceDrives : -1;
+        if (field < 0) continue;
+        b.rc = gp::Rect(editX + drivesW + 6, grid_.rc.Y + fieldRow(field) * 32 - 1, 30, 28);
     }
 
     advOrigin_ = gp::Rect(advX, advY, 0, 0);
-    int y[2] = { advY + 52, advY + 52 };              // heading + column caption
-    advSubCaption_ = gp::Rect(0, 0, 0, 0);
+    int y[3] = { advY + 52, advY + 52, advY + 52 }; // heading + column caption
+    advCaptions_.clear();
+    // Each column holds its own switches, one optional group caption, and then
+    // its own numeric fields. Counting that first lets the row pitch shrink when
+    // the window is short, so the block always ends above the log panel: the
+    // labels are painted on the window, and the log panel would paint over
+    // anything drawn below it.
+    const int plexCol = advColumns_ >= 3 ? 2 : 0;
+    const int numColRaw[kNumFieldCount] = { 0, 1, 1, plexCol, plexCol };
+    int rowsInCol[3] = { 0, 0, 0 };
+    int captionRows[3] = { 0, 0, 0 };
+    int numRows[3] = { 0, 0, 0 };
+    for (auto& c : checks_) {
+        if (c.id < ID_ADV_SPLIT_TITLES) continue;
+        const int col = advColumn(c.id, advColumns_);
+        ++rowsInCol[col];
+        if (subCaption(c.id, advColumns_)) ++captionRows[col];
+    }
+    for (int i = 0; i < kNumFieldCount; ++i) {
+        const int col = numColRaw[i] < advColumns_ ? numColRaw[i] : advColumns_ - 1;
+        ++numRows[col];
+    }
+    int pitch = advColumns_ >= 3 ? 26 : 20;
+    const int availH = log_.rc.Y - 8 - advY;
+    for (int col = 0; col < advColumns_; ++col) {
+        if (!rowsInCol[col]) continue;
+        const int fixed = 52 + captionRows[col] * 22 + numRows[col] * 32 + 8;
+        pitch = std::min(pitch, std::max(13, (availH - fixed) / rowsInCol[col]));
+    }
+    const int colX[3] = { advX, advCol2X_, advCol3X_ };
     for (auto& c : checks_) {
         if (c.id < ID_ADV_SPLIT_TITLES) continue;     // toolbar checkboxes stay put
-        const int col = advColumns_ == 2 ? advColumn(c.id) : 0;
-        const int x = col ? advCol2X_ : advX;
-        if (c.id == ID_ADV_LANG) {
-            // The language rule has its own switches under the quarantine ones:
-            // give the group a caption so "Preferred subs count" is readable.
-            advSubCaption_ = gp::Rect(x, y[col], advW, 16);
+        const int col = advColumn(c.id, advColumns_);
+        const int x = colX[col];
+        // A group inside a column gets a caption of its own so the switches
+        // below it are readable; when the Plex switches have their own column,
+        // that column's caption already says it.
+        if (const wchar_t* sub = subCaption(c.id, advColumns_)) {
+            advCaptions_.push_back({ gp::Rect(x, y[col], advW, 16), sub });
             y[col] += 22;
         }
         c.rc = gp::Rect(x, y[col],
-                        std::min(advW, grid_.rc.X + grid_.rc.Width - x - 4), 24);
-        y[col] += 26;
+                        std::min(advW, grid_.rc.X + grid_.rc.Width - x - 4), pitch - 2);
+        y[col] += pitch;
     }
-    // Each column's numeric field follows its checkboxes, label to the left.
+    // Each column's numeric fields follow that column's own checkboxes, label to
+    // the left: folder levels in the matching column, the two quarantine/language
+    // limits in the quarantine column, the two target heights in the Plex column
+    // (which is column 0 when the window is too narrow for a third).
     advEditOff_ = std::max(96, std::min(182, advW - 64));
-    advFieldY_ = y[0] + 6;
-    advField2Y_ = advColumns_ == 2 ? y[1] + 6 : advFieldY_ + 32;
-    advField3Y_ = advColumns_ == 2 ? advField2Y_ + 32 : advFieldY_ + 64;
-    const int col2X = advColumns_ == 2 ? advCol2X_ : advX;
-    if (edits_[kFieldFolderLevels])
-        MoveWindow(edits_[kFieldFolderLevels], advX + advEditOff_, advFieldY_, 56, 26, TRUE);
-    if (edits_[kFieldQuarantineShare])
-        MoveWindow(edits_[kFieldQuarantineShare], col2X + advEditOff_, advField2Y_, 56, 26, TRUE);
-    if (edits_[kFieldSilentYear])
-        MoveWindow(edits_[kFieldSilentYear], col2X + advEditOff_, advField3Y_, 56, 26, TRUE);
+    int numY[3] = { y[0] + 6, y[1] + 6, y[2] + 6 };
+    for (int i = 0; i < kNumFieldCount; ++i) {
+        const int col = numColRaw[i] < advColumns_ ? numColRaw[i] : advColumns_ - 1;
+        const int field = numericFields()[i];
+        advNumX_[i] = colX[col];
+        advNumY_[i] = numY[col];
+        numY[col] += 32;
+        if (edits_[field])
+            MoveWindow(edits_[field], advNumX_[i] + advEditOff_, advNumY_[i], 56, 26, TRUE);
+    }
+}
+
+// static
+const int* MainWindow::numericFields() {
+    static const int fields[kNumFieldCount] = {
+        kFieldFolderLevels, kFieldQuarantineShare, kFieldSilentYear,
+        kFieldMovieHeight, kFieldTvHeight,
+    };
+    return fields;
+}
+
+// static
+bool MainWindow::isNumericField(int field) {
+    const int* fields = numericFields();
+    for (int i = 0; i < kNumFieldCount; ++i)
+        if (fields[i] == field) return true;
+    return false;
 }
 
 // Which Advanced column a switch belongs to: 0 = how names are matched and the
-// general organizing flags, 1 = what a job is allowed to move. The language
-// switches follow the rule they configure, so the caption above a column stays
-// true for everything under it.
+// general organizing flags, 1 = what a job is allowed to move, 2 = the Plex
+// library. The language switches follow the rule they configure, so the caption
+// above a column stays true for everything under it. With only two columns the
+// Plex switches join the column they relate to instead of forming their own.
+// Group caption above a switch, or nullptr when the switch starts a group
+// nothing needs to explain. With three Advanced columns the Plex switches have a
+// captioned column of their own, so only the two narrower layouts need extra
+// captions to say what the switches under them mean.
 // static
-int MainWindow::advColumn(int id) {
-    switch (id) {
-    case ID_ADV_REMOVE_EMPTY:
-    case ID_ADV_PARTIAL_SEASONS:
-        return 0;
-    case ID_ADV_QUAR_UNUSABLE:
-    case ID_ADV_QUAR_UNRECOGNIZED:
-    case ID_ADV_QUAR_NAMES:
-    case ID_ADV_QUAR_LOWCONF:
-    case ID_ADV_QUAR_VERIFY:
-    case ID_ADV_LANG:
-    case ID_ADV_LANG_SUBS:
-    case ID_ADV_LANG_UNKNOWN_AUDIO:
-    case ID_ADV_LANG_UNKNOWN_SUBS:
-    case ID_ADV_LANG_ALIASES:
-    case ID_ADV_LANG_NO_DIALOGUE:
-        return 1;
-    default:
+const wchar_t* MainWindow::subCaption(int id, int columns) {
+    if (id == ID_ADV_LANG) return L"Audio language rule";
+    if (id == ID_ADV_PLEX_MARK && columns < 3) return L"Plex library";
+    if (id == ID_ADV_PLEX_CODEC && columns == 2) return L"Plex copy rules";
+    return nullptr;
+}
+
+// static
+int MainWindow::advColumn(int id, int columns) {
+    if (columns >= 3) {
+        if (id >= ID_ADV_PLEX_MARK) return 2;      // the Plex column
+        if (id >= ID_ADV_QUAR_UNUSABLE) return 1;  // quarantine + audio language
+        return 0;                                  // matching + general
+    }
+    if (columns == 2) {
+        // Too narrow for a column of its own: the switches about *scanning* the
+        // Plex library join the matching column, the ones about *comparing*
+        // copies join the quarantine column. That keeps both columns short
+        // enough for the numbers under them to stay above the log panel.
+        if (id >= ID_ADV_PLEX_CODEC) return 1;
+        if (id >= ID_ADV_PLEX_MARK) return 0;
+        if (id >= ID_ADV_QUAR_UNUSABLE) return 1;
         return 0;
     }
+    return 0;
 }
 
 // Width every Advanced checkbox row needs: the box plus the widest label,
@@ -646,12 +752,16 @@ void MainWindow::loadSettingsForm() {
     auto set = [&](int i, const std::wstring& v) {
         if (edits_[i]) SetWindowTextW(edits_[i], v.c_str());
     };
-    std::wstring drives;
-    for (size_t i = 0; i < cfg.sourceDrives.size(); ++i) {
-        if (i) drives += L";";
-        drives += cfg.sourceDrives[i];
-    }
-    set(0, drives);
+    auto joinList = [](const std::vector<std::wstring>& v) {
+        std::wstring s;
+        for (size_t i = 0; i < v.size(); ++i) {
+            if (i) s += L";";
+            s += v[i];
+        }
+        return s;
+    };
+    set(kFieldSourceDrives, joinList(cfg.sourceDrives));
+    set(kFieldPlexDrives, joinList(cfg.plexDrives));
     set(1, cfg.tvDestinationRoot);
     set(2, cfg.movieDestinationRoot);
     set(3, cfg.quarantineDir);
@@ -666,6 +776,8 @@ void MainWindow::loadSettingsForm() {
     set(kFieldFolderLevels, std::to_wstring(cfg.matchFolderLevels));
     set(kFieldQuarantineShare, std::to_wstring(cfg.quarantineMaxSharePercent));
     set(kFieldSilentYear, std::to_wstring(cfg.languageSilentYearBefore));
+    set(kFieldMovieHeight, std::to_wstring(cfg.plexMovieHeight));
+    set(kFieldTvHeight, std::to_wstring(cfg.plexTvHeight));
     std::wstring noDialogue;
     for (size_t i = 0; i < cfg.languageNoDialogueTitles.size(); ++i) {
         if (i) noDialogue += L";";
@@ -693,6 +805,17 @@ void MainWindow::loadSettingsForm() {
     langUnknownAudio_ = cfg.languageFlagUnknownAudio;
     langUnknownSubs_ = cfg.languageUnknownSubsAreMissing;
     langAliases_ = cfg.languageMatchAliasTags;
+    langNoDialogue_ = cfg.languageExemptNoDialogue;
+    plexMark_ = cfg.plexMarkCurated;
+    plexHash_ = cfg.plexHashFiles;
+    plexDetail_ = cfg.plexBackfillProbe;
+    plexProbe_ = cfg.plexCompareProbe;
+    plexProcess_ = cfg.plexAllowJobs;
+    plexCodec_ = cfg.plexRuleCodec;
+    plexSize_ = cfg.plexRuleHeight;
+    plexAudio_ = cfg.plexRuleAudio;
+    plexSubs_ = cfg.plexRuleSubs;
+    plexAnime_ = cfg.plexRuleAnime;
 }
 
 static std::vector<std::wstring> splitSemi(const std::wstring& s) {
@@ -720,7 +843,8 @@ void MainWindow::saveSettingsForm() {
     };
     std::wstring err;
     Config cfg = cfgMgr_.load(); // merge with current file/env state
-    cfg.sourceDrives = splitSemi(get(0));
+    cfg.sourceDrives = splitSemi(get(kFieldSourceDrives));
+    cfg.plexDrives = splitSemi(get(kFieldPlexDrives));
     cfg.tvDestinationRoot = get(1);
     cfg.movieDestinationRoot = get(2);
     cfg.quarantineDir = get(3);
@@ -764,6 +888,18 @@ void MainWindow::saveSettingsForm() {
     cfg.languageUnknownSubsAreMissing = langUnknownSubs_;
     cfg.languageMatchAliasTags = langAliases_;
     cfg.languageExemptNoDialogue = langNoDialogue_;
+    cfg.plexMarkCurated = plexMark_;
+    cfg.plexHashFiles = plexHash_;
+    cfg.plexBackfillProbe = plexDetail_;
+    cfg.plexCompareProbe = plexProbe_;
+    cfg.plexAllowJobs = plexProcess_;
+    cfg.plexRuleCodec = plexCodec_;
+    cfg.plexRuleHeight = plexSize_;
+    cfg.plexRuleAudio = plexAudio_;
+    cfg.plexRuleSubs = plexSubs_;
+    cfg.plexRuleAnime = plexAnime_;
+    cfg.plexMovieHeight = std::max(0, std::min(4321, std::stoi(get(kFieldMovieHeight))));
+    cfg.plexTvHeight = std::max(0, std::min(4321, std::stoi(get(kFieldTvHeight))));
     cfg.languageNoDialogueTitles = splitSemi(get(kFieldNoDialogueTitles));
     bool ok = cfgMgr_.save(cfg, &err);
     if (ok) ok = cfgMgr_.saveSecrets(cfg, &err);
@@ -772,10 +908,11 @@ void MainWindow::saveSettingsForm() {
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
-// Pencil button next to the source drives field: modal list editor.
-void MainWindow::openDrivesDialog() {
+// Pencil button beside a drive-list field: modal list editor. It only edits the
+// text field - nothing is written to config.json until "Save Settings".
+void MainWindow::openDrivesDialog(int fieldIndex) {
     wchar_t buf[8192] = L"";
-    if (edits_[0]) GetWindowTextW(edits_[0], buf, 8192);
+    if (edits_[fieldIndex]) GetWindowTextW(edits_[fieldIndex], buf, 8192);
     std::vector<std::wstring> drives = splitSemi(buf);
     if (DrivesDialog::edit(hwnd_, instance_, drives)) {
         std::wstring joined;
@@ -783,8 +920,10 @@ void MainWindow::openDrivesDialog() {
             if (i) joined += L";";
             joined += drives[i];
         }
-        if (edits_[0]) SetWindowTextW(edits_[0], joined.c_str());
-        addLocalLog(2, L"Source drives list edited - press \"Save Settings\" to store it.");
+        if (edits_[fieldIndex]) SetWindowTextW(edits_[fieldIndex], joined.c_str());
+        const std::wstring which = fieldIndex == kFieldPlexDrives
+                                       ? L"Plex drives" : L"Source drives";
+        addLocalLog(2, which + L" list edited - press \"Save Settings\" to store it.");
     }
 }
 
@@ -994,11 +1133,19 @@ void MainWindow::onCommand(WPARAM wParam) {
             return jobQuarantine(ctx);
         });
         break;
+    case ID_PLEX:
+        runJob(L"plex_compare", [](JobContext& ctx) {
+            return jobComparePlex(ctx);
+        });
+        break;
     case ID_SAVE_SETTINGS:
         saveSettingsForm();
         break;
     case ID_EDIT_DRIVES:
-        openDrivesDialog();
+        openDrivesDialog(kFieldSourceDrives);
+        break;
+    case ID_EDIT_PLEX_DRIVES:
+        openDrivesDialog(kFieldPlexDrives);
         break;
     case ID_TEST_LLM:
     case ID_TEST_TVDB:

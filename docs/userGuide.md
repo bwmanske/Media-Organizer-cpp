@@ -52,11 +52,12 @@ global and persists immediately.
 | Review | regenerates `data\review_queue.json` / `.md` for files the parsers couldn't resolve — fix names or add manual entries |
 | Apply | executes `data\decisions.json` (your manual decisions file) |
 | Quarantine | **Quarantine Files** moves unusable files (ffprobe cannot read them) and files whose names could not be worked out into `quarantine_dir`; grid lists every candidate with its reason |
+| Plex | **Compare with Plex** scores every title that exists both in the curated Plex library and among the files that are not in it, and says which copy is better; report-only, nothing is moved |
 | Settings | edits `config.json` (paths, extensions, scoring weights, templates); secrets are not shown or saved here |
 
-The **Source drives** field on Settings has a pencil button that opens a
-drives editor: one folder per line, click a line to load it into the
-"Current entry" box (Enter or **Update Entry** applies the change),
+The **Source drives** and **Plex drives** fields on Settings each have a pencil
+button that opens a drives editor: one folder per line, click a line to load it
+into the "Current entry" box (Enter or **Update Entry** applies the change),
 **Add New Entry** appends what you typed, **Add From Folder...** picks a
 folder from the shell tree, **Move Up / Move Down** set scan order,
 **Remove Entry** deletes the selected line. Duplicates are ignored.
@@ -65,14 +66,17 @@ press **Save Settings** afterwards to persist.
 
 ### Advanced options (Settings tab)
 
-The right-hand side of the Settings tab holds the **Advanced** block, in two
-captioned columns - *Matching & general* (how a name is derived and what a job
-may clean up) and *Quarantine rules* (which files a job is allowed to
-move). In a narrow window the two columns stack under the path/key fields
-instead. TheTVDB only answers when asked with the *series* name, and in a
-real library the file name usually says `Show - Episode Title` (or nothing
-useful at all) — so the name is derived from the title and the folder chain
-before it is looked up. Every switch is a plain checkbox.
+The right-hand side of the Settings tab holds the **Advanced** block in captioned
+columns: *Matching & general* (how a name is derived and what a job may clean
+up), *Quarantine rules* (which files a job is allowed to move) and *Plex
+library* (what the scan records about curated files, and which copy of a title
+counts as better). How many columns fit depends on the window width: three in a
+wide window, two with the Plex switches grouped under their own caption, and one
+column stacked under the path/key fields in a narrow one. TheTVDB only answers
+when asked with the *series* name, and in a real library the file name usually
+says `Show - Episode Title` (or nothing useful at all) — so the name is derived
+from the title and the folder chain before it is looked up. Every switch is a
+plain checkbox.
 
 | Checkbox | config key | Default | Effect |
 |---|---|---|---|
@@ -100,6 +104,17 @@ before it is looked up. Every switch is a plain checkbox.
 | No-dialogue exempt | `language_exempt_no_dialogue` | on | silent films and titles with no spoken language are never "wrong language" |
 | Silent year < | `language_silent_year_before` | 1931 | a release dated before this year is treated as silent (0 turns it off) |
 | No-dialogue titles (;) | `language_no_dialogue_titles` | empty | titles you know have no dialogue; matched against the parsed title, the official title and the file name |
+| Plex rows = curated | `plex_mark_curated` | on | files found under **Plex drives** are recorded as part of the curated library (`source_kind='plex'`); off scans them as ordinary files |
+| Hash Plex files | `plex_hash_files` | on | compute the quick hash for curated files too, so byte-identical copies on both sides are recognized; off saves reading a large library and the comparison says "same size, unverified" instead |
+| Refresh probe detail | `plex_backfill_probe` | on | one-time re-probe of rows written before codec profile and per-track languages were stored, so the comparison has something to score |
+| Re-probe when comparing | `plex_compare_probe` | on | during a comparison, probe a copy whose row has no stream detail rather than scoring it as unknown |
+| Jobs may move Plex rows | `plex_allow_jobs` | off | let the duplicates/TV/movies/quarantine jobs select curated files at all; off, because that is where finished files live |
+| Prefer H.264 High 4.1 | `plex_rule_codec` | on | the encode this library standardizes on. Not a trade-off: an H.264 High@4.1 copy beats a copy in another codec outright |
+| Prefer target size | `plex_rule_height` | on | prefer the target height from the two number fields: exact target beats above target, beats a little below, beats well below |
+| Prefer English audio | `plex_rule_audio` | on | prefer a track in `preferred_languages`, and prefer the track a player picks by default to be one |
+| Prefer English subtitle set | `plex_rule_subs` | on | prefer subtitle tracks in a preferred language; no subtitle track at all costs nothing when the audio is already a language you watch, and costs points when it is not |
+| Look up anime on TMDB | `plex_rule_anime` | on | ask TMDB whether a title is animation and remember the answer in `tmdb_genre_cache`; only the file's own signals (Japanese/Chinese/Korean audio, a CJK title, an Anime folder) make it *anime*, which is what triggers the signs/songs rules |
+| Movie height p / TV height p | `plex_movie_height`, `plex_tv_height` | 1080 / 720 | the height a movie / a TV episode should be |
 
 **Retrying TV lookups.** The TV job normally asks TheTVDB about a series name
 once. When it fails, the row is parked in review as `No metadata match` or
@@ -274,6 +289,82 @@ both off by default for a reason - turn that checkbox off, or leave the *Max
 share moved %* at 25: an apply plan that would move more than that share of
 the library is refused with nothing moved.
 
+## Comparing against a curated Plex library
+
+Some of the library is already finished: the folders a Plex server serves are
+sorted, named and encoded the way you want them. The rest is the inbox. The
+**Plex** tab answers one question about the files that are *not* in Plex: for a
+title you already have in the curated library, which copy is the better one?
+
+Setup, in order:
+
+1. Settings  **Plex drives**: add the folders the Plex library serves (the same
+   multi-drive editor as *Source drives*; **Plex drives** is the field above it).
+2. **Save Settings**, then **Scan Inventory** on the Inventory tab. Files under
+   those roots go into the same inventory but are marked `source_kind='plex'`
+   (*Plex rows = curated*), and they carry the stream detail the comparison
+   needs: codec profile and level, HDR tag, pixel format, and one entry per audio
+   and subtitle track with its language and whether a player would pick it by
+   default. Expect the scan to be probe-bound: the 30,692-file Plex library here
+   took 94 minutes, about 0.2 s per file.
+3. **Plex  Compare with Plex** (or `--cli plex`). It pairs each uncurated row
+   with the curated copy of the same title - same show/season/episode, or same
+   title and year - scores both copies and writes a report. Nothing is moved, in
+   either mode; there is no apply path for this job.
+
+What "better" means here is the preferences you would state out loud, each one a
+checkbox:
+
+- **H.264 High profile at level 4.1** is the encode this library standardizes on.
+  It is not weighed against the other rules: if one copy is that encode and the
+  other is not H.264 at all, that decides the pair. A 1080p HEVC copy with better
+  subtitles still loses.
+- **Size**: 1080p for movies, 720p for TV (both editable). Exact target beats
+  above target, beats a little below, beats well below.
+- **Audio**: a track in `preferred_languages` is preferred, and so is having that
+  track be the one a player selects by default.
+- **Subtitles**: preferred-language subtitle tracks are preferred. A copy with no
+  subtitle tracks at all is *not* penalized when its default audio is already a
+  language you watch - most store-bought m4v is in exactly that shape - and is
+  penalized when it is not.
+- **Anime** gets the extra rules: a second English subtitle track for on-screen
+  signs and songs is wanted, and the subtitle that switches itself on should be
+  the dialogue track when the audio is the original language, or the signs/songs
+  track when the audio is an English dub. A title counts as anime only when the
+  file says so (Japanese/Chinese/Korean audio, a CJK title, or an Anime folder);
+  TMDB's *Animation* genre alone does not trigger those rules, which is why a
+  Charlie Brown special is not scored as if it were anime. TMDB answers are
+  cached in `tmdb_genre_cache` so a second run costs nothing.
+
+Two things the rules deliberately do not score:
+
+- **Colour.** Whether a conversion threw away HDR, or introduced banding while
+  "standardising" it, is something only a viewer can judge. When the two copies
+  differ in HDR tag or pixel format the report says `check by eye: ...` and
+  leaves the decision there.
+- **Which file to keep on disk.** This job reports; it never plans a move. The
+  duplicates job is the one that quarantines copies, and it leaves curated files
+  alone unless *Jobs may move Plex rows* is switched on.
+
+A measured dry run against this library (30,692 curated files scanned, of which
+29,928 parsed; 9,478 uncurated files):
+
+```
+[PLEX] 29928 curated row(s) of 36039 considered.
+[PLEX] 414 title(s) exist on both sides.
+[PLEX] Zombieland (MOVIE Zombieland / 2009): keep Plex - Plex 129.0 vs new 120.0
+414 title(s) compared: Plex copy better in 249, uncurated copy better in 138,
+identical 0, tied 27 (414 re-probed). Nothing was moved.
+```
+
+The report is `data\reports\plex_compare_comparison_<stamp>.csv` (and `.json`),
+one row per title: both paths, both video encodes, both audio and subtitle track
+lists, both scores, the verdict and the notes that made it differ. Of those 414
+pairs, 89 were decided by the H.264 High 4.1 rule and 14 carry a
+"check by eye" colour note. The verdicts are only as good as the pairing: a title
+that the parser could not read on one side simply does not appear, so scanning
+and parsing the uncurated files first is what makes the report complete.
+
 ## Using the CLI
 
 Same engines, for scripting:
@@ -287,6 +378,7 @@ MediaOrganizer.exe --cli movies
 MediaOrganizer.exe --cli review
 MediaOrganizer.exe --cli apply
 MediaOrganizer.exe --cli quarantine
+MediaOrganizer.exe --cli plex       # compare uncurated files with the curated Plex copies
 ```
 
 Options: `--apply` (really move files), `--dry-run` (force plan-only),

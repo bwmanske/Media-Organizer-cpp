@@ -23,6 +23,7 @@
 #include "core/Database.h"
 #include "core/Jobs.h"
 #include "core/Logger.h"
+#include "core/PlexCompare.h"
 #include "core/Quarantine.h"
 #include "gui/MainWindow.h"
 
@@ -57,6 +58,7 @@ static std::wstring exeDir() {
         L"  review      rebuild the review queue (JSON + Markdown)\n"
         L"  apply       execute decisions.json\n"
         L"  quarantine  move unusable (ffprobe failed) and ambiguous files aside\n"
+        L"  plex        compare uncurated files with the curated Plex library (report only)\n"
         L"Options:\n"
         L"  --apply     actually change files (else dry run for this invocation)\n"
         L"  --dry-run   force dry run even if config says otherwise\n"
@@ -132,6 +134,9 @@ static int runCli(int argc, wchar_t** argv) {
     } else if (job == L"quarantine") {
         script = L"quarantine";
         fn = [](JobContext& c) { return jobQuarantine(c); };
+    } else if (job == L"plex") {
+        script = L"plex_compare";
+        fn = [](JobContext& c) { return jobComparePlex(c); };
     } else {
         std::wcout << L"Unknown job: " << job << L"\n";
         cliUsage();

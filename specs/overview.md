@@ -46,6 +46,15 @@ real change.
   Which categories qualify is a per-category switch, the run is dry-run by
   default, and an apply run that would move more than a configurable share
   of the inventory is refused.
+- FR12 — Curated source: a second list of source roots marks files that already
+  belong to the finished library (the folders a Plex server serves). The scan
+  records that provenance per row, and the organizing jobs skip those rows unless
+  a switch allows them to be moved. A report-only job then pairs every uncurated
+  title with its curated copy and says which copy is better under the copy
+  preferences: encode, target resolution, audio and subtitle languages, which
+  track is the default, and the anime rules about on-screen-text subtitles. It
+  scores no colour information: an HDR or pixel-format difference is reported as
+  something to judge by eye.
 
 ## Non-functional requirements
 

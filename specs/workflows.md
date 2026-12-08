@@ -12,13 +12,24 @@ Cancellation stops at the next file boundary.
 
 ## scan (inventory)
 
-1. For each `source_drives` root: recursive walk; consider files whose
-   extension ∈ video ∪ unrecognized media extensions.
+1. For each `source_drives` root, then each `plex_drives` root: recursive walk;
+   consider files whose extension ∈ video ∪ unrecognized media extensions.
+   Rows found under the Plex roots are stored with `source_kind='plex'`
+   (`plex_mark_curated`) — the same table, one extra column, so the curated
+   library can be reported on without ever being organized (configuration §12).
+   Plex rows are skipped by every other job unless `plex_allow_jobs`.
 2. Upsert row by path. Skip probe/parse when size+mtime unchanged and
-   the row already has a useful parse (unless `--refresh`).
+   the row already has a useful parse (unless `--refresh`). With
+   `plex_backfill_probe`, a row that predates the codec-profile and per-track
+   language columns is probed once anyway so the `plex` job has something to
+   score. A row whose path moves from a Plex root to a source root is re-stamped
+   `source`; the other direction is sticky, because an organized file that lands
+   back in the curated library is curated.
 3. Unrecognized media extensions: store `UNKNOWN` + quarantine reason
    `Not a recognized file format`, no probe/hash.
-4. ffprobe → metadata + quality score + SHA-256 (probed files only);
+4. ffprobe → metadata + quality score + SHA-256 (probed files only), plus the
+   detail the `plex` job scores: video profile/level, HDR tag, pixel format, and
+   one line per audio and subtitle track (`tag|language|default|title`);
    probe failure sets quarantine reason `ffprobe error` (or
    `File Corrupt` when the probe error is not environmental);
    too-small media files set `File Corrupt`.
@@ -118,7 +129,47 @@ Switch-driven (configuration §10), dry run by default:
    status `QUARANTINED`, keep the reason, clear `review_reason`, and prune
    source directories that the move emptied.
 
+## plex (which copy of a title is better)
+
+Report-only: this job never moves or renames anything, in either mode. It answers
+one question for every title that exists both in the curated Plex library
+(`source_kind='plex'`) and among the uncurated files: which copy does this
+library rather keep, according to the rules in configuration §12.
+
+1. Select PARSED/PLANNED non-UNKNOWN rows of both kinds. If no Plex row exists,
+   the job stops with the instruction to set `plex_drives` and scan.
+2. Pair rows through the duplicates job's grouping (`TITLE+YEAR`, or
+   `SHOW+SEASON+EPISODE`), keeping the best-ranked row of each group, and keep
+   only groups that have one row from each side.
+3. A side whose row has no codec profile / track languages (an inventory from an
+   earlier version) is re-probed once, unless `plex_compare_probe` is off.
+4. Decide what kind of title this is: anime from local evidence only (CJK audio,
+   CJK title, or an "anime" folder segment); otherwise TMDB's genre list, cached
+   in `tmdb_genre_cache`, may say "animation". Only *anime* triggers the
+   signs/songs subtitle rules, so a Charlie Brown special is not scored as if it
+   were anime.
+5. Score each copy with the switches on: encode (H.264 High@4.1 best, HEVC
+   second), height against `plex_movie_height` / `plex_tv_height`, preferred
+   audio and which audio plays by default, preferred subtitles and which subtitle
+   is default, and for anime the extra English signs/songs track plus the default
+   rule that goes with the audio language. "H.264 High@4.1" is an override, not a
+   weight: if one copy is that encode and the other is not H.264 at all, that
+   decides the pair. A copy with no subtitle tracks is not penalized when its
+   default audio is already a preferred language — most of the curated library is
+   store-bought m4v in exactly that shape.
+6. Verdict per title: `identical copy` (same quick hash), `keep Plex`,
+   `keep uncurated`, or `tie`. `why` lists the notes that differ between the two
+   sides, plus anything the rules deliberately do not score: an HDR tag or pixel
+   format that differs is reported as "check by eye", because whether a
+   conversion threw away colour or introduced banding is a judgement only a
+   viewer makes.
+7. Plan columns: `group, anime, plex_id, plex_path, plex_video, plex_audio,
+   plex_subs, plex_score, new_id, new_path, new_video, new_audio, new_subs,
+   new_score, verdict, why`; report `plex_compare_comparison_*.{csv,json}`.
+
 ## Recommended run order
 
-scan → cleanup → duplicates → tv → movies → review → (human edits
-decisions.json) → apply → quarantine. All first passes in dry run.
+scan (source drives, then Plex drives) → cleanup → duplicates → tv → movies →
+review → (human edits decisions.json) → apply → quarantine, with
+`plex` any time after both kinds of scan have finished. All first passes in dry
+run.

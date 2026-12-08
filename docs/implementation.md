@@ -59,6 +59,7 @@ front ends share behavior exactly.
 | `Reports` | per-run CSV + JSON plan reports under `data/reports/` |
 | `Jobs` | the seven jobs ported from Python, and their plan tables |
 | `Quarantine` | the eighth job (no Python counterpart): selects unusable/ambiguous inventory rows, re-probes them, applies the share cap, moves them aside |
+| `PlexCompare` | the ninth job (no Python counterpart): pairs uncurated rows with the curated Plex copy of the same title and scores both against the copy preferences; report-only |
 
 Paths in C++ are UTF-16 (`std::wstring`) end to end; JSON, HTTP payloads
 and the database use UTF-8. This mirrors the Python original's Unicode
@@ -237,6 +238,65 @@ Ids are therefore read from `tvdb_id` **or** `id`, accepting a number or
 a numeric string (`parseTvdbSearchResults`, pinned by
 `tests/test_tvdb.cpp` against a captured live payload), and a candidate
 without a usable id is skipped rather than matched.
+
+## The Plex library: provenance, and which copy is better
+
+Nothing in the program asks "did this come from Plex". The scan answers that
+question once, and every later job reads the answer out of the database.
+
+- `plex_drives` is a second list of roots crawled by the same scan loop. A row
+  found under one of them is written with `source_kind='plex'`; the other root
+  list writes `'source'`. That single column decides which files the organizing
+  jobs may touch: `plexRowFilter` (in `Quarantine.cpp`, used by the duplicates,
+  tv, movies and quarantine jobs) adds `source_kind <> 'plex' OR ?` with the flag
+  `plex_allow_jobs` as the parameter, so the curated library is protected in one
+  place rather than in four.
+- Provenance is **sticky toward `plex`**: a row whose path moves from a Plex root
+  to a source root is re-stamped `source`, but a `plex` row that turns up under a
+  source root keeps `plex`. An organized file that ends up back in the curated
+  library is curated; the reverse would silently un-curate a finished file.
+- The probe now records what the comparison needs: video profile and level
+  (`High` + 41  ->4.1), the HDR tag from `color_transfer`, `pix_fmt`, and one
+  line per audio and subtitle track as `tag|language|default|title`. Storing that
+  text rather than the whole probe JSON keeps the row readable in a SQLite
+  client and costs about 40 bytes per track.
+- Rows written before those columns existed have no detail to score, so
+  `hasProbeDetail()` makes the scan re-probe them once
+  (`plex_backfill_probe`), and the comparison re-probes a pair on the fly
+  (`plex_compare_probe`) rather than scoring an empty row.
+- `jobComparePlex` (`PlexCompare.cpp`) pairs rows with `buildDuplicateGroups` -
+  the duplicates job's keying, deliberately, because "the same title" has to mean
+  the same thing in both reports - and keeps only groups holding one `plex` row
+  and one other row. Each side is scored by `CopyRules::score`: encode (rank x
+  24), height against the movie/TV target, preferred audio plus which audio is
+  the default, preferred subtitles plus which subtitle is the default, and the
+  anime rules. Colour is never scored: an HDR tag or pixel format that differs
+  produces a `check by eye:` note instead, because judging a bad conversion needs
+  a viewer.
+- `isPreferredH264` / `codecRuleWins` encode the one preference stated without a
+  trade-off. It is *not* a weight: if one copy is H.264 High@4.1 and the other is
+  not H.264 at all, the pair is decided there, since "prefer H.264 v4.1" would
+  otherwise lose to a bigger file or more subtitle tracks. Between two H.264
+  encodes the score's profile/level ranking still applies.
+- Two library facts shaped the scoring. `disposition.default` is absent from most
+  Matroska files here, so "the default track" falls back to the first track of
+  that kind - what Plex itself does. And 272 of the 278 originally paired curated
+  copies are store-bought m4v with **no subtitle tracks at all**; scoring that as
+  a loss made the rules prefer a rip, so a copy whose default audio is already a
+  preferred language is not penalized for having nothing to subtitle.
+- Anime is decided by the file, not by TMDB: CJK audio, a CJK title, or an
+  `Anime` folder segment (`localTitleKind`). TMDB only adds "this is animation"
+   (`plex_rule_anime`, cached in `tmdb_genre_cache` under a `SHOW|title|year` key),
+  which is deliberately *not* enough to demand a signs/songs subtitle track -
+  Charlie Brown specials are animation, and the rule that wants on-screen-text
+  subtitles is an anime rule.
+
+Measured on the reference library (30,692 curated rows crawled in 94 min, 9,478
+uncurated rows, dry run): 414 titles exist on both sides - 249 where the curated
+copy is better, 138 where the uncurated one is, 27 ties, 89 pairs decided by the
+codec rule and 14 carrying a colour note. Two rule changes were measured rather
+than guessed: before them the same run said 62 / 197 / 19, and the 197 were
+mostly HEVC rips winning over the store-bought m4v the library is curated with.
 
 ## Status lifecycle (database)
 
