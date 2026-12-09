@@ -151,7 +151,8 @@ Automation notes for re-running it:
 - A scratch run needs `MEDIAORGANIZER_HOME` pointed at a throwaway folder, or it
   reads and writes the real home (`%APPDATA%\MediaOrganizer`) - config, keys,
   database and logs included. Everything the run produces, including
-  `data\logs\` and `data\reports\`, follows that folder.
+  `data\logs\` and `data\reports\`, follows that folder; without the override the
+  logs land in `%APPDATA%\MediaOrganizer\data\logs\`, not in the build folder.
 - Trust `data\logs\<script>-<stamp>.log` over stdout; stdout only carries
   progress lines and the final `DONE:`/`FAILED:` line, and stdout is written
   in the console code page, so read the log **files** as UTF-8 before
