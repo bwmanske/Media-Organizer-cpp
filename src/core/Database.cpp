@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <set>
 #include <string>
+#include <tuple>
 
 namespace mo {
 
@@ -83,9 +84,43 @@ static const char* kSchemaSql = R"SQL(
             detail TEXT,
             success INTEGER
         );
+        -- Staged proposals (0.8): one row per proposed file-system change, so a
+        -- plan can be looked at, trimmed row by row, and applied later. Rows are
+        -- replaced when their job runs again.
+        CREATE TABLE IF NOT EXISTS plan_actions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            script TEXT,
+            action TEXT,
+            source_path TEXT,
+            file_id INTEGER,
+            bytes INTEGER,
+            dest_dir TEXT,
+            new_name TEXT,
+            reason TEXT,
+            group_key TEXT,
+            status TEXT,
+            detail TEXT,
+            staged_at TEXT,
+            applied_at TEXT,
+            fields_json TEXT
+        );
+        -- Durable exclusions: the user said this change is not wanted. Keyed by
+        -- action + source path (not by script) and kept outside plan_actions, so
+        -- it outlives the plan it came from and suppresses that change in every
+        -- later run.
+        CREATE TABLE IF NOT EXISTS plan_exclusions (
+            action TEXT,
+            source_path TEXT,
+            script TEXT,
+            note TEXT,
+            created_at TEXT,
+            PRIMARY KEY (action, source_path)
+        );
         CREATE INDEX IF NOT EXISTS idx_media_status ON media_files(status);
         CREATE INDEX IF NOT EXISTS idx_media_type ON media_files(media_type);
         CREATE INDEX IF NOT EXISTS idx_media_path ON media_files(file_path);
+        CREATE INDEX IF NOT EXISTS idx_plan_script ON plan_actions(script, status);
+        CREATE INDEX IF NOT EXISTS idx_plan_path ON plan_actions(source_path);
 )SQL";
 
 // Column order of media_files (must match the schema above, and must stay in
@@ -117,6 +152,13 @@ static const AddedColumn kAddedColumns[] = {
     { "audio_tracks",  "audio_tracks TEXT" },
     { "sub_tracks",    "sub_tracks TEXT" },
     { "video_pix_fmt", "video_pix_fmt TEXT" },
+};
+
+// Same rule for the table introduced in 0.8: presence of the column is the test,
+// so a database that already has plan_actions from an earlier 0.8 build picks up
+// anything a later build adds to it.
+static const AddedColumn kPlanActionColumns[] = {
+    { "fields_json", "fields_json TEXT" },
 };
 
 static std::wstring colText(sqlite3_stmt* st, int col) {
@@ -216,11 +258,15 @@ void Database::close() {
     }
 }
 
-// Adds any media_files column that an older database does not have yet.
-static bool migrateColumns(sqlite3* db, std::wstring* errorOut) {
+// Adds any column an older database does not have yet. Column presence, not a
+// version number, is the test.
+static bool migrateColumns(sqlite3* db, const char* table,
+                           const AddedColumn* cols, size_t count,
+                           std::wstring* errorOut) {
     std::set<std::string> have;
     sqlite3_stmt* st = nullptr;
-    if (sqlite3_prepare_v2(db, "PRAGMA table_info(media_files)", -1, &st, nullptr) != SQLITE_OK) {
+    const std::string pragma = std::string("PRAGMA table_info(") + table + ")";
+    if (sqlite3_prepare_v2(db, pragma.c_str(), -1, &st, nullptr) != SQLITE_OK) {
         if (errorOut) *errorOut = wideFromUtf8(sqlite3_errmsg(db));
         return false;
     }
@@ -230,10 +276,11 @@ static bool migrateColumns(sqlite3* db, std::wstring* errorOut) {
     }
     sqlite3_finalize(st);
 
-    for (const auto& col : kAddedColumns) {
+    for (size_t i = 0; i < count; ++i) {
+        const AddedColumn& col = cols[i];
         if (have.count(col.name)) continue;
         const std::string sql =
-            std::string("ALTER TABLE media_files ADD COLUMN ") + col.ddl + ";";
+            std::string("ALTER TABLE ") + table + " ADD COLUMN " + col.ddl + ";";
         char* msg = nullptr;
         if (sqlite3_exec(db, sql.c_str(), nullptr, nullptr, &msg) != SQLITE_OK) {
             if (errorOut) *errorOut = L"schema upgrade failed: " +
@@ -249,7 +296,13 @@ bool Database::initSchema(std::wstring* errorOut) {
     // The index on source_kind is created only after the upgrade, because on a
     // pre-0.5 database that column does not exist when kSchemaSql runs.
     if (!exec(kSchemaSql, errorOut)) return false;
-    if (!migrateColumns(db_, errorOut)) return false;
+    if (!migrateColumns(db_, "media_files", kAddedColumns,
+                        sizeof(kAddedColumns) / sizeof(kAddedColumns[0]), errorOut))
+        return false;
+    if (!migrateColumns(db_, "plan_actions", kPlanActionColumns,
+                        sizeof(kPlanActionColumns) / sizeof(kPlanActionColumns[0]),
+                        errorOut))
+        return false;
     return exec("CREATE INDEX IF NOT EXISTS idx_media_source ON media_files(source_kind);",
                 errorOut);
 }
@@ -452,6 +505,273 @@ std::vector<ActionRow> Database::recentActions(int limit) {
     return out;
 }
 
+// ---------------------------------------------------------------- plan_actions
+//
+// The plan is rewritten whole by the job that owns it, in one transaction: a
+// half-written plan would be a list of half-decided file moves, which is exactly
+// what this table exists to avoid. Rows already `done` are carried over, so the
+// record of what a plan already released survives the next planning run.
+
+bool Database::replacePlanActions(const std::wstring& script,
+                                 const std::vector<PlanAction>& actions,
+                                 std::wstring* errorOut) {
+    if (!db_) return false;
+    std::set<std::wstring> doneKeys, excludedKeys;
+    {
+        StmtGuard g;
+        if (!prepare("SELECT action, source_path FROM plan_actions"
+                     " WHERE script = ? AND status = 'done'", &g.stmt, errorOut))
+            return false;
+        sqlite3_bind_text(g.stmt, 1, utf8FromWide(script).c_str(), -1, SQLITE_TRANSIENT);
+        while (sqlite3_step(g.stmt) == SQLITE_ROW)
+            doneKeys.insert(colText(g.stmt, 0) + L"\x1f" + colText(g.stmt, 1));
+    }
+    {
+        StmtGuard g;
+        if (!prepare("SELECT action, source_path FROM plan_exclusions", &g.stmt, errorOut))
+            return false;
+        while (sqlite3_step(g.stmt) == SQLITE_ROW)
+            excludedKeys.insert(colText(g.stmt, 0) + L"\x1f" + colText(g.stmt, 1));
+    }
+
+    if (!exec("BEGIN", errorOut)) return false;
+    bool ok = true;
+    // Only this script's not-yet-released rows: another job's pending plan is not
+    // ours to erase, and the dashboard counts them together.
+    if (run("DELETE FROM plan_actions WHERE script = ? AND status != 'done'",
+            { SqlValue::of(script) }, errorOut)) {
+        sqlite3_stmt* ins = nullptr;
+        if (prepare("INSERT INTO plan_actions (script, action, source_path, file_id,"
+                    " bytes, dest_dir, new_name, reason, group_key, status, detail,"
+                    " staged_at, applied_at, fields_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    &ins, errorOut)) {
+            const std::string staged = nowIso();
+            int carried = 0, dropped = 0;
+            for (const auto& a : actions) {
+                const std::wstring key = a.action + L"\x1f" + a.sourcePath;
+                if (excludedKeys.count(key)) { ++dropped; continue; }   // user said no
+                PlanAction out = a;
+                if (doneKeys.count(key)) { ++carried; continue; }   // already applied
+                if (out.status.empty()) out.status = L"pending";
+                bindAll(ins, {
+                    SqlValue::of(script), SqlValue::of(out.action),
+                    SqlValue::of(out.sourcePath), SqlValue::of(out.fileId),
+                    SqlValue::of(out.bytes), SqlValue::fromStr(out.destDir),
+                    SqlValue::fromStr(out.newName), SqlValue::fromStr(out.reason),
+                    SqlValue::fromStr(out.groupKey), SqlValue::of(out.status),
+                    SqlValue::fromStr(out.detail),
+                    SqlValue::of(wideFromUtf8(staged)), SqlValue::fromStr(out.appliedAt),
+                    SqlValue::fromStr(out.fieldsJson),
+                });
+                if (sqlite3_step(ins) != SQLITE_DONE) ok = false;
+                sqlite3_reset(ins);
+            }
+            sqlite3_finalize(ins);
+            if (errorOut && !ok) *errorOut = L"a plan row could not be stored";
+            (void)carried; (void)dropped;   // the caller logs these numbers
+        } else {
+            ok = false;
+        }
+    } else {
+        ok = false;
+    }
+    if (!ok) { exec("ROLLBACK"); return false; }
+    return exec("COMMIT", errorOut);
+}
+
+static std::vector<PlanAction> readPlanActions(sqlite3_stmt* st) {
+    std::vector<PlanAction> out;
+    while (sqlite3_step(st) == SQLITE_ROW) {
+        PlanAction a;
+        a.id = sqlite3_column_int64(st, 0);
+        a.script = colText(st, 1);
+        a.action = colText(st, 2);
+        a.sourcePath = colText(st, 3);
+        a.fileId = colInt64Or(st, 4, 0);
+        a.bytes = colInt64Or(st, 5, 0);
+        a.destDir = colText(st, 6);
+        a.newName = colText(st, 7);
+        a.reason = colText(st, 8);
+        a.groupKey = colText(st, 9);
+        a.status = colText(st, 10);
+        a.detail = colText(st, 11);
+        a.stagedAt = colText(st, 12);
+        a.appliedAt = colText(st, 13);
+        a.fieldsJson = colText(st, 14);
+        out.push_back(std::move(a));
+    }
+    return out;
+}
+
+std::vector<PlanAction> Database::planActions(const std::wstring& script,
+                                              const std::wstring& statusFilter) {
+    std::vector<PlanAction> out;
+    if (!db_) return out;
+    std::string sql = "SELECT id, script, action, source_path, file_id, bytes, dest_dir,"
+                      " new_name, reason, group_key, status, detail, staged_at, applied_at,"
+                      " fields_json"
+                      " FROM plan_actions WHERE 1=1";
+    std::vector<SqlValue> params;
+    if (!script.empty()) { sql += " AND script = ?"; params.push_back(SqlValue::of(script)); }
+    if (!statusFilter.empty()) { sql += " AND status = ?"; params.push_back(SqlValue::of(statusFilter)); }
+    // Insertion order: a season-directory rename is staged before that season's
+    // moves, and releasing the plan has to keep that order.
+    sql += " ORDER BY id";
+    StmtGuard g;
+    if (!prepare(sql, &g.stmt, nullptr)) return out;
+    bindAll(g.stmt, params);
+    return readPlanActions(g.stmt);
+}
+
+std::vector<std::wstring> Database::planExclusionKeys() {
+    std::vector<std::wstring> out;
+    StmtGuard g;
+    if (!prepare("SELECT action, source_path FROM plan_exclusions", &g.stmt, nullptr))
+        return out;
+    while (sqlite3_step(g.stmt) == SQLITE_ROW)
+        out.push_back(colText(g.stmt, 0) + L"\x1f" + colText(g.stmt, 1));
+    return out;
+}
+
+long long Database::planActionCount(const std::wstring& statusFilter) {
+    if (!db_) return 0;
+    StmtGuard g;
+    std::string sql = "SELECT count(*) FROM plan_actions";
+    std::vector<SqlValue> params;
+    if (!statusFilter.empty()) { sql += " WHERE status = ?"; params.push_back(SqlValue::of(statusFilter)); }
+    if (!prepare(sql, &g.stmt, nullptr)) return 0;
+    bindAll(g.stmt, params);
+    return sqlite3_step(g.stmt) == SQLITE_ROW ? sqlite3_column_int64(g.stmt, 0) : 0;
+}
+
+std::vector<Database::PlanTally> Database::planTallies() {
+    std::vector<PlanTally> out;
+    StmtGuard g;
+    if (!prepare("SELECT script, action, status, count(*), coalesce(sum(bytes), 0)"
+                 " FROM plan_actions GROUP BY script, action, status"
+                 " ORDER BY script, count(*) DESC", &g.stmt, nullptr))
+        return out;
+    while (sqlite3_step(g.stmt) == SQLITE_ROW) {
+        PlanTally t;
+        t.script = colText(g.stmt, 0);
+        t.action = colText(g.stmt, 1);
+        t.status = colText(g.stmt, 2);
+        t.count = sqlite3_column_int64(g.stmt, 3);
+        t.bytes = sqlite3_column_int64(g.stmt, 4);
+        out.push_back(std::move(t));
+    }
+    return out;
+}
+
+std::vector<std::pair<std::wstring, long long>> Database::planDestinations(
+        const std::wstring& script) {
+    std::vector<std::pair<std::wstring, long long>> out;
+    StmtGuard g;
+    std::string sql = "SELECT coalesce(dest_dir, ''), count(*) FROM plan_actions"
+                      " WHERE dest_dir IS NOT NULL AND dest_dir != ''";
+    std::vector<SqlValue> params;
+    if (!script.empty()) { sql += " AND script = ?"; params.push_back(SqlValue::of(script)); }
+    sql += " GROUP BY coalesce(dest_dir, '') ORDER BY count(*) DESC LIMIT 8";
+    if (!prepare(sql, &g.stmt, nullptr)) return out;
+    bindAll(g.stmt, params);
+    while (sqlite3_step(g.stmt) == SQLITE_ROW)
+        out.emplace_back(colText(g.stmt, 0), sqlite3_column_int64(g.stmt, 1));
+    return out;
+}
+
+bool Database::setPlanActionStatus(long long id, const std::wstring& status,
+                                   const std::wstring& detail) {
+    return run("UPDATE plan_actions SET status = ?, detail = ?,"
+               " applied_at = CASE WHEN ? = 'pending' THEN applied_at ELSE ? END"
+               " WHERE id = ?",
+               { SqlValue::of(status), SqlValue::fromStr(detail), SqlValue::of(status),
+                 SqlValue::of(wideFromUtf8(nowIso())), SqlValue::of(id) });
+}
+
+bool Database::setPlanActionDetail(long long id, const std::wstring& detail) {
+    return run("UPDATE plan_actions SET detail = ? WHERE id = ?",
+               { SqlValue::fromStr(detail), SqlValue::of(id) });
+}
+
+bool Database::deletePlanAction(long long id) {
+    return run("DELETE FROM plan_actions WHERE id = ?", { SqlValue::of(id) });
+}
+
+long long Database::deletePlanActionByKey(const std::wstring& action,
+                                          const std::wstring& sourcePath) {
+    if (!run("DELETE FROM plan_actions WHERE action = ? AND source_path = ?",
+             { SqlValue::of(action), SqlValue::of(sourcePath) }))
+        return -1;
+    return sqlite3_changes(db_);
+}
+
+long long Database::clearPlanActions(const std::wstring& script,
+                                     const std::wstring& status) {
+    if (!db_) return -1;
+    std::string sql = "DELETE FROM plan_actions WHERE 1";
+    std::vector<SqlValue> params;
+    if (!script.empty()) { sql += " AND script = ?"; params.push_back(SqlValue::of(script)); }
+    if (!status.empty()) { sql += " AND status = ?"; params.push_back(SqlValue::of(status)); }
+    if (!run(sql, params)) return -1;
+    return sqlite3_changes(db_);
+}
+
+bool Database::planActionById(long long id, PlanAction& out) {
+    StmtGuard g;
+    if (!prepare("SELECT id, script, action, source_path, file_id, bytes, dest_dir,"
+                 " new_name, reason, group_key, status, detail, staged_at, applied_at,"
+                 " fields_json FROM plan_actions WHERE id = ?", &g.stmt, nullptr))
+        return false;
+    sqlite3_bind_int64(g.stmt, 1, id);
+    // readPlanActions does the stepping: a second step here would skip the row.
+    const std::vector<PlanAction> rows = readPlanActions(g.stmt);
+    if (rows.empty()) return false;
+    out = rows.front();
+    return true;
+}
+
+long long Database::findPlanActionByPath(const std::wstring& script,
+                                         const std::wstring& sourcePath) {
+    StmtGuard g;
+    if (!prepare("SELECT id FROM plan_actions WHERE script = ? AND source_path = ?"
+                 " ORDER BY id DESC LIMIT 1", &g.stmt, nullptr))
+        return -1;
+    sqlite3_bind_text(g.stmt, 1, utf8FromWide(script).c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(g.stmt, 2, utf8FromWide(sourcePath).c_str(), -1, SQLITE_TRANSIENT);
+    if (sqlite3_step(g.stmt) != SQLITE_ROW) return -1;
+    return sqlite3_column_int64(g.stmt, 0);
+}
+
+// -------------------------------------------------------------- plan_exclusions
+
+bool Database::addPlanExclusion(const std::wstring& action, const std::wstring& sourcePath,
+                                const std::wstring& script, const std::wstring& note) {
+    return run("INSERT OR REPLACE INTO plan_exclusions (action, source_path, script,"
+               " note, created_at) VALUES (?,?,?,?,?)",
+               { SqlValue::of(action), SqlValue::of(sourcePath), SqlValue::fromStr(script),
+                 SqlValue::fromStr(note), SqlValue::of(wideFromUtf8(nowIso())) });
+}
+
+bool Database::clearPlanExclusion(const std::wstring& action, const std::wstring& sourcePath) {
+    return run("DELETE FROM plan_exclusions WHERE action = ? AND source_path = ?",
+               { SqlValue::of(action), SqlValue::of(sourcePath) });
+}
+
+void Database::clearPlanExclusions() { exec("DELETE FROM plan_exclusions"); }
+
+std::vector<std::tuple<std::wstring, std::wstring, std::wstring, std::wstring>>
+Database::planExclusions() {
+    std::vector<std::tuple<std::wstring, std::wstring, std::wstring, std::wstring>> out;
+    StmtGuard g;
+    if (!prepare("SELECT action, source_path, script, created_at FROM plan_exclusions"
+                 " ORDER BY created_at", &g.stmt, nullptr))
+        return out;
+    while (sqlite3_step(g.stmt) == SQLITE_ROW)
+        out.emplace_back(colText(g.stmt, 0), colText(g.stmt, 1), colText(g.stmt, 2),
+                         colText(g.stmt, 3));
+    return out;
+}
+
 bool Database::llmCacheGet(const std::wstring& filename, std::wstring& jsonOut) {
     StmtGuard g;
     if (!prepare("SELECT result_json FROM llm_cache WHERE filename = ?",
@@ -579,6 +899,49 @@ std::vector<Database::PathRow> Database::allPathRows() {
         out.push_back(std::move(r));
     }
     return out;
+}
+
+long long Database::rebasePaths(const std::wstring& oldPrefix, const std::wstring& newPrefix) {
+    if (oldPrefix.empty() || newPrefix.empty() || oldPrefix == newPrefix) return 0;
+    // LIKE only answers for ASCII, and a drive letter or share name may be spelled
+    // differently in the row than in the plan, so the prefix test is redone here.
+    std::vector<std::pair<long long, std::wstring>> edits;
+    // The row's drive_root is rebased the same way: it names the scan root the
+    // file was found under, so a renamed directory has to be rewritten there too.
+    std::vector<std::pair<long long, std::wstring>> roots;
+    {
+        StmtGuard g;
+        if (!prepare("SELECT id, file_path, drive_root FROM media_files WHERE file_path LIKE ?",
+                     &g.stmt, nullptr))
+            return 0;
+        sqlite3_bind_text(g.stmt, 1,
+                          utf8FromWide(oldPrefix + L"%").c_str(), -1, SQLITE_TRANSIENT);
+        while (sqlite3_step(g.stmt) == SQLITE_ROW) {
+            const long long id = sqlite3_column_int64(g.stmt, 0);
+            const std::wstring path = colText(g.stmt, 1);
+            const std::wstring root = colText(g.stmt, 2);
+            if (path.size() > oldPrefix.size() &&
+                startsWith(path, oldPrefix)) {          // case-sensitive for non-ASCII hosts
+                edits.emplace_back(id, newPrefix + path.substr(oldPrefix.size()));
+                roots.emplace_back(id, startsWith(root, oldPrefix)
+                                           ? newPrefix + root.substr(oldPrefix.size())
+                                           : root);
+            }
+        }
+    }
+    long long done = 0;
+    for (size_t i = 0; i < edits.size(); ++i) {
+        const long long id = edits[i].first;
+        const std::wstring& newPath = edits[i].second;
+        std::wstring root;
+        for (const auto& [rid, r] : roots)
+            if (rid == id) { root = r; break; }
+        if (run("UPDATE media_files SET file_path=?, drive_root=?, updated_at=? WHERE id=?",
+                { SqlValue::of(newPath), SqlValue::of(root),
+                  SqlValue::of(wideFromUtf8(nowIso())), SqlValue::of(id) }))
+            ++done;
+    }
+    return done;
 }
 
 bool Database::setFilePath(long long id, const std::wstring& path,

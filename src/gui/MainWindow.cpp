@@ -9,10 +9,13 @@
 #include <cmath>
 #include <cwchar>
 #include <filesystem>
+#include <iomanip>
+#include <map>
 #include <sstream>
 
 #include "core/LlmClient.h"
 #include "core/PlexCompare.h"
+#include "core/PlanActions.h"
 #include "core/Quarantine.h"
 #include "core/TvdbClient.h"
 #include "gui/DrivesDialog.h"
@@ -99,7 +102,10 @@ void MainWindow::onCreate() {
     }
 
     // Open the database.
-    const Config cfg = cfgMgr_.load();
+    std::wstring cfgErr;
+    const Config cfg = cfgMgr_.load(&cfgErr);
+    if (!cfgErr.empty())
+        addLocalLog(3, L"Config problem: " + cfgErr + L" - defaults are in use.");
     std::error_code ec;
     fs::create_directories(fs::path(cfg.dataDir), ec);
     fs::create_directories(fs::path(cfg.logDirectory), ec);
@@ -118,9 +124,12 @@ void MainWindow::onCreate() {
     addLocalLog(1, L"Config: " + cfgMgr_.configPath());
 
     refreshDashboard();
+    reloadPlanRows();
+    if (isPlanTab(tab_)) buildPlanTable(tab_);
     refreshGrid();
     loadSettingsForm();
     buildToolbar();
+    syncPlanButtons();
 }
 
 void MainWindow::onDestroy() {
@@ -155,6 +164,8 @@ void MainWindow::buildToolbar() {
     case TAB_DASHBOARD:
         btn(ID_REFRESH, L"Refresh");
         btn(ID_OPEN_DATA, L"Open Data Folder");
+        // The review step: everything every job has staged, released at once.
+        btn(ID_APPLY_ALL, L"Apply All", false, true);
         break;
     case TAB_INVENTORY:
         btn(ID_SCAN, L"Scan Inventory", true);
@@ -190,6 +201,13 @@ void MainWindow::buildToolbar() {
         btn(ID_TEST_TVDB, L"Test TVDB");
         break;
     }
+    // The plan tabs review a staged proposal row by row: one row is released or
+    // withdrawn at a time with these, the checkbox adds back what you withdrew.
+    if (isPlanTab(tab_)) {
+        btn(ID_RELEASE_ONE, L"Release Selected", true);
+        btn(ID_EXCLUDE_ONE, L"Exclude Selected");
+        chk(ID_SHOW_EXCLUDED, L"Show excluded", &showExcluded_);
+    }
     // Pencil buttons beside the two drive-list fields (positioned by
     // layoutSettingsForm, drawn/hit-tested with the toolbar buttons).
     if (tab_ == TAB_SETTINGS) {
@@ -212,6 +230,7 @@ void MainWindow::buildToolbar() {
         chk(ID_ADV_REMOVE_EMPTY, L"Remove empty source dirs", &removeEmptyDirs_);
         chk(ID_ADV_PARTIAL_SEASONS, L"Organize partial seasons", &partialSeasons_);
         chk(ID_ADV_NORMALIZE, L"Canonical share paths", &normalizePaths_);
+        chk(ID_ADV_REVIEW_PLAN, L"Review plan before applying", &reviewPlan_);
         // Quarantine rules (the "quarantine" job).
         chk(ID_ADV_QUAR_UNUSABLE, L"Unusable files", &quarUnusable_);
         chk(ID_ADV_QUAR_UNRECOGNIZED, L"Unrecognized formats", &quarUnrecognized_);
@@ -252,7 +271,8 @@ void MainWindow::setJobButtonsEnabled(bool enabled) {
                             b.id == ID_TV || b.id == ID_MOVIES || b.id == ID_REVIEW ||
                             b.id == ID_APPLY || b.id == ID_QUARANTINE || b.id == ID_PLEX ||
                             b.id == ID_TEST_LLM || b.id == ID_TEST_TVDB ||
-                            b.id == ID_SAVE_SETTINGS;
+                            b.id == ID_SAVE_SETTINGS || b.id == ID_APPLY_ALL ||
+                            b.id == ID_RELEASE_ONE || b.id == ID_EXCLUDE_ONE;
         if (jobBtn) b.enabled = enabled;
     }
 }
@@ -265,7 +285,16 @@ void MainWindow::layoutWidgets(RECT client) {
     tabStripRc_ = gp::Rect(0, 0, W, Theme::kTabHeight);
     // Toolbar (wrap buttons into rows of Theme::kToolbarHeight).
     int x = 10, row = 0;
-    const int rightLimit = W - 120; // reserve space for the dry-run checkbox
+    // Reserve room for the shared checkboxes drawn at the right end of the
+    // toolbar: the dry-run switch, plus "Show excluded" on the plan tabs.
+    int sharedChecks = 120;
+    for (const auto& c : checks_) {
+        if (c.id == ID_REFRESH_ALL && tab_ == TAB_INVENTORY) continue; // in button flow
+        if (c.id >= ID_ADV_SPLIT_TITLES) continue;                     // Settings form
+        if (c.id == ID_DRYRUN) continue;                               // in the 120
+        sharedChecks += 34 + 8 * static_cast<int>(c.label.size()) + 10;
+    }
+    const int rightLimit = std::max(240, W - sharedChecks);
     for (auto& b : buttons_) {
         const int w = 20 + 8 * static_cast<int>(b.label.size());
         if (x + w > rightLimit) { x = 10; ++row; }
@@ -297,8 +326,17 @@ void MainWindow::layoutWidgets(RECT client) {
     const int contentTop = Theme::kTabHeight + 6 + toolbarRows * Theme::kToolbarHeight;
     statusRc_ = gp::Rect(client.left, contentTop, W, Theme::kStatusHeight);
     const int bottom = H - Theme::kProgressHeight - Theme::kLogHeight;
-    grid_.rc = gp::Rect(client.left + 8, contentTop + Theme::kStatusHeight + 6,
-                        W - 16, std::max(80, bottom - (contentTop + Theme::kStatusHeight + 12)));
+    // On the plan tabs a summary band (what is proposed, and where) sits between
+    // the status line and the grid, so the grid starts lower.
+    int gridTop = contentTop + Theme::kStatusHeight + 6;
+    if (isPlanTab(tab_)) {
+        summaryRc_ = gp::Rect(client.left + 8, gridTop, W - 16, Theme::kPlanSummaryHeight);
+        gridTop = summaryRc_.Y + summaryRc_.Height + 6;
+    } else {
+        summaryRc_ = gp::Rect(0, 0, 0, 0);
+    }
+    grid_.rc = gp::Rect(client.left + 8, gridTop, W - 16,
+                        std::max(80, bottom - (gridTop + 6)));
     log_.rc = gp::Rect(client.left, bottom, W, Theme::kLogHeight);
     progress_.rc = gp::Rect(8, H - Theme::kProgressHeight + 2,
                             W - 8 - 96 - 12, Theme::kProgressHeight - 4);
@@ -399,6 +437,9 @@ void MainWindow::onPaint() {
             for (const auto& cap : advCaptions_)
                 drawText(g, cap.first, cap.second.c_str(), *fUi, Theme::kTextDim);
         } else {
+            // On a plan tabs the summary band (counts, action chips, destination
+            // bars) sits above the grid, so it is painted first.
+            if (isPlanTab(tab_)) drawPlanSummary(g, *fUi, *fBold);
             grid_.draw(g, mouse_, *fUi, *fBold);
         }
 
@@ -459,10 +500,16 @@ void MainWindow::addLocalLog(int level, const std::wstring& text) {
 // ------------------------------------------------------------------ grid data
 
 void MainWindow::refreshGrid() {
+    // On a plan tab the grid lists the job's proposed changes, not its report:
+    // that is what can be reviewed, excluded and released.
+    if (isPlanTab(tab_) && !planRows_[tab_].empty()) buildPlanTable(tab_);
     const PlanTable& p = plans_[tab_];
     grid_.columns.clear();
     auto widthFor = [](const std::wstring& name) {
         if (name == L"id") return 60;
+        if (name == L"action") return 120;
+        if (name == L"file" || name == L"why") return 430;
+        if (name == L"to") return 360;
         if (name == L"path" || name == L"file_path" || name == L"from" ||
             name == L"to" || name == L"reason" || name == L"keep" ||
             name == L"quarantine" || name == L"files" || name == L"have" ||
@@ -473,6 +520,17 @@ void MainWindow::refreshGrid() {
     for (const auto& c : p.columns)
         grid_.columns.push_back(Grid::Column{c, widthFor(c)});
     grid_.setRows(p.rows);
+    if (isPlanTab(tab_) && !planRows_[tab_].empty()) {
+        // The check box marks a change you have withdrawn; those rows are drawn
+        // struck through so they stay visible instead of disappearing.
+        std::vector<char> flags(grid_.rows.size(), 0);
+        for (size_t i = 0; i < grid_.rows.size() && i < planVisible_[tab_].size(); ++i) {
+            const PlanRow& r = planRows_[tab_][planVisible_[tab_][i]];
+            flags[i] = r.excluded ? 1 : 0;
+            grid_.checked[i] = r.excluded ? 1 : 0;
+        }
+        grid_.setDimmed(flags);
+    }
 }
 
 void MainWindow::refreshDashboard() {
@@ -510,6 +568,347 @@ void MainWindow::applyJobPlan(const std::wstring& script) {
     else if (script == L"plex_compare") tab = TAB_PLEX;
     if (tab >= 0 && !runner_->lastPlan.columns.empty()) plans_[tab] = runner_->lastPlan;
 }
+
+// ------------------------------------------------------- the plan review (0.8)
+//
+// A planning job (Cleanup, Duplicates, TV, Movies, Quarantine) writes the
+// changes it proposes into plan_actions and leaves the files alone. These
+// functions show that proposal: the grid lists one row per proposed change,
+// the strip above it counts them and shows where they go. A row is released
+// on its own, or everything waiting is released from the Dashboard. Withdrawing
+// a row (its check box) keeps it out of every later plan until it is restored.
+
+// static
+bool MainWindow::isPlanTab(int tab) {
+    switch (tab) {
+    case TAB_CLEANUP: case TAB_DUPES: case TAB_TV:
+    case TAB_MOVIES:  case TAB_QUARANTINE:
+        return true;
+    default:
+        return false;
+    }
+}
+
+// static
+const wchar_t* MainWindow::planScript(int tab) {
+    switch (tab) {
+    case TAB_CLEANUP:    return L"cleanup_unnecessary";
+    case TAB_DUPES:      return L"find_duplicates";
+    case TAB_TV:         return L"organize_tv";
+    case TAB_MOVIES:     return L"organize_movies";
+    case TAB_QUARANTINE: return L"quarantine";
+    default:             return L"";
+    }
+}
+
+// static
+int MainWindow::planTabForScript(const std::wstring& script) {
+    for (int t = 0; t < TAB_COUNT; ++t)
+        if (isPlanTab(t) && script == planScript(t)) return t;
+    return -1;
+}
+
+namespace {
+// "H:\MO_Video\TV\Breaking Bad\Season 04\x.mkv" -> "H:\MO_Video\TV": the roots
+// the plan spreads itself over, for the summary bars.
+std::wstring destRootOf(const std::wstring& path) {
+    const size_t s1 = path.find_first_of(L"\\/");
+    if (s1 == std::wstring::npos) return path;
+    const size_t s2 = path.find_first_of(L"\\/", s1 + 1);
+    if (s2 == std::wstring::npos) return path;
+    const size_t s3 = path.find_first_of(L"\\/", s2 + 1);
+    if (s3 == std::wstring::npos) return path;
+    return path.substr(0, s3);
+}
+
+std::wstring planJoin(const std::wstring& dir, const std::wstring& name) {
+    if (name.empty()) return dir;
+    if (dir.empty()) return name;
+    return (fs::path(dir) / name).wstring();
+}
+
+std::wstring planBytes(long long bytes) {
+    std::wostringstream o;
+    const double b = static_cast<double>(bytes);
+    o << std::fixed;
+    if (b >= 1e12) o << std::setprecision(1) << b / 1e12 << L" TB";
+    else if (b >= 1e9) o << std::setprecision(1) << b / 1e9 << L" GB";
+    else if (b >= 1e6) o << std::setprecision(1) << b / 1e6 << L" MB";
+    else o << bytes << L" B";
+    return o.str();
+}
+} // namespace
+
+void MainWindow::reloadPlanRows() {
+    for (int t = 0; t < TAB_COUNT; ++t) planRows_[t].clear();
+    pendingTotal_ = 0;
+    pendingBytes_ = 0;
+    if (!db_.isOpen()) return;
+
+    const Config cfg = cfgMgr_.load();
+    for (const auto& a : db_.planActions()) {
+        PlanRow r;
+        r.id = a.id;
+        r.action = a.action;
+        r.sourcePath = a.sourcePath;
+        if (a.action == planaction::QUARANTINE)
+            r.dest = cfg.quarantineDir;   // the reason folder is chosen at run time
+        else if (a.action == planaction::RENAME_DIR)
+            r.dest = a.destDir;           // the directory's new full path
+        else
+            r.dest = planJoin(a.destDir, a.newName);
+        r.note = a.detail.empty() ? a.reason : a.detail;
+        r.stagedAt = a.stagedAt;
+        r.bytes = a.bytes;
+        // The summary bars group by the configured root a change lands in, not by
+        // the folder of each individual file.
+        r.destRoot = planRootForDestination(r.dest, cfg);
+        if (r.destRoot.empty()) r.destRoot = destRootOf(r.dest);
+        r.failed = (a.status == planstatus::FAILED);
+        const int tab = planTabForScript(a.script);
+        if (tab < 0) continue;
+        planRows_[tab].push_back(std::move(r));
+        if (a.status == planstatus::PENDING) {
+            ++pendingTotal_;
+            pendingBytes_ += a.bytes;
+        }
+    }
+    for (const auto& e : db_.planExclusions()) {
+        PlanRow r;
+        r.id = 0;                         // an exclusion, not a runnable action
+        r.action = std::get<0>(e);
+        r.sourcePath = std::get<1>(e);
+        r.excluded = true;
+        r.note = L"excluded " + std::get<3>(e);
+        const int tab = planTabForScript(std::get<2>(e));
+        if (tab < 0) continue;
+        planRows_[tab].push_back(std::move(r));
+    }
+    // Waiting first, then the ones that failed, then what you withdrew.
+    for (int t = 0; t < TAB_COUNT; ++t) {
+        std::stable_sort(planRows_[t].begin(), planRows_[t].end(),
+                         [](const PlanRow& a, const PlanRow& b) {
+                             auto rank = [](const PlanRow& r) {
+                                 return r.excluded ? 2 : (r.failed ? 1 : 0);
+                             };
+                             if (rank(a) != rank(b)) return rank(a) < rank(b);
+                             return a.id < b.id;
+                         });
+    }
+}
+
+void MainWindow::buildPlanTable(int tab) {
+    PlanTable t;
+    t.columns = { L"action", L"file", L"to", L"why" };
+    planVisible_[tab].clear();
+    PlanSummary s;
+    std::map<std::wstring, std::pair<long long, long long>> byAction;
+    std::map<std::wstring, long long> byDest;
+    const std::vector<PlanRow>& rows = planRows_[tab];
+    for (size_t i = 0; i < rows.size(); ++i) {
+        const PlanRow& r = rows[i];
+        if (r.excluded) {
+            ++s.excluded;
+        } else {
+            if (r.failed) ++s.failed;
+            else {
+                ++s.pending;
+                s.bytes += r.bytes;
+                auto& cell = byAction[r.action];
+                ++cell.first;
+                cell.second += r.bytes;
+                byDest[r.destRoot] += r.bytes;
+            }
+        }
+        // A withdrawn row is only listed when asked for, and then struck out.
+        if (r.excluded && !showExcluded_) continue;
+        t.rows.push_back({ r.action, r.sourcePath, r.dest, r.note });
+        planVisible_[tab].push_back(static_cast<int>(i));
+    }
+    for (const auto& kv : byAction)
+        s.actions.emplace_back(kv.first, kv.second.first, kv.second.second);
+    std::vector<std::pair<std::wstring, long long>> dests(byDest.begin(), byDest.end());
+    std::sort(dests.begin(), dests.end(),
+              [](const std::pair<std::wstring, long long>& a,
+                 const std::pair<std::wstring, long long>& b) { return a.second > b.second; });
+    s.destinations = std::move(dests);
+    planSummary_[tab] = s;
+    plans_[tab] = std::move(t);
+}
+
+void MainWindow::syncPlanButtons() {
+    const bool planTab = isPlanTab(tab_);
+    const bool hasRows = planTab && !planVisible_[tab_].empty();
+    for (auto& b : buttons_) {
+        if (b.id == ID_APPLY_ALL)
+            b.enabled = !dryRun_ && pendingTotal_ > 0;
+        else if (b.id == ID_RELEASE_ONE)
+            b.enabled = !dryRun_ && hasRows;
+        else if (b.id == ID_EXCLUDE_ONE)
+            b.enabled = hasRows;
+    }
+}
+
+void MainWindow::releaseSelectedAction() {
+    if (dryRun_) {
+        addLocalLog(2, L"Dry run is on: a planned change cannot be released. "
+                       L"Switch Dry run off to change files.");
+        return;
+    }
+    if (grid_.sel < 0 || grid_.sel >= (int)planVisible_[tab_].size()) {
+        addLocalLog(2, L"Select a row of the plan first.");
+        return;
+    }
+    const PlanRow& r = planRows_[tab_][planVisible_[tab_][grid_.sel]];
+    if (r.excluded) {
+        addLocalLog(2, L"That change is excluded. Clear its check box to plan it "
+                       L"again, then release it.");
+        return;
+    }
+    const long long id = r.id;
+    const std::wstring what = r.action + L" " + r.sourcePath;
+    addLocalLog(1, L"[PLAN] Releasing " + what);
+    runJob(L"apply_plan", [id, what](JobContext& ctx) {
+        const PlanActionRunResult r = executePlanAction(
+            *ctx.db, *ctx.log, id, ctx.cfg, ctx.mode == runmode::DRY_RUN);
+        return JobOutcome{ r.ok, (r.ok ? L"Done: " : L"Failed: ") + what +
+                                          L" - " + r.message };
+    });
+}
+
+void MainWindow::togglePlanExclusion(int row) {
+    if (!db_.isOpen()) return;
+    if (row < 0 || row >= (int)planVisible_[tab_].size()) return;
+    const PlanRow& r = planRows_[tab_][planVisible_[tab_][row]];
+    if (r.excluded) {
+        restorePlanAction(db_, r.action, r.sourcePath);
+        addLocalLog(1, L"[PLAN] Exclusion withdrawn: " + r.action + L" " + r.sourcePath +
+                       L" - the next run of that job may propose it again.");
+    } else {
+        excludePlanAction(db_, r.action, r.sourcePath, planScript(tab_),
+                          L"excluded in the GUI");
+        addLocalLog(1, L"[PLAN] Change excluded: " + r.action + L" " + r.sourcePath +
+                       L" - it will not be planned again until you restore it.");
+    }
+    reloadPlanRows();
+    buildPlanTable(tab_);
+    refreshGrid();
+    syncPlanButtons();
+    InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+void MainWindow::applyAllPlanActions() {
+    if (dryRun_) {
+        addLocalLog(2, L"Dry run is on: nothing can be applied. Switch Dry run off "
+                       L"to change files.");
+        return;
+    }
+    if (pendingTotal_ <= 0) {
+        addLocalLog(2, L"No planned changes are waiting.");
+        return;
+    }
+    addLocalLog(1, L"[PLAN] Applying " + std::to_wstring(pendingTotal_) +
+                   L" planned change(s), " + planBytes(pendingBytes_) + L"...");
+    runJob(L"apply_plan", [](JobContext& ctx) { return applyStagedPlan(ctx, L""); });
+}
+
+void MainWindow::drawPlanSummary(gp::Graphics& g, const gp::Font& ui, const gp::Font& bold) {
+    if (summaryRc_.Width <= 0 || summaryRc_.Height <= 0) return;
+    const PlanSummary& s = planSummary_[tab_];
+    gp::SolidBrush panel(Theme::kPanel);
+    g.FillRectangle(&panel, summaryRc_);
+    gp::Pen border(Theme::kGridline);
+    g.DrawRectangle(&border, summaryRc_.X, summaryRc_.Y,
+                    summaryRc_.Width - 1, summaryRc_.Height - 1);
+
+    const int pad = 10;
+    const int innerW = summaryRc_.Width - 2 * pad;
+    int y = summaryRc_.Y + 7;
+
+    // Line 1: how much is waiting, in which mode.
+    std::wostringstream head;
+    if (s.pending + s.failed + s.excluded == 0)
+        head << (reviewPlan_ ? L"No planned changes for this job yet."
+                             : L"Nothing waiting: this job applies its plan at once.")
+             << (dryRun_ ? L" Run it in dry run to see what it would do."
+                         : (reviewPlan_ ? L" Run it to see what it would change."
+                                        : L" Switch \"Review plan before applying\" back on"
+                                          L" to review changes first."));
+    else {
+        head << (dryRun_ ? L"DRY RUN - planned changes cannot be released yet: "
+                         : L"Planned changes: ")
+             << std::to_wstring(s.pending) << L" waiting";
+        if (s.bytes > 0) head << L", " << planBytes(s.bytes);
+        if (s.failed) head << L", " << std::to_wstring(s.failed) << L" failed";
+        if (s.excluded) head << L", " << std::to_wstring(s.excluded) << L" excluded";
+    }
+    drawText(g, gp::Rect(summaryRc_.X + pad, y, innerW, 18), head.str(), bold,
+             s.pending + s.failed + s.excluded == 0 ? Theme::kTextDim : Theme::kText);
+    y += 22;
+
+    // Line 2: one chip per kind of change, with its count and size.
+    int x = summaryRc_.X + pad;
+    for (const auto& kv : s.actions) {
+        std::wostringstream chip;
+        chip << std::get<0>(kv) << L"  " << std::to_wstring(std::get<1>(kv));
+        if (std::get<2>(kv) > 0) chip << L"  (" << planBytes(std::get<2>(kv)) << L")";
+        const std::wstring label = fitText(g, chip.str(), ui, 420.0f);
+        // MeasureString with no layout box answers "the tightest box it can
+        // squeeze the text into", which wraps; measure the way fitText does.
+        const gp::RectF big(0.0f, 0.0f, 100000.0f, 20.0f);
+        gp::RectF box;
+        g.MeasureString(label.c_str(), static_cast<int>(label.size()), &ui, big, &box);
+        const int textW = static_cast<int>(box.Width) + 2;
+        const int w = textW + 20;
+        if (x + w > summaryRc_.X + summaryRc_.Width - pad) break;
+        gp::SolidBrush cb(Theme::kHeader);
+        g.FillRectangle(&cb, gp::Rect(x, y, w, 20));
+        gp::Pen cp(Theme::kBorder);
+        g.DrawRectangle(&cp, x, y, w - 1, 19);
+        drawText(g, gp::Rect(x + 10, y, textW, 20), label, ui, Theme::kText);
+        x += w + 8;
+    }
+    y += 26;
+
+    // Line 3: one bar, split by destination root - where all this is going.
+    if (!s.destinations.empty()) {
+        long long total = 0;
+        for (const auto& d : s.destinations) total += d.second;
+        const gp::Color palette[] = {
+            gp::Color(0xFF, 0x2E, 0x8B, 0xC6), gp::Color(0xFF, 0x4F, 0xA0, 0x6A),
+            gp::Color(0xFF, 0xC8, 0x8A, 0x3C), gp::Color(0xFF, 0x9A, 0x5B, 0xB8),
+            gp::Color(0xFF, 0xB0, 0x4A, 0x4A), gp::Color(0xFF, 0x6F, 0x8E, 0xC1),
+        };
+        const int barTop = y;
+        const int barH = 10;
+        int segX = summaryRc_.X + pad;
+        std::wostringstream legend;
+        const int shown = static_cast<int>(std::min<size_t>(s.destinations.size(), 6));
+        for (size_t i = 0; i < s.destinations.size(); ++i) {
+            const double frac = total > 0
+                                    ? static_cast<double>(s.destinations[i].second) /
+                                          static_cast<double>(total)
+                                    : 1.0 / static_cast<double>(s.destinations.size());
+            const int segW = std::max(2, static_cast<int>(frac * innerW + 0.5));
+            if (segX + segW > summaryRc_.X + pad + innerW) break;
+            gp::SolidBrush sb(palette[i % (sizeof(palette) / sizeof(palette[0]))]);
+            g.FillRectangle(&sb, gp::Rect(segX, barTop, segW, barH));
+            if (i < static_cast<size_t>(shown)) {
+                if (i) legend << L"   ";
+                legend << L"\u25a0 " << s.destinations[i].first << L" "
+                       << planBytes(s.destinations[i].second);
+            }
+            segX += segW;
+        }
+        y = barTop + barH + 4;
+        if (shown < s.destinations.size())
+            legend << L"   +" << std::to_wstring(s.destinations.size() - shown) << L" more";
+        drawText(g, gp::Rect(summaryRc_.X + pad, y, innerW, 16),
+                 fitText(g, legend.str(), ui, static_cast<float>(innerW)), ui,
+                 Theme::kTextDim);
+    }
+}
+
 
 // ---------------------------------------------------------------------- jobs
 
@@ -805,6 +1204,7 @@ void MainWindow::loadSettingsForm() {
     removeEmptyDirs_ = cfg.removeEmptySourceDirs;
     partialSeasons_ = cfg.organizePartialSeasons;
     normalizePaths_ = cfg.normalizePaths;
+    reviewPlan_ = cfg.reviewPlannedChanges;
     quarUnusable_ = cfg.quarantineUnusable;
     quarUnrecognized_ = cfg.quarantineUnrecognized;
     quarNames_ = cfg.quarantineUnparseable;
@@ -888,6 +1288,7 @@ void MainWindow::saveSettingsForm() {
     cfg.removeEmptySourceDirs = removeEmptyDirs_;
     cfg.organizePartialSeasons = partialSeasons_;
     cfg.normalizePaths = normalizePaths_;
+    cfg.reviewPlannedChanges = reviewPlan_;
     cfg.quarantineUnusable = quarUnusable_;
     cfg.quarantineUnrecognized = quarUnrecognized_;
     cfg.quarantineUnparseable = quarNames_;
@@ -1012,7 +1413,9 @@ void MainWindow::onLButtonDown(POINT p) {
                     if (tab_ == TAB_SETTINGS) loadSettingsForm();
                     showSettingsForm(tab_ == TAB_SETTINGS);
                     buildToolbar();
+                    if (isPlanTab(tab_)) buildPlanTable(tab_);
                     refreshGrid();
+                    syncPlanButtons();
                     InvalidateRect(hwnd_, nullptr, FALSE);
                 }
                 return;
@@ -1048,6 +1451,13 @@ void MainWindow::onLButtonDown(POINT p) {
                 cfgMgr_.save(cfg, &err);
                 addLocalLog(1, dryRun_ ? L"Dry run ON: jobs will not change files."
                                        : L"Dry run OFF: jobs WILL change files.");
+                syncPlanButtons();
+            }
+            if (c.id == ID_SHOW_EXCLUDED) {
+                // Ask for the withdrawn rows: they come back struck through.
+                reloadPlanRows();
+                buildPlanTable(tab_);
+                refreshGrid();
             }
             InvalidateRect(hwnd_, nullptr, FALSE);
             return;
@@ -1073,12 +1483,19 @@ void MainWindow::onLButtonDown(POINT p) {
             const gp::Rect cb = grid_.checkRect(row);
             if (p.x >= cb.X - 2 && p.x <= cb.X + cb.Width + 2 && p.y >= cb.Y - 2 &&
                 p.y <= cb.Y + cb.Height + 2) {
-                grid_.checked[row] = grid_.checked[row] ? 0 : 1;
+                // On a plan tab the check box is the review decision: tick it to
+                // withdraw that change for good, untick to put it back in play.
+                if (isPlanTab(tab_) && !planRows_[tab_].empty())
+                    togglePlanExclusion(row);
+                else
+                    grid_.checked[row] = grid_.checked[row] ? 0 : 1;
             } else {
                 grid_.sel = row;
+                syncPlanButtons();
             }
         } else {
             grid_.sel = row;
+            syncPlanButtons();
         }
         InvalidateRect(hwnd_, nullptr, FALSE);
     }
@@ -1155,9 +1572,24 @@ void MainWindow::onWheel(POINT p, int notches) {
 void MainWindow::onCommand(WPARAM wParam) {
     switch (static_cast<int>(wParam)) {
     case ID_REFRESH:
+        reloadPlanRows();
+        if (isPlanTab(tab_)) buildPlanTable(tab_);
         refreshDashboard();
         refreshGrid();
+        syncPlanButtons();
         InvalidateRect(hwnd_, nullptr, FALSE);
+        break;
+    case ID_APPLY_ALL:
+        applyAllPlanActions();
+        break;
+    case ID_RELEASE_ONE:
+        releaseSelectedAction();
+        break;
+    case ID_EXCLUDE_ONE:
+        if (grid_.sel >= 0 && grid_.sel < (int)planVisible_[tab_].size())
+            togglePlanExclusion(grid_.sel);
+        else
+            addLocalLog(2, L"Select a row of the plan first.");
         break;
     case ID_OPEN_DATA: {
         // The folder the running program actually writes to - the same one the
@@ -1249,9 +1681,14 @@ void MainWindow::onAppDone(PostedDone* m) {
     applyJobPlan(m->jobName);
     delete m;
     progress_.pct = 100;
+    // Whatever the job proposed is now in plan_actions: reload it so the plan
+    // tabs show the proposal the moment the job finishes.
+    reloadPlanRows();
+    if (isPlanTab(tab_)) buildPlanTable(tab_);
     refreshDashboard();
     refreshGrid();
     setJobButtonsEnabled(true);
+    syncPlanButtons();
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
 

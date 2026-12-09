@@ -9,6 +9,12 @@ a scriptable CLI.
 - **Safe by default** — everything runs in dry-run mode; destructive
   steps plan, report (CSV + JSON), and require `dry_run: false` /
   `--apply` to act. Every real change is logged to an actions table.
+- **Reviewed before it happens** — an apply run only *stages* what it wants to
+  change: the Cleanup / Duplicates / TV / Movies / Quarantine tabs show one row
+  per proposed change with a summary of how much data would move where, a row can
+  be excluded for good, and nothing on disk changes until it is released - one at
+  a time, or all of it from the Dashboard. A dry run cannot release anything, and
+  a delete never leaves a plan. (Settings → Advanced can turn the review step off.)
 - **Smart parsing** — rule-based release-name parser that derives the TV
   series name from the `Show - Episode` split and the folder chain
   (switchable under Settings → Advanced), optional LLM fallback
@@ -78,11 +84,14 @@ MediaOrganizer.exe --cli review
 MediaOrganizer.exe --cli apply      # executes data\decisions.json
 MediaOrganizer.exe --cli quarantine # unusable, unnameable (+ wrong-language, if switched on)
 MediaOrganizer.exe --cli plex       # compare uncurated files with the curated copies (report only)
+MediaOrganizer.exe --cli plan       # what the jobs staged for review, and what you excluded
+MediaOrganizer.exe --cli apply-plan # release the staged changes: this is what moves files
 MediaOrganizer.exe --cli paths      # where the config, database, logs and reports are
 ```
 
 Add `--apply` to actually move files, `--dry-run` to force plan-only,
-`--refresh` to re-probe, `--debug` for verbose logs.
+`--no-review` to skip the review step for one run, `--refresh` to re-probe,
+`--debug` for verbose logs.
 
 The program's own files — `config.json`, `config_local.json` and the `data\`
 folder with the SQLite DB, logs, reports and review queue — live in
@@ -99,7 +108,7 @@ scratch run. None of it is in git.
 - `docs/tests.md` — test suite
 - `docs/engineEvaluation.md` - measured behaviour on a real library (9,601
   unorganized files plus a 57,987-file curated Plex library, dry runs)
-- `docs/history.md` - version history (current: **0.7.0**)
+- `docs/history.md` - version history (current: **0.8.0**)
 - `specs/` — platform-independent specifications (porting target)
 
 ## Repository layout

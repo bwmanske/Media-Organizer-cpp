@@ -9,13 +9,30 @@ GDI+; any toolkit (Qt, wxWidgets, SwiftUI, web) can satisfy them.
   **Dashboard, Inventory, Cleanup, Duplicates, TV, Movies, Review,
   Apply, Quarantine, Plex, Settings.**
 - Tab body areas:
-  - *Toolbar*: the action buttons for the active tab plus a **Cancel**
-    button that is only enabled during a job. All job buttons are
-    disabled while a job runs.
   - *Grid*: the active tab's plan table (sticky header, column
     scrolling, selectable rows). Each tab keeps its last plan; switching
     tabs is instant and re-renders it. Dashboard shows the inventory
     summary table instead (media_type / status / count + TOTAL).
+    On the four review tabs (**Cleanup, Duplicates, TV, Movies**) and
+    **Quarantine** the grid lists the staged plan instead of the job's last
+    report: one row per proposed change, columns **action / file / to / why**,
+    one check box per row meaning *withdrawn* (a durable exclusion). A withdrawn
+    row is drawn struck through and only listed while **Show excluded** is on, so
+    the grid holds exactly what a release would do. Above the grid those tabs show
+    a **summary band**: a counts line ("Planned changes: N waiting, SIZE, M failed,
+    K excluded", prefixed by a dry-run notice when releases are impossible), one
+    chip per kind of change with its count and size, and a horizontal bar of the
+    waiting bytes split by destination root - the configured TV / Movies /
+    Quarantine root the change lands in, so the size moving into each destination
+    is visible at a glance.
+  - *Toolbar*: the action buttons for the active tab plus a **Cancel**
+    button that is only enabled during a job. All job buttons are
+    disabled while a job runs. The review tabs add **Release Selected**
+    and **Exclude Selected** for the row under the cursor; the Dashboard adds
+    **Apply All**, which releases everything waiting in every plan. The three are
+    disabled while **Dry run** is on (except **Exclude Selected**, which changes
+    only the plan), and **Show excluded** next to **Dry run** controls whether
+    withdrawn rows are listed.
   - *Persistent bottom bar*: scrollable log view (level-colored, newest
     at bottom, word-wrapped) and a progress bar (indeterminate when the
     job gives no percentage) plus a status line (counts, current mode,
@@ -35,7 +52,7 @@ GDI+; any toolkit (Qt, wxWidgets, SwiftUI, web) can satisfy them.
   titles, folder series, raw title first, duplicates key, season
   folders, loose season folder names, retry unmatched TV rows, remove
   empty source dirs, organize
-  partial seasons, canonical share paths), *Quarantine rules* (unusable files, unrecognized formats, unparseable
+  partial seasons, canonical share paths, review plan before applying), *Quarantine rules* (unusable files, unrecognized formats, unparseable
   names, low-confidence parses, re-probe before moving, then the audio
   language rule under its own sub-caption: wrong audio language,
   preferred subs count, no audio language tag, untagged subs = none,

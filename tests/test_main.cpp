@@ -28,6 +28,7 @@ int main() {
     tests_plex();
     tests_config();
     tests_quarantine();
+    tests_plan();
     tests_tvdb();
 
     std::printf("\n%d checks, %d failures\n", checkCount(), failureCount());

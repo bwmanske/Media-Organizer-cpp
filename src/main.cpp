@@ -25,6 +25,7 @@
 #include "core/Logger.h"
 #include "core/PathIdentity.h"
 #include "core/PlexCompare.h"
+#include "core/PlanActions.h"
 #include "core/Quarantine.h"
 #include "gui/MainWindow.h"
 
@@ -54,11 +55,24 @@ namespace fs = std::filesystem;
         L"  apply       execute decisions.json\n"
         L"  quarantine  move unusable (ffprobe failed) and ambiguous files aside\n"
         L"  plex        compare uncurated files with the curated Plex library (report only)\n"
+        L"  plan        list the staged actions and the changes you excluded\n"
+        L"  apply-plan  release the staged actions (this is what changes files)\n"
+        L"  exclude     withdraw one staged change for good, until you restore it\n"
+        L"  restore     drop an exclusion so the change is planned again\n"
         L"  paths       print where the config, database, logs and reports are kept\n"
+        L"With --apply, cleanup/duplicates/tv/movies/quarantine only stage their plan;\n"
+        L"nothing on disk changes until apply-plan releases it. Review is one row at a\n"
+        L"time in the GUI, or the whole plan here.\n"
         L"Options:\n"
         L"  --apply     actually change files (else dry run for this invocation)\n"
         L"  --dry-run   force dry run even if config says otherwise\n"
+        L"  --no-review  (apply) make the changes at once, skipping the review step\n"
         L"  --refresh   (scan) re-probe files already in the database\n"
+        L"  --script=X  (plan, apply-plan) only that job's actions\n"
+        L"                X = cleanup|duplicates|tv|movies|quarantine\n"
+        L"  --action=X  (exclude, restore) MOVE|QUARANTINE|RENAME_DIR, default QUARANTINE\n"
+        L"  --path=X    (exclude, restore) the file or directory the change acts on\n"
+        L"  --clear     (plan) throw the waiting actions away, changing nothing\n"
         L"  --debug     verbose logging\n";
     fputws(usage, stdout);
     ExitProcess(2);
@@ -81,13 +95,20 @@ static int runCli(int argc, wchar_t** argv) {
     // is not a valid MSVC locale name.
 
     std::wstring job;
-    bool forceApply = false, forceDry = false, refresh = false, debug = false;
+    std::wstring scriptFilter, actionKind = L"QUARANTINE", excludePath;
+    bool forceApply = false, forceDry = false, refresh = false, debug = false,
+         clearPlan = false, noReview = false;
     for (int i = 2; i < argc; ++i) {
         const std::wstring a = argv[i];
         if (a == L"--apply") forceApply = true;
         else if (a == L"--dry-run") forceDry = true;
+        else if (a == L"--no-review") noReview = true;
         else if (a == L"--refresh") refresh = true;
         else if (a == L"--debug") debug = true;
+        else if (a == L"--clear") clearPlan = true;
+        else if (a.rfind(L"--script=", 0) == 0) scriptFilter = a.substr(9);
+        else if (a.rfind(L"--action=", 0) == 0) actionKind = a.substr(9);
+        else if (a.rfind(L"--path=", 0) == 0) excludePath = a.substr(7);
         else if (!a.empty() && a[0] != L'-') job = a;
         else {
             std::wcout << L"Unknown option: " << a << L"\n";
@@ -95,13 +116,23 @@ static int runCli(int argc, wchar_t** argv) {
         }
     }
     if (job.empty()) cliUsage();
+    // The plan commands take the short job names the help uses.
+    if (scriptFilter == L"cleanup") scriptFilter = L"cleanup_unnecessary";
+    else if (scriptFilter == L"duplicates") scriptFilter = L"find_duplicates";
+    else if (scriptFilter == L"tv") scriptFilter = L"organize_tv";
+    else if (scriptFilter == L"movies") scriptFilter = L"organize_movies";
 
     const ConfigManager::HomeSetup home = ConfigManager::prepareHome();
     for (const auto& note : home.notes) std::wcout << note << L"\n";
     const ConfigManager mgr(home.home);
-    Config cfg = mgr.load();
+    std::wstring cfgErr;
+    Config cfg = mgr.load(&cfgErr);
+    // A config that does not parse leaves every path empty, which looks like an
+    // empty library rather than a broken file - so say so out loud.
+    if (!cfgErr.empty()) std::wcout << L"WARNING: " << cfgErr << L" - defaults are in use.\n";
     if (forceApply) cfg.dryRun = false;
     if (forceDry) cfg.dryRun = true;
+    if (noReview) cfg.reviewPlannedChanges = false;
 
     // Where everything actually is. Handy when the same exe is built into
     // several folders, and the answer is no longer the exe's own folder.
@@ -133,6 +164,62 @@ static int runCli(int argc, wchar_t** argv) {
         return 0;
     }
 
+    // ------------------------------------------------------------ plan/exclude
+    // The review step: what is staged, and the exclusions that keep a change from
+    // being planned again. These three commands need the database but no job
+    // context, and they never touch the files themselves.
+    if (job == L"plan" || job == L"exclude" || job == L"restore") {
+        Database pdb;
+        std::wstring perr;
+        if (!pdb.open(cfg.dbPath, &perr)) {
+            std::wcout << L"Cannot open database " << cfg.dbPath << L": " << perr << L"\n";
+            return 3;
+        }
+        if (job == L"exclude" || job == L"restore") {
+            if (excludePath.empty()) {
+                std::wcout << L"--path=<the file the change acts on> is required.\n";
+                return 2;
+            }
+            if (job == L"exclude") {
+                excludePlanAction(pdb, actionKind, excludePath, scriptFilter,
+                                  L"excluded from the console");
+                std::wcout << L"Excluded " << actionKind << L" for " << excludePath
+                           << L". It will not be planned again until you restore it.\n";
+            } else {
+                restorePlanAction(pdb, actionKind, excludePath);
+                std::wcout << L"Exclusion removed for " << excludePath
+                           << L"; the next run of that job may propose it again.\n";
+            }
+            return 0;
+        }
+        if (clearPlan) {
+            // Throw the proposal away (not the exclusions: those are yours to keep).
+            const long long gone = pdb.clearPlanActions(scriptFilter, L"pending");
+            std::wcout << L"Discarded " << gone << L" waiting action(s)";
+            if (!scriptFilter.empty()) std::wcout << L" for " << scriptFilter;
+            std::wcout << L". Nothing was changed on disk.\n";
+            return 0;
+        }
+        const auto actions = pdb.planActions(scriptFilter);
+        std::wcout << L"Staged actions: " << actions.size()
+                   << L" (" << pdb.planActionCount(L"pending") << L" pending, "
+                   << pdb.planActionCount(L"failed") << L" failed)\n";
+        for (const auto& a : actions) {
+            std::wcout << L"  [" << a.status << L"] " << a.script << L" " << a.action
+                       << L"  " << a.sourcePath;
+            if (!a.destDir.empty() || !a.newName.empty())
+                std::wcout << L"  -> " << a.destDir << L"\\" << a.newName;
+            if (!a.reason.empty()) std::wcout << L"  (" << a.reason << L")";
+            std::wcout << L"\n";
+        }
+        const auto excl = pdb.planExclusions();
+        std::wcout << L"Excluded (not planned again): " << excl.size() << L"\n";
+        for (const auto& [action, path, script, when] : excl)
+            std::wcout << L"  " << action << L"  " << path << L"  (" << script << L", "
+                       << when << L")\n";
+        return 0;
+    }
+
     std::error_code ec;
     fs::create_directories(fs::path(cfg.logDirectory), ec);
 
@@ -159,6 +246,9 @@ static int runCli(int argc, wchar_t** argv) {
     } else if (job == L"apply") {
         script = L"apply_decisions";
         fn = [](JobContext& c) { return jobApplyDecisions(c); };
+    } else if (job == L"apply-plan") {
+        script = L"apply_plan";
+        fn = [scriptFilter](JobContext& c) { return jobApplyPlan(c, scriptFilter); };
     } else if (job == L"quarantine") {
         script = L"quarantine";
         fn = [](JobContext& c) { return jobQuarantine(c); };

@@ -4,6 +4,7 @@
 // Settings form. All custom painting is double-buffered (GDI+).
 #include <memory>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "core/Config.h"
@@ -38,10 +39,12 @@ private:
         ID_TEST_TVDB, ID_CANCEL, ID_DRYRUN, ID_REFRESH_ALL, ID_LLMFALLBACK,
         ID_EDIT_DRIVES, ID_EDIT_PLEX_DRIVES, ID_BROWSE_DATA,
         ID_QUARANTINE, ID_PLEX,
+        // The staged plan (0.8): release one action, withdraw one, apply all.
+        ID_APPLY_ALL, ID_RELEASE_ONE, ID_EXCLUDE_ONE, ID_SHOW_EXCLUDED,
         // Settings > Advanced (the "advanced" block of config.json)
         ID_ADV_SPLIT_TITLES, ID_ADV_FOLDER_SERIES, ID_ADV_RAW_FIRST,
         ID_ADV_DUPES_SERIES, ID_ADV_FOLDER_SEASONS, ID_ADV_LOOSE_DIRS, ID_ADV_TV_RETRY, ID_ADV_REMOVE_EMPTY,
-        ID_ADV_PARTIAL_SEASONS, ID_ADV_NORMALIZE,
+        ID_ADV_PARTIAL_SEASONS, ID_ADV_NORMALIZE, ID_ADV_REVIEW_PLAN,
         // Settings > Advanced, quarantine rules
         ID_ADV_QUAR_UNUSABLE, ID_ADV_QUAR_UNRECOGNIZED, ID_ADV_QUAR_NAMES,
         ID_ADV_QUAR_LOWCONF, ID_ADV_QUAR_VERIFY,
@@ -84,6 +87,18 @@ private:
     void testIntegration(int id);
     void refreshDashboard();
     void applyJobPlan(const std::wstring& script);
+    // --- the staged plan (0.8: review the proposal, then release it) ---------
+    static bool isPlanTab(int tab);            // a tab that can hold staged actions
+    static const wchar_t* planScript(int tab); // which job's actions this tab shows
+    static int planTabForScript(const std::wstring& script); // the other way round
+    void reloadPlanRows();                     // plan_actions + plan_exclusions -> planRows_
+    void buildPlanTable(int tab);              // one tab's rows, waiting ones first
+    void releaseSelectedAction();              // the selected row, on its own
+    void togglePlanExclusion(int row);         // the grid checkbox of a plan row
+    void applyAllPlanActions();                // dashboard: release everything pending
+    void syncPlanButtons();                    // enable/disable the plan buttons
+    void drawPlanSummary(gp::Graphics& g, const gp::Font& ui,
+                         const gp::Font& bold);  // the strip above the grid
     std::wstring statusLine();
     void addLocalLog(int level, const std::wstring& text);
     double visibleFrac() const;
@@ -120,6 +135,7 @@ private:
     bool removeEmptyDirs_ = true;
     bool partialSeasons_ = false;
     bool normalizePaths_ = true;   // one canonical spelling per library path
+    bool reviewPlan_ = true;       // a job's plan waits for review before anything moves
     // Settings > Advanced: the quarantine job's rules
     bool quarUnusable_ = true;      // ffprobe could not read the file
     bool quarUnrecognized_ = false; // exotic containers, if ffprobe also fails
@@ -151,6 +167,39 @@ private:
 
     PlanTable plans_[TAB_COUNT]; // last plan table per tab (grid source)
 
+    // The staged plan (0.8). A planning job records the changes it proposes in
+    // plan_actions and touches nothing on disk; an action only runs when it is
+    // released. The plan tabs show those rows, and a change the user withdrew
+    // stays visible but struck through. Row i of plans_[tab] is planRows_[tab][i].
+    struct PlanRow {
+        long long id = 0;              // plan_actions.id, 0 for an exclusion entry
+        std::wstring action;           // MOVE | QUARANTINE | RENAME_DIR
+        std::wstring sourcePath;
+        std::wstring dest;             // where it would go (directory + name)
+        std::wstring destRoot;         // that, folded to the configured root it lands in
+        std::wstring note;             // the job's reason, or the failure text
+        std::wstring stagedAt;         // when that plan was written
+        long long bytes = 0;
+        bool excluded = false;         // withdrawn by the user: never re-planned
+        bool failed = false;           // released once and failed
+    };
+    std::vector<PlanRow> planRows_[TAB_COUNT];
+    // Grid row -> index in planRows_[tab], so a click can find its action again.
+    std::vector<int> planVisible_[TAB_COUNT];
+    // The numbers behind the summary strip, refreshed with buildPlanTable.
+    struct PlanSummary {
+        long long pending = 0;               // waiting to be released
+        long long failed = 0;                // released once, did not work
+        long long excluded = 0;              // withdrawn, never planned again
+        long long bytes = 0;                 // pending bytes
+        std::vector<std::tuple<std::wstring, long long, long long>> actions; // kind/count/bytes
+        std::vector<std::pair<std::wstring, long long>> destinations;         // root/bytes
+    };
+    PlanSummary planSummary_[TAB_COUNT];
+    long long pendingTotal_ = 0;       // pending actions, every job together
+    long long pendingBytes_ = 0;
+    bool showExcluded_ = false;        // plan tabs: also list the withdrawn rows
+
     // widgets
     std::vector<Button> buttons_;
     std::vector<CheckBox> checks_;
@@ -159,6 +208,7 @@ private:
     ProgressBar progress_;
     gp::Rect tabStripRc_{0, 0, 0, 0};
     gp::Rect statusRc_{0, 0, 0, 0};
+    gp::Rect summaryRc_{0, 0, 0, 0};   // the plan summary strip, above the grid
     gp::Rect cancelRect_{0, 0, 0, 0};
 
     // settings form

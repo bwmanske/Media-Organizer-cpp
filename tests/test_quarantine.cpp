@@ -2,6 +2,7 @@
 // classification, path exclusions and the share guard rail.
 #include "harness.h"
 #include "core/Logger.h"
+#include "core/PlanActions.h"
 #include "core/Quarantine.h"
 
 #include <cstdlib>
@@ -634,6 +635,11 @@ static void t_job_ambiguous_moves() {
     ctx.mode = runmode::APPLY;
     const JobOutcome applied = jobQuarantine(ctx);
     CHECK(applied.ok);
+    // 0.8: an apply run only records the proposal. Nothing has moved yet.
+    CHECK(fs::exists(bad1) && fs::exists(bad2));
+    CHECK(s.db.planActionCount(planstatus::PENDING) == 2);
+    // Releasing the plan is what changes the files.
+    CHECK(applyStagedPlan(ctx, L"").ok);
     CHECK(!fs::exists(bad1) && !fs::exists(bad2));
     CHECK(fs::exists(qroot / L"TV\\Unresolved" / L"no name 1.mkv"));
     CHECK(fs::exists(qroot / L"TV\\Unresolved" / L"no name 2.mkv"));
@@ -682,6 +688,7 @@ static void t_job_share_cap_blocks_apply() {
     ctx.cfg.quarantineMaxSharePercent = 0;
     ctx.mode = runmode::APPLY;
     CHECK(jobQuarantine(ctx).ok);
+    CHECK(applyStagedPlan(ctx, L"").ok);
     for (const auto& p : amb) CHECK(!fs::exists(p));
 }
 
@@ -717,6 +724,7 @@ static void t_job_unusable_needs_ffprobe() {
 
     const JobOutcome out = jobQuarantine(ctx);
     CHECK(out.ok);
+    CHECK(applyStagedPlan(ctx, L"").ok);
     CHECK(!fs::exists(broken));
     CHECK(fs::exists(fs::path(cfg.quarantineDir) / L"TV\\File Corrupt" / L"broken.mkv"));
     MediaFile m;
@@ -746,6 +754,7 @@ static void t_job_rescues_false_positives() {
     const JobOutcome out = jobQuarantine(ctx);
     CHECK(out.ok);
     CHECK(fs::exists(good));                                      // never moved
+    CHECK(s.db.planActionCount(planstatus::PENDING) == 0);        // and never staged
     CHECK(!fs::exists(fs::path(cfg.quarantineDir) / L"TV\\File Corrupt" / L"actually-fine.mkv"));
     CHECK(ctx.plan.rows.empty());
     MediaFile m;
@@ -796,6 +805,8 @@ static void t_job_language_moves() {
     ctx.mode = runmode::APPLY;
     const JobOutcome applied = jobQuarantine(ctx);
     CHECK(applied.ok);
+    CHECK(s.db.planActionCount(planstatus::PENDING) == 1);
+    CHECK(applyStagedPlan(ctx, L"").ok);
     CHECK(!fs::exists(foreign));
     CHECK(fs::exists(withSubs) && fs::exists(dubbed));
     CHECK(fs::exists(fs::path(cfg.quarantineDir) / L"TV\\Wrong language" / L"foreign-no-subs.mkv"));

@@ -35,6 +35,9 @@ constexpr int kTabHeight = 34;
 constexpr int kToolbarHeight = 36;
 constexpr int kStatusHeight = 22;
 constexpr int kLogHeight = 130;
+// The plan summary band on the Cleanup/Duplicates/TV/Movies/Quarantine tabs:
+// one line of counts, one line of action chips, one line of destination bars.
+constexpr int kPlanSummaryHeight = 92;
 constexpr int kProgressHeight = 20;
 constexpr int kRowHeight = 22;
 constexpr int kHeaderRowHeight = 24;

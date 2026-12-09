@@ -126,15 +126,15 @@ global and persists immediately.
 
 | Tab | Purpose |
 |---|---|
-| Dashboard | inventory summary counts by type/status; **Refresh** re-reads the database |
+| Dashboard | inventory summary counts by type/status; **Refresh** re-reads the database; **Apply All** releases every planned change that is waiting |
 | Inventory | **Scan Inventory** crawls source drives (probe + parse); files unchanged since the last scan keep their probe data but their name is re-parsed; grid lists every file |
-| Cleanup | finds junk (`.tmp`, samples, `thumbs.db`, tiny files, fake extensions); grid lists each hit + reason |
-| Duplicates | hashes files, groups exact duplicates and same-series/same-episode candidates; shows which copy is kept and why |
-| TV | plans (and optionally applies) renames of parsed TV episodes using TVDB |
-| Movies | plans/applies movie renames using TMDB |
+| Cleanup | finds junk (`.tmp`, samples, `thumbs.db`, tiny files, fake extensions); grid lists each proposed change, one row per file |
+| Duplicates | hashes files, groups exact duplicates and same-series/same-episode candidates; grid lists the copy that would be quarantined and why |
+| TV | plans renames of parsed TV episodes using TVDB; grid lists the staged moves and season-directory renames |
+| Movies | plans movie renames using TMDB; grid lists the staged moves |
 | Review | regenerates `data\review_queue.json` / `.md` for files the parsers couldn't resolve — fix names or add manual entries |
 | Apply | executes `data\decisions.json` (your manual decisions file) |
-| Quarantine | **Quarantine Files** moves unusable files (ffprobe cannot read them) and files whose names could not be worked out into `quarantine_dir`; grid lists every candidate with its reason |
+| Quarantine | **Quarantine Files** stages unusable files (ffprobe cannot read them) and files whose names could not be worked out; grid lists every candidate with its reason |
 | Plex | **Compare with Plex** scores every title that exists both in the curated Plex library and among the files that are not in it, and says which copy is better; report-only, nothing is moved |
 | Settings | edits `config.json` (paths, extensions, scoring weights, templates); the four API-key fields are read from the environment or `config_local.json` and saved back only to that file, never to `config.json` |
 
@@ -476,13 +476,59 @@ MediaOrganizer.exe --cli review
 MediaOrganizer.exe --cli apply
 MediaOrganizer.exe --cli quarantine
 MediaOrganizer.exe --cli plex       # compare uncurated files with the curated Plex copies
+MediaOrganizer.exe --cli plan [--script=tv] [--clear]
+MediaOrganizer.exe --cli apply-plan [--script=cleanup]
+MediaOrganizer.exe --cli exclude --action=QUARANTINE --path=Q:\Video\Thumbs.db
+MediaOrganizer.exe --cli restore --action=QUARANTINE --path=Q:\Video\Thumbs.db
 MediaOrganizer.exe --cli paths      # where the config, database, logs and reports are, and how many rows are in the database
 ```
 
 Options: `--apply` (really move files), `--dry-run` (force plan-only),
-`--refresh` (re-probe files already in the database), `--debug` (verbose
+`--no-review` (make the changes at once, skipping the review step - see
+*Reviewing the changes before they happen*), `--refresh` (re-probe files already
+in the database), `--debug` (verbose
 logs). `--help` prints this list. Exit code 0 = success, 2 = job
 failure, 3 = config/DB problem.
+
+The last four commands are the review step: `plan` lists what is waiting and
+what you excluded, `apply-plan` is what changes files, and `exclude` / `restore`
+withdraw one change for good or put it back. `--script=` takes the short name
+(`cleanup`, `duplicates`, `tv`, `movies`, `quarantine`). `--clear` throws the
+waiting plan away without changing anything; your exclusions are kept.
+
+## Reviewing the changes before they happen
+
+A job run in apply mode no longer touches the library: it writes its plan report
+and then **stages** the changes it wants to make. Look at them on the job's tab -
+Cleanup, Duplicates, TV, Movies, Quarantine - and each row is one proposed
+change: what kind, the file it acts on, where it would go, and why. Above the
+grid a summary line counts what is waiting and how much data it is, a chip shows
+each kind of change, and a bar shows how many bytes would land in each
+destination folder.
+
+Then decide:
+
+- **Release Selected** (or **Apply All** on the Dashboard) makes the change
+  happen. One row at a time, or everything that is waiting; a release is what
+  moves a file, and each one is written to the job log and the action history.
+  A change that fails stays listed, in red, with the reason.
+- The check box on a row, or **Exclude Selected**, withdraws the change. A
+  withdrawn row is struck through, hidden until you turn **Show excluded** on,
+  and is not proposed again by any later run of any job - it is a decision, not a
+  temporary filter. Clear the check box to change your mind.
+- A plan is per job: staging the Cleanup plan does not disturb the TV plan, and
+  **Apply All** releases all of them, in the order the changes were planned (a
+  season folder is renamed before the files inside it are moved).
+
+**Dry run** still decides whether anything can be released at all: with it on,
+the plan is still staged and reviewed, and the release buttons are disabled. The
+one exception is the delete proposal, which is never released from a plan -
+deletions stay on the Apply Decisions tab, where they have to be confirmed.
+
+If you would rather have the old behaviour, Settings > Advanced has **Review plan
+before applying**; switched off, an apply run makes the changes it just planned
+(the CLI says `--no-review` for a single run). The plan is still written, so the
+reports and logs say the same thing either way.
 
 ## Output files
 
@@ -500,9 +546,15 @@ program's own files*):
 ## Safety model
 
 - Dry run is the default everywhere.
+- An apply run stages its changes first: nothing on disk moves until you release
+  the row (or the whole plan) from a plan tab / the Dashboard / `--cli apply-plan`.
+- A change you exclude is remembered: it is not proposed again by a later run,
+  and it is only planned again if you restore it.
 - Quarantine is a move to `quarantine_dir` with the reason in the
   database and the destination folder name — files are deleted only if
   you delete them yourself.
+- Deletions are never part of a released plan; they wait on the Apply Decisions
+  tab, where each one is confirmed.
 - Every real move/copy is written to `actions_log` in the database.
 - Name collisions never overwrite: the mover adds a suffix instead.
 

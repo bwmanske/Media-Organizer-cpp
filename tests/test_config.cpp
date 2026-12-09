@@ -100,6 +100,24 @@ static void t_broken_json() {
     fs::remove_all(tmp, ec);
 }
 
+static void t_utf8_bom() {
+    BEGIN_TEST("config: a UTF-8 byte-order mark is tolerated");
+    const fs::path tmp = fs::temp_directory_path() / (L"mo_cfg2b_" + nowReportStamp());
+    fs::create_directories(tmp);
+    // Notepad and PowerShell both like to add one. It used to mean "empty config
+    // with no explanation".
+    std::ofstream(tmp / "config.json", std::ios::binary)
+        << "\xEF\xBB\xBF" << R"({ "dry_run": false, "quarantine_dir": "Q:\\Junk" })";
+    ConfigManager mgr(tmp.wstring());
+    std::wstring err;
+    const Config cfg = mgr.load(&err);
+    CHECK(err.empty());
+    CHECK(cfg.quarantineDir == L"Q:\\Junk");
+    CHECK(!cfg.dryRun);
+    std::error_code ec;
+    fs::remove_all(tmp, ec);
+}
+
 static void t_advanced_section() {
     BEGIN_TEST("config: advanced switches (nested + flat keys)");
     const fs::path tmp = fs::temp_directory_path() / (L"mo_cfg3_" + nowReportStamp());
@@ -350,5 +368,6 @@ void tests_config() {
     t_roundtrip();
     t_advanced_section();
     t_broken_json();
+    t_utf8_bom();
     t_home_and_data_dir();
 }

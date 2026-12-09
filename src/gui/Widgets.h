@@ -52,6 +52,10 @@ struct Grid {
     std::vector<Column> columns;
     std::vector<std::vector<std::wstring>> rows;
     std::vector<char> checked; // parallel to rows
+    // Parallel to rows: a dimmed row is drawn struck through. The plan tabs use
+    // it for a change the user excluded (0.8), so a withdrawn proposal is still
+    // visible instead of silently disappearing.
+    std::vector<char> dimmed;
     bool showCheck = true;
     int sel = -1;
     int firstVisible = 0;      // top row index
@@ -62,8 +66,15 @@ struct Grid {
     void setRows(std::vector<std::vector<std::wstring>> newRows) {
         rows = std::move(newRows);
         checked.assign(rows.size(), 0);
+        dimmed.assign(rows.size(), 0);
         sel = -1;
         firstVisible = 0;
+    }
+    // Dim (struck-through) rows must be marked after setRows, which clears them.
+    void setDimmed(std::vector<char> flags) {
+        dimmed.assign(rows.size(), 0);
+        for (size_t i = 0; i < dimmed.size() && i < flags.size(); ++i)
+            dimmed[i] = flags[i];
     }
     int bodyHeight() const { return std::max(0, rc.Height - Theme::kHeaderRowHeight); }
     int visibleRows() const { return std::max(1, bodyHeight() / Theme::kRowHeight); }

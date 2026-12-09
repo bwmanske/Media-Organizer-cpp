@@ -42,6 +42,13 @@ struct Config {
     bool dryRun = true;
     bool removeEmptySourceDirs = true;
     bool organizePartialSeasons = false;
+    // An apply run stages the changes it wants to make so they can be reviewed -
+    // the Cleanup / Duplicates / TV / Movies / Quarantine tabs list them, a row
+    // can be excluded, and only a release touches the library. Switched off, an
+    // apply run releases the plan it just wrote, which is how it behaved before
+    // 0.8. The plan is written either way, so the reports and the log say the
+    // same thing; a dry run still changes nothing.
+    bool reviewPlannedChanges = true;
 
     // --- 2b. Advanced matching (Settings tab > "Advanced") -------------------
     // How the TV job builds the series name it sends to TheTVDB, and how TV

@@ -119,7 +119,9 @@ Each tab has one button. Click through them in this order, still in dry run:
    Settings → Advanced.
 
 Each job fills its tab's grid with the plan and writes a CSV and JSON report of
-the same thing. Reading those reports is the point of the dry run.
+the same thing. Reading those reports is the point of the dry run. From 0.8 the
+grid on those tabs stays useful afterwards: it lists the changes the job wants to
+make, one row each, and the strip above it counts them - see *6. Making it real*.
 
 ## 5. Where the output goes
 
@@ -139,17 +141,37 @@ whole map.
 ## 6. Making it real
 
 Once the reports look right: untick **Dry run** (or pass `--apply` on the
-command line) and run the job again. What protects you then:
+command line) and run the job again. That still does not touch the library: an
+apply run **stages** what it wants to change, and the job's tab then shows the
+plan one row per change - what kind, the file, where it would go, why - with a
+count of what is waiting, how much data it is, and a bar of how much would land
+in each destination folder. Nothing moves until you say so:
+
+- **Release Selected** on the job's tab makes that one change happen; **Apply
+  All** on the Dashboard releases everything waiting, in the order the changes
+  were planned (a season folder is renamed before the files inside it move).
+- The check box on a row, or **Exclude Selected**, withdraws the change: it is
+  struck through, and no later run of any job proposes it again until you clear
+  the check box. That is how you keep one file out of an otherwise good plan.
+- A change that fails stays listed, in red, with the reason.
+
+What protects you then:
 
 - Nothing is deleted. Quarantine is a *move* into `quarantine_dir`, into a
-  folder named after the reason.
+  folder named after the reason. Deletions are never released from a plan; they
+  wait on the **Apply Decisions** tab, where each one is confirmed.
 - A name collision never overwrites: the mover adds a suffix.
 - Every real move and copy is recorded in the `actions_log` table.
 - **Quarantine Files** refuses an apply run that would move more than *Max share
   moved %* (default 25) of the inventory, in case a bad rule would clear a
   drive.
+- With **Dry run** ticked the plan is still staged and reviewed, but no release
+  is possible at all.
 
-There is no undo button. Your safety net is the report from the dry run and the
+Settings → Advanced has **Review plan before applying**; switched off, a job
+makes the changes it just planned, which is how it behaved before 0.8.
+
+There is no undo button. Your safety net is the plan, the report and the
 `actions_log`, so keep them.
 
 ## 7. The same thing without the GUI
@@ -167,12 +189,19 @@ MediaOrganizer.exe --cli review
 MediaOrganizer.exe --cli quarantine
 MediaOrganizer.exe --cli apply      # executes data\decisions.json
 MediaOrganizer.exe --cli plex       # report only, see below
+MediaOrganizer.exe --cli plan       # what is staged for review, and what you excluded
+MediaOrganizer.exe --cli apply-plan # release it: this is what changes files
+MediaOrganizer.exe --cli exclude --action=QUARANTINE --path=Q:\Video\Thumbs.db
+MediaOrganizer.exe --cli restore --action=QUARANTINE --path=Q:\Video\Thumbs.db
 MediaOrganizer.exe --cli paths      # where the config, database, logs and reports are
 ```
 
 Options: `--dry-run` forces plan-only for one run, `--apply` overrides a
-`dry_run: true` config, `--refresh` re-probes rows the scan already knows,
-`--debug` makes the logging verbose.
+`dry_run: true` config, `--no-review` lets one apply run make its changes at
+once, `--refresh` re-probes rows the scan already knows, `--debug` makes the
+logging verbose. `--script=tv` limits `plan` / `apply-plan` to one job (short
+names: `cleanup`, `duplicates`, `tv`, `movies`, `quarantine`), and
+`--cli plan --clear` throws the waiting plan away without changing anything.
 
 ## 8. Optional: a library that is already organized
 

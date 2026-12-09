@@ -109,8 +109,16 @@ static bool readJsonFile(const std::wstring& path, json& out, std::wstring* err)
         if (err) *err = L"Cannot open " + path;
         return false;
     }
+    // Editors love to add a UTF-8 byte-order mark, and the parser reads that as
+    // garbage at the start of the file - which would mean an empty config with no
+    // explanation. Skip it, and report what is left if it still does not parse.
+    std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    if (text.size() >= 3 && static_cast<unsigned char>(text[0]) == 0xEF &&
+        static_cast<unsigned char>(text[1]) == 0xBB &&
+        static_cast<unsigned char>(text[2]) == 0xBF)
+        text.erase(0, 3);
     try {
-        in >> out;
+        out = json::parse(text);
     } catch (const json::exception& e) {
         if (err) *err = L"Invalid JSON in " + path + L": " + wideFromUtf8(e.what());
         return false;
@@ -136,6 +144,7 @@ Config ConfigManager::load(std::wstring* errorOut) const {
         cfg.dryRun                  = getBool(j, "dry_run", cfg.dryRun);
         cfg.removeEmptySourceDirs   = getBool(j, "remove_empty_source_dirs", cfg.removeEmptySourceDirs);
         cfg.organizePartialSeasons  = getBool(j, "organize_partial_seasons", cfg.organizePartialSeasons);
+        cfg.reviewPlannedChanges    = getBool(j, "review_planned_changes", cfg.reviewPlannedChanges);
 
         // The switches below live in a nested "advanced" object; they are also
         // read from the top level so a hand-edited config keeps working.
@@ -281,6 +290,7 @@ bool ConfigManager::save(const Config& cfg, std::wstring* errorOut) const {
     j["dry_run"]                    = cfg.dryRun;
     j["remove_empty_source_dirs"]   = cfg.removeEmptySourceDirs;
     j["organize_partial_seasons"]   = cfg.organizePartialSeasons;
+    j["review_planned_changes"]     = cfg.reviewPlannedChanges;
 
     j["advanced"] = {
         { "split_titles",         cfg.matchSplitTitles },

@@ -51,6 +51,7 @@ prints each one with the row count of the database it opens.
 | `dry_run` | `true` | plan-only for all destructive jobs |
 | `remove_empty_source_dirs` | `true` | prune source dirs emptied by moves |
 | `organize_partial_seasons` | `false` | organize a season even when not all episodes are present |
+| `review_planned_changes` | `true` | an apply run stages its changes for review (Settings > Advanced **Review plan before applying**); off, the job applies them at once, as before 0.8. `--cli --no-review` for one invocation. See [workflows.md](workflows.md) |
 
 ## 3. Media & scoring
 

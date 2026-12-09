@@ -54,6 +54,17 @@ JobOutcome jobOrganizeMovies(JobContext& ctx);
 JobOutcome jobGenerateReviewQueue(JobContext& ctx);
 JobOutcome jobApplyDecisions(JobContext& ctx);
 
+// The 0.8 review step: execute the actions a planning job staged in plan_actions.
+// scriptFilter empty = every script's pending actions, otherwise just that job's.
+// This is the only path that turns a plan into file-system changes from the GUI.
+JobOutcome jobApplyPlan(JobContext& ctx, const std::wstring& scriptFilter = std::wstring());
+
+// Called by a planning job after it stages its plan. Does nothing while
+// cfg.reviewPlannedChanges is on (the default): with it off, the job releases what
+// it just staged, which is the pre-0.8 behaviour of an apply run. Appends what
+// happened to ctx.summary.
+void releasePlanWithoutReview(JobContext& ctx, const std::wstring& script);
+
 // ---------------------------------------------------------------------------
 // Exposed pieces (also used by tests)
 // ---------------------------------------------------------------------------

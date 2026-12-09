@@ -113,6 +113,46 @@ struct ActionRow {
     bool success = true;
 };
 
+// One proposed file-system change, staged by a planning job and executed later
+// (or never). See core/PlanActions.h: the 0.8 review-then-apply flow.
+struct PlanAction {
+    long long id = 0;
+    std::wstring script;        // cleanup_unnecessary | find_duplicates | organize_tv | ...
+    std::wstring action;        // QUARANTINE | MOVE | RENAME_DIR | DELETE
+    std::wstring sourcePath;    // the file (or directory) the change acts on
+    long long fileId = 0;       // media_files.id, 0 = unknown
+    long long bytes = 0;
+    std::wstring destDir;       // move / rename target directory
+    std::wstring newName;       // move target file name
+    std::wstring reason;        // quarantine reason, or a short plan note
+    std::wstring groupKey;      // what belonged together (TV show+season, dup hash)
+    std::wstring status;        // pending | done | failed
+    std::wstring detail;        // result path, or why it failed
+    std::wstring stagedAt;
+    std::wstring appliedAt;
+    // The inventory columns the job had decided on for this file (official name,
+    // tvdb id, ...), kept so executing the action later writes exactly what the
+    // plan promised. JSON object, UTF-8 text in the database.
+    std::wstring fieldsJson;
+    // Not stored: set on a proposal the staging pass dropped because the user
+    // excluded that change, so the grid can still show it (struck through).
+    bool excluded = false;
+
+    bool isPending() const { return status == L"pending"; }
+};
+
+// The outcome of executing one staged action (core/PlanActions.h).
+struct PlanActionRunResult {
+    bool ok = false;
+    long long id = 0;
+    std::wstring action;
+    std::wstring sourcePath;
+    std::wstring finalPath;   // where the file ended up
+    std::wstring message;     // human-readable what/why
+
+    explicit operator bool() const { return ok; }
+};
+
 class Database {
 public:
     Database();
@@ -160,12 +200,68 @@ public:
     std::vector<PathRow> allPathRows();
     bool setFilePath(long long id, const std::wstring& path, const std::wstring& root);
     bool deleteFileRow(long long id);
+    // One directory rename, applied to every row stored under it (used when a
+    // staged RENAME_DIR action is executed). Returns the number of rows rewritten.
+    long long rebasePaths(const std::wstring& oldPrefix, const std::wstring& newPrefix);
 
     // actions_log ---------------------------------------------------------------
     bool logAction(const std::wstring& script, const std::wstring& mode,
                    const std::wstring& action, const std::wstring& filePath,
                    const std::wstring& detail, bool success);
     std::vector<ActionRow> recentActions(int limit);
+
+    // plan_actions ---------------------------------------------------------------
+    // Staged proposals. replacePlanActions() writes one job's whole plan in a
+    // single transaction and carries an exclusion forward when the same change
+    // is proposed again, so a decision the user made is not lost by a re-run.
+    bool replacePlanActions(const std::wstring& script,
+                            const std::vector<PlanAction>& actions,
+                            std::wstring* errorOut = nullptr);
+    std::vector<PlanAction> planActions(const std::wstring& script = std::wstring(),
+                                        const std::wstring& statusFilter = std::wstring());
+    // (script, action, source_path) is the key an exclusion is remembered under.
+    // "action \x1f source_path" for every row of plan_exclusions: the changes the
+    // user has withdrawn, which a planning pass must not stage again.
+    std::vector<std::wstring> planExclusionKeys();
+    long long planActionCount(const std::wstring& statusFilter = std::wstring());
+    // Aggregate rows for the tab summary strip and the dashboard:
+    // script, action, status, count, total bytes.
+    struct PlanTally {
+        std::wstring script, action, status;
+        long long count = 0, bytes = 0;
+    };
+    std::vector<PlanTally> planTallies();
+    std::vector<std::pair<std::wstring, long long>> planDestinations(
+        const std::wstring& script = std::wstring());
+    bool setPlanActionStatus(long long id, const std::wstring& status,
+                             const std::wstring& detail = std::wstring());
+    bool setPlanActionDetail(long long id, const std::wstring& detail);
+    // A released action has done its job: the row goes away, and the file's new
+    // place is recorded in actions_log instead. Failures stay so they can be
+    // retried or excluded.
+    bool deletePlanAction(long long id);
+    // Withdraws a proposal in every job's plan at once (the exclusion itself is
+    // keyed by action + path, not by script). Returns the rows removed.
+    long long deletePlanActionByKey(const std::wstring& action,
+                                    const std::wstring& sourcePath);
+    // Throws a proposal away. Empty script / status mean "any": clearPlanActions(
+    // L"", L"pending") discards every waiting action without touching the
+    // changes already released or the exclusions you set.
+    long long clearPlanActions(const std::wstring& script, const std::wstring& status);
+    bool planActionById(long long id, PlanAction& out);
+    // One action executed on its own ("release this one"). -1 = no such row.
+    long long findPlanActionByPath(const std::wstring& script,
+                                   const std::wstring& sourcePath);
+
+    // plan_exclusions -------------------------------------------------------------
+    // Durable "do not propose this again" records, keyed by action + source path
+    // and held outside plan_actions so they outlive the plan they came from.
+    bool addPlanExclusion(const std::wstring& action, const std::wstring& sourcePath,
+                          const std::wstring& script, const std::wstring& note);
+    bool clearPlanExclusion(const std::wstring& action, const std::wstring& sourcePath);
+    void clearPlanExclusions();
+    std::vector<std::tuple<std::wstring, std::wstring, std::wstring, std::wstring>>
+        planExclusions();  // action, source_path, script, created_at
 
     // llm_cache ------------------------------------------------------------------
     bool llmCacheGet(const std::wstring& filename, std::wstring& jsonOut); // true = hit

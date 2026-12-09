@@ -19,6 +19,41 @@ disk; it still writes plan reports and logs. In `APPLY` each file-level
 change is recorded in `actions_log` and the database is updated.
 Cancellation stops at the next file boundary.
 
+## Review before applying (0.8)
+
+An `APPLY` run of a planning job - `cleanup`, `duplicates`, `tv`, `movies`,
+`quarantine` - no longer changes the library. It writes its plan report, then
+**stages** one row per proposed change in `plan_actions`: `script`, `action`
+(`MOVE` / `QUARANTINE` / `RENAME_DIR`), `source_path`, `dest_dir`, `new_name`,
+`bytes`, `reason`, `group_key`, `status` (`pending` / `done` / `failed`),
+`detail`, and `fields_json` - the `media_files` columns that change decided, so
+the row can be written back the same way the job used to write it. A dry run
+plans and stages nothing.
+
+Nothing is on disk until a staged action is **released**:
+
+- one row at a time from the GUI (**Release Selected**), or everything waiting
+  from the Dashboard (**Apply All**) or `--cli apply-plan`;
+- releases run in `plan_actions.id` order, so a season-directory rename happens
+  before the moves that follow it, and later moves read the rebased inventory row
+  (`rebasePaths` rewrites `file_path` and `drive_root` under the new prefix);
+- a released row is deleted from `plan_actions` and its outcome goes to
+  `actions_log`; a failed one stays, with `detail` explaining why;
+- a staged `DELETE_FILE` is never released from a plan - a delete has to be
+  confirmed on the Apply Decisions tab;
+- releasing in `DRY_RUN` is refused, both per row and for the whole plan.
+
+A row can be **excluded** instead, from the GUI (its check box, or **Exclude
+Selected**) or `--cli exclude`. The exclusion is stored in `plan_exclusions`,
+keyed by `(action, source_path)` and independent of the job that proposed it, so
+it is durable: the change is dropped from every job's plan now, and no later run
+proposes it again until `--cli restore` (or clearing the check box) removes it.
+
+`review_planned_changes` (Settings > Advanced **Review plan before applying**,
+configuration §2) is the escape hatch: switched off, a job releases the plan it
+just staged, which is the behaviour before 0.8. A dry run still writes nothing,
+and a staged delete is still refused.
+
 ## scan (inventory)
 
 0. Before any root is crawled, the roots are canonicalized and the stored rows are

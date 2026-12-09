@@ -2,6 +2,7 @@
 
 #include "core/FileOps.h"
 #include "core/PathSafety.h"
+#include "core/PlanActions.h"
 
 #include <algorithm>
 #include <map>
@@ -560,26 +561,37 @@ JobOutcome jobQuarantine(JobContext& ctx) {
         return { true, ctx.summary };
     }
 
-    int moved = 0, failed = 0;
+    std::vector<PlanAction> staged;
+    staged.reserve(targets.size());
     for (const auto& c : targets) {
         if (ctx.cancelRequested()) break;
-        const auto result = moveToQuarantine(db, log, script, ctx.mode, c.filePath,
-                                             c.mediaType, c.quarantineReason, cfg, c.id);
-        if (result.ok) {
-            ++moved;
-            // The row has left the review queue by definition.
-            db.updateFile(c.id, { { "review_reason", SqlValue::null() } });
-        } else {
-            ++failed;
-            db.updateFile(c.id, { { "status", SqlValue::of(std::wstring(status::FAILED)) } });
-        }
-        ctx.report(-1.0, L"Quarantined " + std::to_wstring(moved));
+        PlanAction a;
+        a.action = planaction::QUARANTINE;
+        a.sourcePath = c.filePath;
+        a.fileId = c.id;
+        a.bytes = c.fileSize;
+        a.reason = c.quarantineReason;
+        a.groupKey = c.category;
+        // The row leaves the review queue with the file.
+        a.fieldsJson = planFieldsJson({ { "review_reason", SqlValue::null() } });
+        staged.push_back(std::move(a));
     }
-    removeEmptyDirs(cfg, log);
+    std::wstring err;
+    std::vector<PlanAction> suppressed;
+    if (!stagePlanActions(db, script, staged, &suppressed, &err)) {
+        log.error(L"[PLAN] Could not stage the quarantine plan: " + err);
+        return { false, L"Could not stage the plan: " + err };
+    }
+    const int kept = static_cast<int>(staged.size() - suppressed.size());
+    ctx.stats.emplace_back(L"staged", static_cast<long long>(kept));
+    if (!suppressed.empty())
+        log.info(L"[PLAN] " + std::to_wstring(suppressed.size()) +
+                 L" change(s) skipped because you excluded them.");
 
-    ctx.summary = L"Applied: " + std::to_wstring(moved) + L" quarantined, " +
-                  std::to_wstring(failed) + L" failed, " +
+    ctx.summary = L"Planned: " + std::to_wstring(kept) +
+                  L" file(s) staged for review, nothing moved yet; " +
                   std::to_wstring(rescued) + L" rescued by re-probe.";
+    releasePlanWithoutReview(ctx, script);
     log.info(ctx.summary);
     return { true, ctx.summary };
 }

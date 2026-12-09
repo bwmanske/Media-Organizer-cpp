@@ -14,6 +14,8 @@
   "dry_run": true,
   "remove_empty_source_dirs": true,
   "organize_partial_seasons": false,
+  "review_planned_changes": true,
+  "_review_planned_changes_comment": "An apply run stages the changes a job wants to make instead of making them: the Cleanup / Duplicates / TV / Movies / Quarantine tabs list them, a row can be excluded for good, and only a release (one row, or Apply All) touches the library. Set false to let an apply run make its changes at once, as before 0.8. The CLI says --no-review for one invocation.",
 
   "use_llm_fallback": true,
   "llm_base_url": "https://openrouter.ai/api/v1",

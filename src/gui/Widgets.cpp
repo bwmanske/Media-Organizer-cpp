@@ -196,16 +196,30 @@ void Grid::draw(gp::Graphics& g, POINT mouse, const gp::Font& font,
             gp::Pen pen(Theme::kBorder);
             g.DrawRectangle(&pen, cb);
             if (checked[i]) {
-                gp::SolidBrush fill(Theme::kAccent);
+                // A checked box means "this change is withdrawn" on the plan tabs,
+                // so it is drawn in the muted colour rather than the accent.
+                gp::SolidBrush fill(dimmed[i] ? Theme::kTextDim : Theme::kAccent);
                 g.FillRectangle(&fill, gp::Rect(cb.X + 3, cb.Y + 3, cb.Width - 6, cb.Height - 6));
             }
         }
+        const bool dimRow = i < (int)dimmed.size() && dimmed[i];
+        gp::Color cellColor = dimRow ? Theme::kDisabledText : Theme::kText;
         int cx = rc.X + (showCheck ? 24 : 0);
+        const int textLeft = cx;
         for (size_t c = 0; c < columns.size() && c < rows[i].size(); ++c) {
             const gp::Rect cr(cx, y, columns[c].width, Theme::kRowHeight);
             drawText(g, cr, fitText(g, rows[i][c], font, (float)columns[c].width - 8), font,
-                     Theme::kText);
+                     cellColor);
             cx += columns[c].width;
+        }
+        if (dimRow && !rows[i].empty()) {
+            // Struck through: the row is still shown, but it is visibly out.
+            const int strikeW = cx - textLeft - 4;
+            if (strikeW > 0) {
+                gp::Pen strike(Theme::kDanger);
+                g.DrawLine(&strike, textLeft, y + Theme::kRowHeight / 2,
+                           textLeft + strikeW, y + Theme::kRowHeight / 2);
+            }
         }
     }
 

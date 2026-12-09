@@ -57,6 +57,7 @@ front ends share behavior exactly.
 | `PathSafety` | illegal-character sanitizing, template rendering, length shortening, long-path (`\\?\`) prefixing |
 | `PathIdentity` | one canonical spelling per library path: host lower-cased, DNS suffix dropped, address resolved to a name, mapped letter expanded to its share, duplicate roots dropped, stored rows re-keyed (see *One spelling per library* below) |
 | `FileOps` | safe move/copy with collision suffixes, quarantine, empty-dir removal |
+| `PlanActions` | the review step: stage a job's proposed changes in `plan_actions`, withdraw them (`plan_exclusions`), release one or all - the only path from a plan to the file system |
 | `Reports` | per-run CSV + JSON plan reports under `data/reports/` |
 | `Jobs` | the seven jobs ported from Python, and their plan tables |
 | `Quarantine` | the eighth job (no Python counterpart): selects unusable/ambiguous inventory rows, re-probes them, applies the share cap, moves them aside |
@@ -215,6 +216,66 @@ the language rule on: 1,307 candidates, 1,217 of them language rows
 instead takes the language rows to 1,454, of which the no-dialogue exemption
 rescues 9 (10 `zxx` rows and 36 silent-era rows, most of which the rule was
 not flagging anyway).
+
+### The review step: staging, exclusions, release
+
+Before 0.8 an apply run did the work inside the job: `cleanup_unnecessary`
+quarantined, `organize_tv` moved, and the only brake was `dry_run`. Reviewing
+that much movement after the fact is not reviewing. Now a planning job stops one
+step earlier - it writes its report, then **stages** its changes as rows in
+`plan_actions` (one per change, `MOVE` / `QUARANTINE` / `RENAME_DIR` /
+`DELETE_FILE`), and nothing is touched until a release is asked for.
+
+`core/PlanActions.{h,cpp}` is the whole engine, and the GUI and the CLI are thin
+wrappers over it:
+
+- `stagePlanActions(db, script, actions, &suppressed, &err)` replaces that job's
+  plan. Two things survive the replace: a row already `done` for the same
+  `(action, source_path)` stays `done` (a released change is not put back on the
+  waiting list), and a row that matches an exclusion is not staged at all.
+  `stageJobActions` in `Jobs.cpp` wraps it with the log line that says how much
+  was staged and how much was suppressed.
+- `executePlanAction(...)` releases one action, by id, by `(script, source_path)`
+  or given a `PlanAction`. It re-runs the same file operations the job used to do
+  (`safeMove`, `moveToQuarantine`, `renameDirectory`), then writes the row back
+  with the columns the change decided. Those came across as `fields_json`, a JSON
+  object of `media_files` column → value, and are applied through an allow-list
+  (`kWritableColumns`) - a staged plan cannot write arbitrary columns. After a
+  move or quarantine the row's `drive_root` follows the configured root it landed
+  under (`planRootForDestination`), which is what the scan would have recorded and
+  what the Inventory tab groups by.
+- `applyStagedPlan(ctx, scriptFilter)` walks the waiting rows in `id` order, which
+  is the order the job staged them in: the TV job stages the season-directory
+  rename before the moves inside it, so the rename rebases the inventory
+  (`rebasePaths` rewrites `file_path` **and** `drive_root` under the new prefix)
+  and the following moves find their file at the new path. The GUI calls it
+  through `runJob(L"apply_plan", ...)`, so a release runs on the worker thread
+  like any other job.
+- `excludePlanAction` / `restorePlanAction` keep `plan_exclusions`. The key is
+  `(action, source_path)` with no script, so withdrawing a change drops it from
+  **every** job's plan (that is what `deletePlanActionByKey` is for) and no later
+  run proposes it again.
+
+Three refusals are enforced in the core, not in the GUI, so the CLI cannot talk
+its way past them: releasing anything in `DRY_RUN` is refused; a `DELETE_FILE`
+staged in a plan is never released (deletions still need the Apply Decisions
+tab's confirmation); and an unknown action is refused rather than ignored. A
+release that succeeds deletes its row - the outcome lives in `actions_log`; a
+failure leaves the row with `status=failed` and the reason in `detail` so it is
+still visible.
+
+`review_planned_changes` (Settings > Advanced) is the escape hatch: with it off,
+`releasePlanWithoutReview` makes a job release the plan it just staged, which is
+the pre-0.8 behaviour. It is one call at the end of each of the five planning
+jobs, so there is only ever one path from a plan to the file system.
+
+The GUI shows the plan instead of the job's last report on those five tabs, one
+row per change (action / file / to / why) with a check box meaning *withdrawn*,
+and a summary band above the grid: counts, one chip per action kind, and a bar of
+the waiting bytes per destination root. `Theme::kPlanSummaryHeight` (92 px) is
+carved out of the client area in `layoutWidgets`, and `drawPlanSummary` paints
+it. Chip widths are measured with a wide layout box (`MeasureString` against
+`(0,0)` reports the *tightest* box it can squeeze the text into, which wraps).
 
 ### Long-path gotcha
 
@@ -474,7 +535,14 @@ Widgets (`src/gui/Widgets.*`): tab strip, buttons, checkbox,
 grid (fixed header, pixel scrollbar drag, column widths per field name),
 log view (word-wrapped, level colors), progress bar. The log view and
 progress bar persist at the bottom across tabs; each tab keeps its own
-`PlanTable` in `plans_[]` so switching tabs is instant.
+`PlanTable` in `plans_[]` so switching tabs is instant. On the five plan
+tabs (`isPlanTab`) the table is built from `plan_actions` instead:
+`reloadPlanRows` reads every staged action once into `planRows_[]` keyed by
+tab, `buildPlanTable` filters out withdrawn rows unless **Show excluded** is
+on, marks the rest `Grid::dimmed` so they draw struck through, and fills
+`planSummary_[]` for the band above the grid. The check box in a plan row
+is the exclusion, not a selection: clicking it calls `togglePlanExclusion`,
+which excludes or restores that one change and reloads.
 
 The process is not DPI-aware (no manifest), so all coordinates are in
 96-dpi space; consequently fonts use `UnitPixel`, not `UnitPoint`, or

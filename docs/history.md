@@ -1,5 +1,74 @@
 # Version History
 
+## 0.8.0 - 2026-12-09 (a job plans, you review, then it applies)
+
+Until now the only brake on a destructive job was `dry_run`: with it off,
+`--cli tv --apply` or a click on **Organize TV** moved 4,046 files and 7.3 TB in
+one go, and the plan report described the change afterwards. Reading a CSV of
+what already happened is not review. From this release an apply run **stages**
+its changes instead, and nothing touches the library until a change is released.
+
+- **Staged plans.** A planning job in apply mode writes its report as before and
+  then records one row per proposed change in a new `plan_actions` table:
+  `script`, `action` (`MOVE` / `QUARANTINE` / `RENAME_DIR` / `DELETE_FILE`),
+  `source_path`, `dest_dir`, `new_name`, `bytes`, `reason`, `status`
+  (`pending` / `done` / `failed`) and `fields_json` - the `media_files` columns
+  that change decided. DRY_RUN plans and stages nothing. Five jobs stage:
+  cleanup, duplicates, tv, movies, quarantine.
+- **The plan is the grid.** On the Cleanup, Duplicates, TV, Movies and Quarantine
+  tabs the grid now lists the staged plan instead of the job's last report:
+  **action / file / to / why**, one row per change. A **summary band** above it
+  counts what is waiting ("4046 waiting, 7.3 TB"), puts a chip on each kind of
+  change (`MOVE 4003 (7.3 TB)`, `RENAME_DIR 43`) and draws a bar of the waiting
+  bytes per destination root - on the real library, 5.3 TB staying under
+  `H:\Overflow\Video` (the season renames happen where the files are) and 2.0 TB
+  coming into `H:\MO_Video\TV`.
+- **Release one change, or all of them.** **Release Selected** on a plan tab
+  applies the row under the cursor; **Apply All** on the Dashboard releases every
+  waiting change, and `--cli apply-plan` does the same from the console. Releases
+  run in plan order, so a season directory is renamed before the files inside it
+  move - `rebasePaths` rewrites `file_path` *and* `drive_root` for every row under
+  the new name, and the following moves read the rebased row. A released row is
+  dropped from the plan and its result goes to `actions_log`; a failure stays
+  listed with the reason in its `detail`.
+- **Excluding a change is durable.** The check box on a plan row, **Exclude
+  Selected**, or `--cli exclude` withdraws it: the row is struck through, hidden
+  until **Show excluded** is on, and stored in `plan_exclusions` keyed by
+  `(action, source_path)` - with no script in the key, so withdrawing one change
+  drops it from *every* job's plan immediately and no later run proposes it
+  again. `--cli restore` (or clearing the check box) puts it back. A re-run of
+  cleanup on the scratch library staged 5 changes and reported "2 proposed
+  change(s) were skipped because you excluded them".
+- **Three refusals, enforced in the core.** A dry run refuses every release, one
+  row or the whole plan. A staged `DELETE_FILE` is never released from a plan -
+  deletions still need the Apply Decisions tab's confirmation. And the columns a
+  release writes back are checked against an allow-list, so a stored plan cannot
+  write arbitrary inventory fields.
+- **`review_planned_changes`** (Settings → Advanced **Review plan before
+  applying**, default on) is the escape hatch: switched off, a job releases the
+  plan it just staged - the behaviour before 0.8 - with one call at the end of
+  each job, so there is still only one path from a plan to the file system.
+  `--cli --no-review` for a single run. `--cli plan --clear` throws a waiting plan
+  away, keeping your exclusions.
+- **Measuring it on the real library** (67,588 rows): `--cli cleanup --apply`
+  staged 3 junk quarantines; `--cli tv --apply` took 6.3 min and staged 4,046
+  actions - 4,003 moves and 43 season-directory renames - with nothing changed on
+  disk, and the TV tab showed the whole plan with its destination bar. The
+  scratch-workspace walk (`MEDIAORGANIZER_HOME` pointing at a temp home) ran
+  scan → `cleanup --apply` → `plan` → `exclude` → `cleanup --apply` →
+  `apply-plan --script=cleanup` → `plan` → `restore`, and the files moved only at
+  the `apply-plan` step.
+- **Bug fix along the way:** a `config.json` saved with a UTF-8 byte-order mark
+  (Notepad, `Set-Content -Encoding UTF8`) parsed as garbage, which meant an empty
+  config - no drives, no paths - with no explanation. The mark is skipped now, and
+  when a config still cannot be parsed the GUI logs it and the CLI prints a
+  warning instead of quietly running on defaults.
+- **Tests:** 1,035 → **1,175 checks, 0 failures**. New `tests/test_plan.cpp`
+  covers staging and suppression, one job's plan surviving another's, releasing a
+  move / quarantine / rename-then-move, the refusals, `done` carry-over and
+  failed rows, a withdrawal clearing every plan, `clearPlanActions`, and the
+  review switch; the quarantine job's end-to-end cases now stage and then release.
+
 ## 0.7.0 - 2026-12-09 (the program's own files move to the user profile)
 
 Every release so far kept `config.json`, `config_local.json` and the `data\`

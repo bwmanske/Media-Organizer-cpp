@@ -4,6 +4,7 @@
 #include "core/LlmClient.h"
 #include "core/NameParse.h"
 #include "core/PathSafety.h"
+#include "core/PlanActions.h"
 #include "core/TmdbClient.h"
 #include "core/TextMatch.h"
 #include "core/TvdbClient.h"
@@ -24,6 +25,38 @@ namespace mo {
 namespace fs = std::filesystem;
 
 using nlohmann::json;
+
+// What a job does with the changes it just proposed. A dry run leaves them in the
+// report only; an apply run stages them in the database so they can be reviewed,
+// excluded row by row, and released one at a time or all at once (nothing on disk
+// changes here). Returns how many proposals were staged.
+static int stageJobActions(JobContext& ctx, const std::wstring& script,
+                           const std::vector<PlanAction>& actions) {
+    if (ctx.mode == runmode::DRY_RUN) return 0;
+    std::vector<PlanAction> suppressed;
+    std::wstring err;
+    if (!stagePlanActions(*ctx.db, script, actions, &suppressed, &err)) {
+        ctx.log->error(L"[PLAN] Could not stage the plan: " + err);
+        return 0;
+    }
+    ctx.log->info(L"[PLAN] Staged " + std::to_wstring(actions.size() - suppressed.size()) +
+                  L" action(s) in " + script + L"; nothing has been changed on disk yet.");
+    if (!suppressed.empty())
+        ctx.log->info(L"[PLAN] " + std::to_wstring(suppressed.size()) +
+                      L" proposed change(s) were skipped because you excluded them.");
+    return static_cast<int>(actions.size() - suppressed.size());
+}
+
+// "Review before applying" (Settings > Advanced) switched off: the job releases the
+// plan it just staged, which is how an apply run behaved before 0.8. Only an apply
+// run gets here - a dry run still writes nothing - and a staged delete is still
+// refused, because a delete has to be confirmed on the Apply Decisions tab.
+void releasePlanWithoutReview(JobContext& ctx, const std::wstring& script) {
+    if (ctx.mode != runmode::APPLY || ctx.cfg.reviewPlannedChanges) return;
+    ctx.log->info(L"[PLAN] Review before applying is switched off: releasing what " +
+                  script + L" just staged.");
+    applyStagedPlan(ctx, script);   // the release outcome becomes the job's summary
+}
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -483,24 +516,23 @@ JobOutcome jobCleanupJunk(JobContext& ctx) {
     log.info(L"              " + jsonPath);
 
     if (ctx.mode == runmode::APPLY) {
-        int applied = 0, failed = 0;
+        std::vector<PlanAction> staged;
         for (const auto& hit : hits) {
-            if (ctx.cancelRequested()) break;
             auto rows = db.getFiles("file_path = ?", { SqlValue::of(hit.path) });
-            std::optional<long long> id = rows.empty()
-                                              ? std::nullopt : std::optional<long long>(rows[0].id);
-            auto result = moveToQuarantine(db, log, L"cleanup_unnecessary", ctx.mode,
-                                           hit.path, hit.mediaType, hit.qReason, cfg, id);
-            if (result.ok) ++applied;
-            else {
-                ++failed;
-                if (id) db.updateFile(*id, { { "status", SqlValue::of(std::wstring(status::FAILED)) } });
-            }
-            ctx.report(-1.0, L"Quarantined " + std::to_wstring(applied));
+            PlanAction a;
+            a.action = planaction::QUARANTINE;
+            a.sourcePath = hit.path;
+            a.fileId = rows.empty() ? 0 : rows[0].id;
+            a.bytes = fileSizeOf(hit.path).value_or(0);
+            a.reason = hit.qReason;
+            a.groupKey = hit.mediaType;
+            staged.push_back(std::move(a));
         }
-        removeEmptyDirs(cfg, log);
-        ctx.summary = L"Applied: " + std::to_wstring(applied) + L" quarantined, " +
-                      std::to_wstring(failed) + L" failed.";
+        const int kept = stageJobActions(ctx, L"cleanup_unnecessary", staged);
+        ctx.summary = L"Planned: " + std::to_wstring(kept) +
+                      L" junk file(s) staged for review - nothing has been moved yet."
+                      L" Excluded changes were not staged.";
+        releasePlanWithoutReview(ctx, L"cleanup_unnecessary");
     } else {
         ctx.summary = L"DRY RUN: " + std::to_wstring(hits.size()) +
                       L" junk file(s) found, nothing was moved.";
@@ -644,26 +676,29 @@ JobOutcome jobFindDuplicates(JobContext& ctx) {
     }
 
     if (ctx.mode == runmode::APPLY) {
-        int applied = 0, failed = 0;
+        std::vector<PlanAction> staged;
         for (const auto& g : groups) {
-            if (ctx.cancelRequested()) break;
             auto sorted = g.files;
             std::sort(sorted.begin(), sorted.end(), dupRankLess);
             for (size_t i = 1; i < sorted.size(); ++i) {
                 const MediaFile& loser = sorted[i];
-                auto result = moveToQuarantine(db, log, L"find_duplicates", ctx.mode,
-                                               loser.filePath, loser.mediaType,
-                                               L"Duplicate", cfg, loser.id);
-                if (result.ok) ++applied;
-                else {
-                    ++failed;
-                    db.updateFile(loser.id, { { "status", SqlValue::of(std::wstring(status::FAILED)) } });
-                }
+                PlanAction a;
+                a.action = planaction::QUARANTINE;
+                a.sourcePath = loser.filePath;
+                a.fileId = loser.id;
+                a.bytes = loser.fileSize;
+                a.reason = L"Duplicate";
+                a.groupKey = g.kind + L" " + g.key;
+                a.fieldsJson = planFieldsJson({
+                    { "quarantine_reason", SqlValue::of(std::wstring(L"Duplicate")) } });
+                staged.push_back(std::move(a));
             }
         }
-        removeEmptyDirs(cfg, log);
-        ctx.summary = L"Applied: " + std::to_wstring(applied) + L" quarantined, " +
-                      std::to_wstring(failed) + L" failed.";
+        const int kept = stageJobActions(ctx, L"find_duplicates", staged);
+        ctx.summary = L"Planned: " + std::to_wstring(kept) +
+                      L" duplicate copy(ies) staged for review - nothing has been moved"
+                      L" yet. Excluded copies were not staged.";
+        releasePlanWithoutReview(ctx, L"find_duplicates");
     } else {
         ctx.summary = L"DRY RUN: " + std::to_wstring(quarantineCount) +
                       L" duplicate copy(ies) would be quarantined.";
@@ -858,6 +893,7 @@ JobOutcome jobOrganizeTv(JobContext& ctx) {
     ctx.plan.columns = { L"show", L"year", L"season", L"status", L"have",
                          L"expected", L"missing_episodes", L"files" };
     int moves = 0;
+    std::vector<PlanAction> staged;
     for (auto& [key, files] : groups) {
         if (ctx.cancelRequested()) return { false, L"TV organize cancelled" };
         const auto& info = groupInfo[key];
@@ -949,12 +985,17 @@ JobOutcome jobOrganizeTv(JobContext& ctx) {
         if (targetDir.empty())
             targetDir = joinPath(cfg.tvDestinationRoot, correctName);
 
-        // In apply mode, perform the in-place directory rename first.
+        // In apply mode the in-place directory rename becomes a staged action:
+        // it is recorded before this season's moves so releasing the plan keeps
+        // the order, and the moves' inventory rows follow the new name.
         if (ctx.mode == runmode::APPLY && !isDirectory(targetDir) && renameDir) {
-            if (renameDirectory(oldDir, targetDir, cfg))
-                log.info(L"[APPLY] Renamed directory: " + oldDir + L" -> " + targetDir);
-            else
-                log.error(L"[APPLY] Directory rename failed: " + oldDir + L" -> " + targetDir);
+            PlanAction a;
+            a.action = planaction::RENAME_DIR;
+            a.sourcePath = oldDir;
+            a.destDir = targetDir;
+            a.groupKey = show + L" S" + std::to_wstring(season);
+            a.reason = L"season directory name";
+            staged.push_back(std::move(a));
         }
 
         for (const auto* f : files) {
@@ -986,22 +1027,22 @@ JobOutcome jobOrganizeTv(JobContext& ctx) {
                                       f->filePath + L" -> " + dst });
             if (!already) {
                 ++moves;
-                if (ctx.mode == runmode::APPLY) {
-                    auto result = safeMove(db, log, script, ctx.mode, f->filePath,
-                                           targetDir, newName, cfg, f->id);
-                    if (result.ok) {
-                        db.updateFile(f->id, {
-                            { "status", SqlValue::of(std::wstring(status::MOVED)) },
-                            { "file_path", SqlValue::of(result.finalPath) },
-                            { "target_path", SqlValue::of(result.finalPath) },
-                            { "official_name", SqlValue::of(show) },
-                            { "official_year", SqlValue::of(year) },
-                            { "episode_name", SqlValue::fromStr(epName) },
-                            { "tvdb_id", SqlValue::of(info->tvdbId) } });
-                    } else {
-                        db.updateFile(f->id, { { "status", SqlValue::of(std::wstring(status::FAILED)) } });
-                    }
-                }
+                PlanAction a;
+                a.action = planaction::MOVE;
+                a.sourcePath = f->filePath;
+                a.fileId = f->id;
+                a.bytes = f->fileSize;
+                a.destDir = targetDir;
+                a.newName = newName;
+                a.groupKey = show + L" S" + std::to_wstring(season);
+                a.reason = L"TV organize";
+                a.fieldsJson = planFieldsJson({
+                    { "status", SqlValue::of(std::wstring(status::MOVED)) },
+                    { "official_name", SqlValue::of(show) },
+                    { "official_year", SqlValue::of(year) },
+                    { "episode_name", SqlValue::fromStr(epName) },
+                    { "tvdb_id", SqlValue::of(info->tvdbId) } });
+                staged.push_back(std::move(a));
             } else {
                 db.updateFile(f->id, {
                     { "status", SqlValue::of(std::wstring(status::MOVED)) },
@@ -1024,8 +1065,10 @@ JobOutcome jobOrganizeTv(JobContext& ctx) {
     if (ctx.mode == runmode::DRY_RUN)
         ctx.summary = L"DRY RUN: " + std::to_wstring(moves) + L" move(s) planned, nothing was moved.";
     else {
-        ctx.summary = L"Applied: " + std::to_wstring(moves) + L" move(s) executed.";
-        removeEmptyDirs(cfg, log);
+        const int kept = stageJobActions(ctx, script, staged);
+        ctx.summary = L"Planned: " + std::to_wstring(kept) + L" move(s) staged for review;"
+                      L" nothing has been moved yet.";
+        releasePlanWithoutReview(ctx, script);
     }
     log.info(ctx.summary);
     return { true, ctx.summary };
@@ -1138,6 +1181,7 @@ JobOutcome jobOrganizeMovies(JobContext& ctx) {
 
     ctx.plan.columns = { L"title", L"year", L"status", L"files" };
     int moves = 0, quarantined = 0;
+    std::vector<PlanAction> staged;
     for (auto& [key, files] : groups) {
         if (ctx.cancelRequested()) return { false, L"Movie organize cancelled" };
         const std::wstring& title = key.first;
@@ -1154,10 +1198,17 @@ JobOutcome jobOrganizeMovies(JobContext& ctx) {
                                       extra->filePath + L" -> quarantine (Duplicate)" });
             log.info(L"[PLAN] Duplicate copy: " + extra->filePath);
             if (ctx.mode == runmode::APPLY) {
-                auto result = moveToQuarantine(db, log, script, ctx.mode, extra->filePath,
-                                               L"MOVIE", L"Duplicate", cfg, extra->id);
-                if (result.ok) ++quarantined;
-                else db.updateFile(extra->id, { { "status", SqlValue::of(std::wstring(status::FAILED)) } });
+                PlanAction a;
+                a.action = planaction::QUARANTINE;
+                a.sourcePath = extra->filePath;
+                a.fileId = extra->id;
+                a.bytes = extra->fileSize;
+                a.reason = L"Duplicate";
+                a.groupKey = title + L" (" + std::to_wstring(year) + L")";
+                a.fieldsJson = planFieldsJson({
+                    { "quarantine_reason", SqlValue::of(std::wstring(L"Duplicate")) } });
+                staged.push_back(std::move(a));
+                ++quarantined;
             }
         }
 
@@ -1177,19 +1228,21 @@ JobOutcome jobOrganizeMovies(JobContext& ctx) {
         if (!already) {
             ++moves;
             if (ctx.mode == runmode::APPLY) {
-                auto result = safeMove(db, log, script, ctx.mode, keeper->filePath,
-                                       targetDir, newName, cfg, keeper->id);
-                if (result.ok) {
-                    db.updateFile(keeper->id, {
-                        { "status", SqlValue::of(std::wstring(status::MOVED)) },
-                        { "file_path", SqlValue::of(result.finalPath) },
-                        { "target_path", SqlValue::of(result.finalPath) },
-                        { "official_name", SqlValue::of(title) },
-                        { "official_year", SqlValue::of(year) },
-                        { "tmdb_id", SqlValue::of(groupInfo[key]->tmdbId) } });
-                } else {
-                    db.updateFile(keeper->id, { { "status", SqlValue::of(std::wstring(status::FAILED)) } });
-                }
+                PlanAction a;
+                a.action = planaction::MOVE;
+                a.sourcePath = keeper->filePath;
+                a.fileId = keeper->id;
+                a.bytes = keeper->fileSize;
+                a.destDir = targetDir;
+                a.newName = newName;
+                a.groupKey = title + L" (" + std::to_wstring(year) + L")";
+                a.reason = L"Movie organize";
+                a.fieldsJson = planFieldsJson({
+                    { "status", SqlValue::of(std::wstring(status::MOVED)) },
+                    { "official_name", SqlValue::of(title) },
+                    { "official_year", SqlValue::of(year) },
+                    { "tmdb_id", SqlValue::of(groupInfo[key]->tmdbId) } });
+                staged.push_back(std::move(a));
             }
         } else {
             db.updateFile(keeper->id, {
@@ -1211,9 +1264,12 @@ JobOutcome jobOrganizeMovies(JobContext& ctx) {
     if (ctx.mode == runmode::DRY_RUN)
         ctx.summary = L"DRY RUN: " + std::to_wstring(moves) + L" move(s) planned.";
     else {
-        ctx.summary = L"Applied: " + std::to_wstring(moves) + L" move(s), " +
-                      std::to_wstring(quarantined) + L" duplicate(s) quarantined.";
-        removeEmptyDirs(cfg, log);
+        const int kept = stageJobActions(ctx, script, staged);
+        ctx.summary = L"Planned: " + std::to_wstring(kept) + L" action(s) staged for"
+                      L" review (" + std::to_wstring(moves) + L" move(s), " +
+                      std::to_wstring(quarantined) + L" duplicate(s)); nothing has been"
+                      L" moved yet.";
+        releasePlanWithoutReview(ctx, script);
     }
     log.info(ctx.summary);
     return { true, ctx.summary };
@@ -1460,6 +1516,13 @@ JobOutcome jobApplyDecisions(JobContext& ctx) {
     ctx.summary = std::to_wstring(applied) + L" applied, " + std::to_wstring(skipped) +
                   L" skipped, " + std::to_wstring(failed) + L" failed.";
     return { true, ctx.summary };
+}
+
+// ---------------------------------------------------------------------------
+// Apply plan (0.8): release the staged actions, all at once
+// ---------------------------------------------------------------------------
+JobOutcome jobApplyPlan(JobContext& ctx, const std::wstring& scriptFilter) {
+    return applyStagedPlan(ctx, scriptFilter);
 }
 
 } // namespace mo

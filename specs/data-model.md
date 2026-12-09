@@ -76,6 +76,41 @@ where `script` is the job name, `mode` is `DRY_RUN`/`APPLY`, `action` is
 source→target or reason. DRY_RUN actions are logged too, with
 `success=1`, so plans are diffable across runs.
 
+## `plan_actions` (staged proposals, 0.8)
+
+One row per proposed file-system change, written by a planning job in apply mode
+and executed only when it is released (workflows §Review before applying):
+
+| Column | Notes |
+|---|---|
+| `id` | INTEGER PK AUTOINCREMENT; release order follows it, so a season rename precedes the moves that depend on it |
+| `script` | the job that proposed it (`cleanup_unnecessary`, `find_duplicates`, `organize_tv`, `organize_movies`, `quarantine_low_quality`, `apply_decisions`) |
+| `action` | `MOVE` \| `QUARANTINE` \| `RENAME_DIR` \| `DELETE_FILE` |
+| `source_path` | the file or directory the change acts on |
+| `file_id` | `media_files.id`, 0 when the change has no inventory row |
+| `bytes` | size of that file, for the summary counts |
+| `dest_dir`, `new_name` | where it goes (`RENAME_DIR` stores the directory's new full path in `dest_dir`) |
+| `reason`, `group_key` | why, plus a job-specific key (quarantine reason folder, duplicate group) |
+| `status` | `pending` \| `done` \| `failed` |
+| `detail` | what went wrong, for a failed row |
+| `staged_at`, `applied_at` | ISO-8601 local |
+| `fields_json` | JSON object of `media_files` column → value that this change decided (e.g. `{"official_name": …, "season": 1}`), written back through an allow-list when the row is released |
+
+`replacePlanActions(script, …)` rewrites one job's plan: the rows for that script
+are dropped and the new ones inserted, except that a row already `done` for the
+same `(action, source_path)` stays `done` - a released change is not put back on
+the waiting list - and a row matching an exclusion is dropped. Released rows are
+deleted from `plan_actions` when they succeed; failures keep their row with
+`detail`. Indexes: `(script, status)`, `(source_path)`.
+
+## `plan_exclusions` (durable, 0.8)
+
+`(action, source_path, script, note, created_at)` with
+`PRIMARY KEY (action, source_path)`. The user withdrew this change, so a planning
+pass must not stage it - in any job, which is why the key has no `script`.
+Exclusions outlive every plan: `--cli restore` (or clearing the row's check box)
+is what removes one.
+
 ## Output files (under `data/`)
 
 - `logs/<script>-<YYYY-MM-DD_HH-MM-SS-ffffff>.log` — one per job run;
