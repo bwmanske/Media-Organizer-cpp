@@ -1,5 +1,5 @@
 {
-  "_comment": "Copy this file to config.json next to MediaOrganizer.exe and edit. Secrets (API keys) do NOT belong here: put them in config_local.json or set the TVDB_API_KEY / TVDB_PIN / TMDB_API_KEY / OPENROUTER_API_KEY environment variables (environment wins).",
+  "_comment": "Copy this file to config.json in the program's home folder (%APPDATA%\\MediaOrganizer, or the folder named by MEDIAORGANIZER_HOME) and edit. Secrets (API keys) do NOT belong here: put them in config_local.json beside this file or set the TVDB_API_KEY / TVDB_PIN / TMDB_API_KEY / OPENROUTER_API_KEY environment variables (environment wins).",
 
   "source_drives": ["D:\\Media"],
   "plex_drives": [],
@@ -8,6 +8,8 @@
   "movie_destination_root": "D:\\Movies",
   "quarantine_dir": "D:\\Quarantine",
   "tmp_work_dir": "",
+  "data_dir": "",
+  "_data_dir_comment": "Where the program keeps its own working files: the inventory database, job logs, plan reports, review queue and decisions file. Empty means <home>\\data, i.e. %APPDATA%\\MediaOrganizer\\data. Set it to keep those on another disk or in a backed-up folder; config.json itself always stays in the home. The Settings field 'Data folder (database, logs)' shows the folder in use. The database and job logs are opened at startup, so a change there takes effect at the next start, and nothing is copied for you - move media_inventory.db into the new folder first or the inventory starts empty.",
 
   "dry_run": true,
   "remove_empty_source_dirs": true,

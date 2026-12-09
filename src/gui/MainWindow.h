@@ -36,7 +36,8 @@ private:
         ID_SCAN = 1, ID_CLEANUP, ID_DUPES, ID_TV, ID_MOVIES, ID_REVIEW,
         ID_APPLY, ID_OPEN_DATA, ID_REFRESH, ID_SAVE_SETTINGS, ID_TEST_LLM,
         ID_TEST_TVDB, ID_CANCEL, ID_DRYRUN, ID_REFRESH_ALL, ID_LLMFALLBACK,
-        ID_EDIT_DRIVES, ID_EDIT_PLEX_DRIVES, ID_QUARANTINE, ID_PLEX,
+        ID_EDIT_DRIVES, ID_EDIT_PLEX_DRIVES, ID_BROWSE_DATA,
+        ID_QUARANTINE, ID_PLEX,
         // Settings > Advanced (the "advanced" block of config.json)
         ID_ADV_SPLIT_TITLES, ID_ADV_FOLDER_SERIES, ID_ADV_RAW_FIRST,
         ID_ADV_DUPES_SERIES, ID_ADV_FOLDER_SEASONS, ID_ADV_LOOSE_DIRS, ID_ADV_TV_RETRY, ID_ADV_REMOVE_EMPTY,
@@ -77,6 +78,7 @@ private:
     void loadSettingsForm();
     void saveSettingsForm();
     void openDrivesDialog(int fieldIndex);
+    void browseDataDir();
     void runJob(const wchar_t* script, std::function<JobOutcome(JobContext&)> fn);
     void setJobButtonsEnabled(bool enabled);
     void testIntegration(int id);
@@ -94,12 +96,16 @@ private:
     HBRUSH editBrush_ = nullptr;
     HFONT uiFont_ = nullptr;
 
+    // Resolved once, before the config is ever read: the home folder
+    // (%APPDATA%\MediaOrganizer by default), plus what had to be done to get it.
+    ConfigManager::HomeSetup homeSetup_;
     ConfigManager cfgMgr_;
     Database db_;
     std::unique_ptr<JobRunner> runner_;
 
     // state
     int tab_ = TAB_DASHBOARD;
+    std::wstring dataDir_;    // shown in the status line, from the loaded config
     bool dryRun_ = true;
     bool llmFallback_ = true;
     bool refreshAll_ = false;
@@ -156,10 +162,11 @@ private:
     gp::Rect cancelRect_{0, 0, 0, 0};
 
     // settings form
-    static const int kFieldCount = 19;
+    static const int kFieldCount = 20;
     static const int kFieldSourceDrives = 0;   // the two drive lists each get a
     static const int kFieldPlexDrives = 16;    //   pencil button beside their row
     static const int kFieldNoDialogueTitles = 12; // the no-dialogue title list
+    static const int kFieldDataDir = 19;       // where the database and logs live
     // The five Advanced numbers live in the Advanced columns, not beside their
     // own labels, and stack in this order under the column they belong to.
     static const int kNumFieldCount = 5;
@@ -174,10 +181,13 @@ private:
 
     // Screen row of a field. The Plex drives list is the first thing on the
     // form - it says where the curated library is before anything says where
-    // the uncurated files are - but it was appended to the field list, so its
-    // array index and its row differ.
+    // the uncurated files are - and the data folder comes next, so the two
+    // "where are my files" settings sit together at the top. Both were appended
+    // to the field list, so their array index and their row differ.
     static int fieldRow(int field) {
-        return field == kFieldPlexDrives ? 0 : field + 1;
+        if (field == kFieldPlexDrives) return 0;
+        if (field == kFieldDataDir) return 1;
+        return field + 2;
     }
     HWND edits_[kFieldCount] = {};
     static const wchar_t* const* fieldLabels();

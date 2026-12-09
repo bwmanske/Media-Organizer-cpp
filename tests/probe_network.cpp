@@ -52,7 +52,8 @@ std::wstring keyState(const std::wstring& v) {
 } // namespace
 
 int wmain(int argc, wchar_t** argv) {
-    const std::wstring root = argc > 1 ? argv[1] : exeDir();
+    // Same home the app uses, so the probe reports the key state the app sees.
+    const std::wstring root = argc > 1 ? argv[1] : ConfigManager::defaultHomeDir();
     ConfigManager cm(root);
     Config cfg = cm.load();
     // The probe checks reachability, not the user's checkbox.

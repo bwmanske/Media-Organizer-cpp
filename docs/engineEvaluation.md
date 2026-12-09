@@ -893,6 +893,44 @@ A mapped-letter root is expanded before anything is crawled: with roots
 asked `WNetGetConnectionW` for `Z:\` instead of `Z:` and silently got nothing
 back; the unit test that walks every remote letter on the machine caught it.
 
+## The program's own files, out of the build folder (v0.7.0)
+
+The 67,588-row inventory this evaluation runs against lived in
+`build\Debug\data\media_inventory.db`, beside the exe. That makes a library a
+property of a build directory: a second build in `build\Release` saw an empty
+inventory, and deleting `build\` would have taken the inventory with it. Since
+0.7.0 the home folder is `%APPDATA%\MediaOrganizer`, with the working files under
+its `data\` (or under `data_dir` if that is set).
+
+The move is done by the shipped exe on its first run, and measured:
+
+| step | measurement |
+|---|---|
+| home folder before | did not exist; the exe folder held `config.json`, `config_local.json` and 95 files under `data\` (82 MB database, review queues, 49 logs, 42 reports) |
+| `--cli paths` from `build\Debug` | `Created the data folder: C:\Users\brad\AppData\Roaming\MediaOrganizer`, then `First run: copying the configuration and inventory from …build\Debug …`, `97 file(s) copied` |
+| files after | `config.json` and `config_local.json` byte-identical (SHA-256) to the originals; `media_inventory.db`, `media_inventory.db.broken0`, `review_queue.json`, `review_queue.md` identical too; `data\logs` 49 files, `data\reports` 42 files |
+| database content | 67,588 rows before and after; status `PARSED 66,296`, `NEEDS_REVIEW 1,283`, `SCANNED 9`; six roots unchanged; `integrity_check ok`; a digest over every table (columns + all rows by rowid) is the same value both sides: `8d705a3e6a658699` |
+| second run | copied nothing: the home already has a `config.json` |
+| originals | left exactly as they were, until deleted by hand |
+
+The scratch runs that the 0.6.0 measurements came from now use `MEDIAORGANIZER_HOME`
+instead of a copied exe with its own `config.json`, so a scratch run cannot reach the
+real inventory by accident. `data_dir` was checked separately: with
+`data_dir` pointing at a second folder, `paths`, the scan and the job log all follow
+it while `config.json` stays in the home; a trailing separator is ignored and a blank
+value means `<home>\data`.
+
+Through the real window: the **Data folder (database, logs)** field sits directly
+under `Plex drives (;)` and shows the resolved folder, the status line gained
+`Data: <folder>`, and pressing **Save Settings** stores an empty `data_dir` when the
+field holds the default and the typed path when it does not - both checked by driving
+the window (read the edit with `WM_GETTEXT`, click Save, read `config.json` back).
+
+One consequence worth knowing: two builds of the program now share one database file.
+SQLite's locking is what keeps them apart, and two runs at once against one inventory
+were not measured; opening the same library in two windows at the same time is not
+what the change is for.
+
 ## How to re-run this evaluation
 
 See the "Real-library dry run" section of `docs/tests.md` (process

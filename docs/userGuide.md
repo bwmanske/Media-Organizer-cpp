@@ -15,9 +15,16 @@ instead.
 
 ## Getting started
 
-1. Build (or copy) `MediaOrganizer.exe`. Runtime data lives next to the
-   executable in `data\` (database, logs, reports, review queue).
-2. Copy `config.example.json` to `config.json` **next to the exe** and
+1. Build (or copy) `MediaOrganizer.exe`. Its own files live in the user's
+   application-data folder - `%APPDATA%\MediaOrganizer` - not beside the exe:
+   `config.json`, `config_local.json`, and a `data\` folder with the database,
+   logs, reports and queues. A build in `build\Debug` and one in `build\Release`
+   therefore share one setup and one inventory instead of each keeping its own.
+   If that folder is new and the exe's own folder already has a `config.json`, the
+   configuration and the `data\` tree are copied in - nothing beside the exe is
+   deleted. `MediaOrganizer.exe --cli paths` prints every one of these locations,
+   with the number of rows in the database it finds there.
+2. Copy `config.example.json` to `config.json` **in that folder** and
    edit at least:
    - `source_drives` — folders to crawl
    - `tv_destination_root`, `movie_destination_root`, `quarantine_dir`
@@ -25,7 +32,7 @@ instead.
    `config.json`. Provide them either way, environment variables win:
    - environment: `TVDB_API_KEY`, `TVDB_PIN`, `TMDB_API_KEY`,
      `OPENROUTER_API_KEY`
-   - or `config_local.json` next to the exe (git-ignored)
+   - or `config_local.json` in that same folder (git-ignored)
 4. Make sure `ffprobe.exe` (from ffmpeg) is on `PATH`.
 
 Without a TVDB key the TV job fails with a clear log line; without TMDB
@@ -73,6 +80,43 @@ stores it as anyway:
 `[SCAN] Path not found, skipping: …` warning and the rest of the scan carries on,
 so a sleeping machine costs a few seconds rather than breaking the run.
 
+## The program's own files
+
+Since 0.7.0 the configuration, the inventory database, the logs and the reports
+belong to the user rather than to the build folder. The home folder is
+`%APPDATA%\MediaOrganizer` - on this machine
+`C:\Users\brad\AppData\Roaming\MediaOrganizer` - and it holds:
+
+```
+config.json            settings (what the GUI's Save Settings writes)
+config_local.json      API keys, never written into config.json
+data\media_inventory.db
+data\logs\             one file per job run
+data\reports\          the plan tables (CSV + JSON)
+data\review_queue.json / .md
+data\decisions.json
+```
+
+Three ways to point that somewhere else:
+
+| what | effect |
+|---|---|
+| **Settings > Data folder (database, logs)** | moves `data\` - the database, logs, reports and both queues - to any folder; the config file stays in the home. The field shows the folder in use; typing the default back stores an empty setting so the folder keeps following the home. The database and job logs are opened when the program starts, so a change there takes effect at the next start, and nothing is copied for you: move `media_inventory.db` into the new folder first or the inventory starts empty |
+| `data_dir` in `config.json` | the same thing, by hand |
+| `MEDIAORGANIZER_HOME` environment variable | moves the whole home - config, keys and `data\` - which is how a scratch run gets its own inventory instead of the real one |
+
+`MediaOrganizer.exe --cli paths` answers "where is everything right now", and
+includes the row count of the database it opens, so it is also the quickest way to
+confirm a job will use the inventory you expect. The Dashboard's **Open Data
+Folder** button opens the folder the running program writes to, and the status line
+under the tabs shows it.
+
+On the first run after installing 0.7.0, if the home folder does not exist yet and
+the folder the exe runs from has a `config.json`, that folder's configuration, keys
+and `data\` tree are copied into the home. The log says how many files were copied
+and where the originals are; they are left in place, so the new location can be
+checked before they are deleted.
+
 ## Using the GUI
 
 Start `MediaOrganizer.exe`. The tab strip picks a tab; each tab shows
@@ -92,7 +136,7 @@ global and persists immediately.
 | Apply | executes `data\decisions.json` (your manual decisions file) |
 | Quarantine | **Quarantine Files** moves unusable files (ffprobe cannot read them) and files whose names could not be worked out into `quarantine_dir`; grid lists every candidate with its reason |
 | Plex | **Compare with Plex** scores every title that exists both in the curated Plex library and among the files that are not in it, and says which copy is better; report-only, nothing is moved |
-| Settings | edits `config.json` (paths, extensions, scoring weights, templates); secrets are not shown or saved here |
+| Settings | edits `config.json` (paths, extensions, scoring weights, templates); the four API-key fields are read from the environment or `config_local.json` and saved back only to that file, never to `config.json` |
 
 The **Source drives** and **Plex drives** fields on Settings each have a pencil
 button that opens a drives editor: one folder per line, click a line to load it
@@ -102,6 +146,13 @@ folder from the shell tree, **Move Up / Move Down** set scan order,
 **Remove Entry** deletes the selected line. Duplicates are ignored.
 **OK** rewrites the field (folders joined with `;`), **Cancel** discards;
 press **Save Settings** afterwards to persist.
+
+The **Data folder (database, logs)** field below the drive lists has a `...`
+button instead of a pencil: it opens the same shell folder-tree picker, starting
+at the folder in use, and puts the folder you pick into the field. Nothing is
+stored until **Save Settings**, and the database and job logs are only reopened at
+the next start, so a move needs a restart - and the files themselves are not moved
+for you.
 
 ### Advanced options (Settings tab)
 
@@ -425,6 +476,7 @@ MediaOrganizer.exe --cli review
 MediaOrganizer.exe --cli apply
 MediaOrganizer.exe --cli quarantine
 MediaOrganizer.exe --cli plex       # compare uncurated files with the curated Plex copies
+MediaOrganizer.exe --cli paths      # where the config, database, logs and reports are, and how many rows are in the database
 ```
 
 Options: `--apply` (really move files), `--dry-run` (force plan-only),
@@ -434,7 +486,9 @@ failure, 3 = config/DB problem.
 
 ## Output files
 
-Everything lands under `data\` next to the exe:
+Everything lands in the `data\` folder of the program's home
+(`%APPDATA%\MediaOrganizer\data`, or `data_dir` if that is set - see *The
+program's own files*):
 
 - `media_inventory.db` — SQLite database (safe to delete; rescan rebuilds)
 - `logs\<job>-<timestamp>.log` — one log per job run
@@ -456,6 +510,12 @@ Everything lands under `data\` next to the exe:
 
 - **`TheTVDB login failed`** — key/PIN wrong or missing; keys come from
   env vars or `config_local.json`, not `config.json`.
+- **The inventory looks empty** — the database is part of the home folder
+  (`%APPDATA%\MediaOrganizer\data`), not the folder the exe was built into, so a
+  new build sees the same library. Run `--cli paths`: it names the home, the
+  database and how many rows are in it. A different `MEDIAORGANIZER_HOME` or
+  `data_dir` is a different inventory, and the log line `Database: …` at startup
+  says which one is open.
 - **Nothing found on a drive** — `source_drives` entries must exist;
   trailing backslashes are trimmed automatically.
 - **Very long paths** — the tool auto-prefixes `\\?\` when a path exceeds

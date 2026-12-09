@@ -23,8 +23,13 @@ GDI+; any toolkit (Qt, wxWidgets, SwiftUI, web) can satisfy them.
 - A global **Dry run** checkbox in the toolbar area, persisted to
   `config.json` immediately on change.
 - Settings tab: form for the non-secret config keys (paths, flags,
-  weights, templates, extension/junk lists) with Save; secrets are
-  neither shown nor written (they live in env vars / `config_local.json`).
+  weights, templates, extension/junk lists) with Save. One field, **Data folder
+  (database, logs)**, shows where the inventory, logs, reports and queues go; the
+  status line and the **Open Data Folder** button name the same folder, and a
+  change there is logged as taking effect at the next start (the database and job
+  logs are opened at startup). The four key fields (LLM, TVDB key, TVDB PIN, TMDB)
+  are written only to `config_local.json` - never to `config.json` - and are
+  filled from whatever the environment or that file already provides.
 - Settings tab, **Advanced** block: every behaviour switch is a checkbox
   there, grouped in up to three captioned columns - *Matching & general* (split
   titles, folder series, raw title first, duplicates key, season
@@ -54,7 +59,10 @@ GDI+; any toolkit (Qt, wxWidgets, SwiftUI, web) can satisfy them.
   reorder (Move Up / Move Down), remove; case-insensitive duplicate
   entries are rejected. OK rewrites the `;`-joined field; the edit is
   only persisted when the user presses Save. "Plex drives" sits above
-  "Source drives" in the form.
+  "Source drives" in the form, and below it the "Data folder (database,
+  logs)" field has a `...` button opening the shell folder-tree picker -
+  likewise only the field changes, and Save plus a restart is what moves
+  the working files.
 
 ## Behavior
 

@@ -25,14 +25,19 @@ ctest --test-dir build -C Debug
 ```
 
 The program is `build\Debug\MediaOrganizer.exe`. Everything it creates - the
-SQLite database, logs, reports - lives in a `data\` folder next to the exe, and
-none of it is in git. Deleting `data\media_inventory.db` is safe: the next scan
-rebuilds it.
+SQLite database, logs, reports - lives in its own folder in your user profile,
+`%APPDATA%\MediaOrganizer` (config and keys, plus a `data\` folder), and none of it
+is in git. That is why a rebuild, or a second build in `build\Release`, still sees
+the library you already inventoried. Deleting `data\media_inventory.db` is safe: the
+next scan rebuilds it.
 
 ## 2. Configure once
 
-Copy `config.example.json` to `config.json` **next to the exe** and set the four
-paths that matter:
+Copy `config.example.json` to `config.json` **in `%APPDATA%\MediaOrganizer`** and
+set the four paths that matter. If you already had a `config.json` beside an older
+exe, the first run of this one copies it - and the old `data\` folder - into that
+folder for you, and says so in the log. `MediaOrganizer.exe --cli paths` prints the
+whole map, including how many rows the database it finds holds.
 
 | key | what it is |
 |---|---|
@@ -40,12 +45,23 @@ paths that matter:
 | `tv_destination_root` | where TV shows should end up |
 | `movie_destination_root` | where movies should end up |
 | `quarantine_dir` | where files that will not organize are moved to |
+| `data_dir` | optional: the folder for the database, logs and reports instead of `%APPDATA%\MediaOrganizer\data` |
 
 The same settings are in the GUI's **Settings** tab, under the labels
 `Source drives (;)`, `TV destination root`, `Movies destination root`,
 `Quarantine directory` - semicolons separate several drives, and the pencil
 button next to the drives field lets you tick them from a list instead of
 typing.
+
+The row between Plex drives and source drives, `Data folder (database, logs)`, is
+where the program keeps its own files: the inventory database, the job logs, the
+reports and the queues. It shows the folder in use (`%APPDATA%\MediaOrganizer\data`
+unless you change it); the status line at the bottom and the **Open Data Folder**
+button name the same place, and the `...` button beside the field picks a folder
+from the shell tree instead of making you type it. Change it and the change takes
+effect the next time you start the program, because the database and the log files
+are opened at startup - and nothing is copied for you, so move `media_inventory.db`
+into the new folder first.
 
 A source folder may live on another computer. Write it by machine name -
 `\\Media-PC\Video\Inbox` - rather than by drive letter or IP address: letters
@@ -56,7 +72,7 @@ Canonical share paths** switches that off. See *A drive on another computer* in
 the user guide.
 
 Keys go in environment variables (`TVDB_API_KEY`, `TVDB_PIN`, `TMDB_API_KEY`,
-`OPENROUTER_API_KEY`) or in a git-ignored `config_local.json` beside the exe.
+`OPENROUTER_API_KEY`) or in a git-ignored `config_local.json` in that same folder.
 The GUI deliberately never writes a key into `config.json`.
 
 Then press **Save Settings** if you edited in the GUI.
@@ -107,8 +123,10 @@ the same thing. Reading those reports is the point of the dry run.
 
 ## 5. Where the output goes
 
-Under `data\` next to the exe - the **Open Data Folder** button on the Dashboard
-opens it.
+Under the `data\` folder of the program's home - by default
+`%APPDATA%\MediaOrganizer\data`, or whatever **Settings > Data folder** says. The
+**Open Data Folder** button on the Dashboard opens it, and `--cli paths` prints the
+whole map.
 
 | path | what it is |
 |---|---|
@@ -149,6 +167,7 @@ MediaOrganizer.exe --cli review
 MediaOrganizer.exe --cli quarantine
 MediaOrganizer.exe --cli apply      # executes data\decisions.json
 MediaOrganizer.exe --cli plex       # report only, see below
+MediaOrganizer.exe --cli paths      # where the config, database, logs and reports are
 ```
 
 Options: `--dry-run` forces plan-only for one run, `--apply` overrides a
@@ -176,6 +195,7 @@ the scan had already recorded everything the comparison reads.
 | the window opens when you meant to run a job | `--cli` has to be the first argument |
 | `TheTVDB login failed` | key or PIN missing: environment or `config_local.json`, not `config.json` |
 | a drive is silently empty | the `source_drives` entry must exist; check the spelling |
+| the inventory is empty when it was full yesterday | the database belongs to `%APPDATA%\MediaOrganizer\data`, not the build folder - run `--cli paths` to see which file is open and how many rows it has; a `MEDIAORGANIZER_HOME` or `data_dir` left set points at a different inventory |
 | many files land in the review queue | normal on a first run: fix the names, or add the LLM key, and scan again |
 | a job moved files you did not expect | read the log in `data\logs\` and the report in `data\reports\`, then switch dry run back on |
 

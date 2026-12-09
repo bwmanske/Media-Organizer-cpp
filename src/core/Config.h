@@ -24,7 +24,15 @@ struct Config {
     std::wstring quarantineDir;
     std::wstring tmpWorkDir;
 
-    // --- 1b. Plex library drives (already-curated content) ------------------
+    // --- 1b. Where the program's own files live ------------------------------
+    // The data folder holds the inventory database, logs, reports, the review
+    // queue and the decisions file. Empty means "<home>\data"; set it to keep
+    // those somewhere else (the config file itself always stays in the home).
+    // Exposed in the GUI as "Data folder", and a change there takes effect on the
+    // next run, because the database is opened at startup.
+    std::wstring dataDirSetting;
+
+    // --- 1c. Plex library drives (already-curated content) ------------------
     // Scanned like any other source, but every row found under one of these
     // roots is marked curated in media_files.source_kind, and the Plex
     // comparison treats those rows as the incumbent copy of a title.
@@ -211,7 +219,9 @@ struct Config {
     std::wstring unknownEpisodeName    = L"Unknown Episode";
 
     // --- 0. Derived anchors (set by ConfigManager::finalize) ------------------
-    std::wstring dataDir;         // <root>/data
+    std::wstring homeDir;         // config.json, config_local.json, data/
+    std::wstring configFile;      // <home>/config.json
+    std::wstring dataDir;         // <home>/data, or data_dir when that is set
     std::wstring dbPath;          // <data>/media_inventory.db
     std::wstring logDirectory;    // <data>/logs
     std::wstring reportsDir;      // <data>/reports
@@ -233,10 +243,34 @@ struct Config {
     }
 };
 
-// Loads/saves the configuration files that live next to the executable (CLI
-// and GUI share the same location).
+// Loads/saves the configuration in the program's home folder (CLI and GUI share
+// the same home). The home is %APPDATA%\MediaOrganizer by default, so the
+// inventory, logs and reports belong to the user rather than to whichever build
+// folder the exe happened to be started from; MEDIAORGANIZER_HOME overrides it,
+// which is how a scratch workspace runs against its own copy of everything.
 class ConfigManager {
 public:
+    // The home itself: %APPDATA%\MediaOrganizer, or MEDIAORGANIZER_HOME. Falls
+    // back to the exe directory if the folder cannot be resolved or created.
+    static std::wstring defaultHomeDir();
+
+    // The home to use, made ready: created if missing, and on the first run of a
+    // build that keeps its files beside the exe, that folder's config.json,
+    // config_local.json and data\ tree are copied in (nothing beside the exe is
+    // deleted or changed). `notes` describes what happened, for the log.
+    struct HomeSetup {
+        std::wstring home;
+        std::vector<std::wstring> notes;
+    };
+    static HomeSetup prepareHome();
+
+    // Copies config.json, config_local.json and the data\ tree from one folder to
+    // another and returns the number of files copied - the step the first run
+    // above takes. Nothing is removed from `from`, so the original can be checked
+    // before it is deleted. Returns 0 when `from` holds no config.json.
+    static int copyUserFiles(const std::wstring& from, const std::wstring& to,
+                             std::vector<std::wstring>* notes = nullptr);
+
     // rootDir: directory holding config.json / config_local.json and `data/`.
     explicit ConfigManager(std::wstring rootDir);
 

@@ -59,8 +59,9 @@ Runtime requirement: `ffprobe.exe` (ffmpeg) on `PATH`.
 The full first-run walkthrough, including the GUI, is
 [`docs/quickStart.md`](docs/quickStart.md). The short version:
 
-1. Copy `config.example.json` → `config.json` next to
-   `build\Debug\MediaOrganizer.exe` and edit your paths.
+1. Copy `config.example.json` → `config.json` in
+   `%APPDATA%\MediaOrganizer` (the program creates the folder and copies an older
+   `config.json` and `data\` folder into it on the first run) and edit your paths.
 2. Set API keys as environment variables (`TVDB_API_KEY`, `TVDB_PIN`,
    `TMDB_API_KEY`, `OPENROUTER_API_KEY`) or put them in
    `config_local.json` (git-ignored). All integrations are optional
@@ -77,13 +78,18 @@ MediaOrganizer.exe --cli review
 MediaOrganizer.exe --cli apply      # executes data\decisions.json
 MediaOrganizer.exe --cli quarantine # unusable, unnameable (+ wrong-language, if switched on)
 MediaOrganizer.exe --cli plex       # compare uncurated files with the curated copies (report only)
+MediaOrganizer.exe --cli paths      # where the config, database, logs and reports are
 ```
 
 Add `--apply` to actually move files, `--dry-run` to force plan-only,
 `--refresh` to re-probe, `--debug` for verbose logs.
 
-All runtime data (`data\` with the SQLite DB, logs, reports, review
-queue) lives next to the executable and is git-ignored.
+The program's own files — `config.json`, `config_local.json` and the `data\`
+folder with the SQLite DB, logs, reports and review queue — live in
+`%APPDATA%\MediaOrganizer`, so they belong to the user rather than to whichever
+build folder the exe was started from. `Settings > Data folder (database, logs)`
+moves the working files, and `MEDIAORGANIZER_HOME` moves the whole home for a
+scratch run. None of it is in git.
 
 ## Documentation
 
@@ -93,7 +99,7 @@ queue) lives next to the executable and is git-ignored.
 - `docs/tests.md` — test suite
 - `docs/engineEvaluation.md` - measured behaviour on a real library (9,601
   unorganized files plus a 57,987-file curated Plex library, dry runs)
-- `docs/history.md` - version history (current: **0.5.2**)
+- `docs/history.md` - version history (current: **0.7.0**)
 - `specs/` — platform-independent specifications (porting target)
 
 ## Repository layout

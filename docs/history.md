@@ -1,5 +1,71 @@
 # Version History
 
+## 0.7.0 - 2026-12-09 (the program's own files move to the user profile)
+
+Every release so far kept `config.json`, `config_local.json` and the `data\`
+folder - the inventory database, job logs, reports, the review queue and the
+decisions file - beside the executable. That makes the library a property of
+whichever folder the exe happened to be built into. Rebuilding into
+`build\Release`, copying the exe to another machine, or simply losing `build\`
+means an inventory that looks empty, and the 67,588-row inventory in
+`build\Debug\data` was one `cmake --build` mishap from being invisible.
+
+- **The home folder is now `%APPDATA%\MediaOrganizer`** (`C:\Users\brad\AppData\Roaming\
+  MediaOrganizer` here): `%APPDATA%` from the shell folder API, not the `APPDATA`
+  variable, so it stays right when the profile path is unusual. The config file,
+  the secrets file and `data\` all live there, and both the GUI and `--cli` use the
+  same home.
+- **`MEDIAORGANIZER_HOME`** overrides it outright. That is how a scratch workspace
+  runs against its own config, database, logs and reports instead of the real ones -
+  every experiment in these release notes now runs that way.
+- **First run copies the old layout in.** When the home folder does not exist yet
+  and the folder the exe runs from has a `config.json`, that folder's
+  `config.json`, `config_local.json` and the whole `data\` tree are copied across
+  and the log says what happened. The originals are left alone. Two guards: the
+  copy only happens when the home folder was *just created*, so a `config.json`
+  deleted on purpose is not silently refilled, and `copyUserFiles` returns 0 when
+  there is no config to bring over.
+- **`data_dir`** (Settings field **Data folder (database, logs)**, config key
+  `data_dir`) moves the working files on their own while the config file stays in
+  the home - a database on a different disk, or a folder that is backed up. The
+  field shows the resolved path; saving the default back stores an empty value so
+  the folder keeps following the home instead of being pinned to one absolute path.
+  Every derived path is joined without doubling a separator, and a volume root
+  written as `C:\` keeps its separator. The database and job logs are opened at
+  startup, so a change there takes effect at the next start; the log says so,
+  including that nothing is copied for you. A `...` button beside the field opens
+  the shell folder-tree picker (the same control the drive-list editor uses), so
+  pointing at a folder on another disk does not mean typing it.
+- **`--cli paths`** prints the whole map - home, config, secrets, data, database,
+  logs, reports, review queue, decisions - with the row count of the database it
+  opens, which is the shortest way to prove which inventory a job will use.
+  `mo_probe_network.exe` now reads the same home instead of the exe's folder.
+- The status line gained `Data: <folder>`, the **Open Data Folder** button opens
+  the folder the running program writes to, and the log records where the config
+  and database were found.
+
+Measured:
+
+| check | result |
+|---|---|
+| fresh scratch home, one MKV scanned | `data\media_inventory.db` and the job log appear under the home, `paths` reports `rows 1` |
+| `data_dir` set to another folder | config stayed in the home; database, `logs\` moved; `paths` reports the new location |
+| `data_dir` with a trailing separator / blank | separator ignored; blank means `<home>\data` |
+| first-run copy (copied exe, one-row database, tiny tree) | 5 files copied into the new home, database readable with its row, exe folder untouched; second run copied nothing; an existing home with no `config.json` was not refilled |
+| Settings > Data folder, both branches | default path saved as `""`, non-default path saved verbatim (driven through the real window) |
+| live library, `--cli paths` from `build\Debug` | home created, 97 files (config, secrets, database, review queues, 49 logs, 42 reports) copied, and the two databases agree exactly: 67,588 rows each, `integrity_check ok`, same content digest `8d705a3e6a658699`, and `paths` reads it back with `rows 67588` |
+
+Tests: 1004 → **1035 checks, 0 failures**. `test_config.cpp` gained
+`home folder, data_dir, and moving the files`: `copyUserFiles` between two temp
+folders (copies the config, the secrets, the database and nested log folders,
+leaves the source alone, returns 0 with nothing to copy), every derived anchor
+re-rooted onto a second home, the `data_dir` round trip with a trailing
+separator, blank and separator-only values falling back to `<home>\data`,
+`MEDIAORGANIZER_HOME` winning over the default, and the default containing
+`MediaOrganizer`. `prepareHome`'s copy is exercised by running the program rather
+than in a unit test, because it reads the folder the test binary runs from - which
+here is a real 67,588-row inventory.
+
 ## 0.6.0 - 2026-12-09 (one name per library)
 
 The 0.5.2 note about shares ended with advice that does not survive a real LAN:

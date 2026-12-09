@@ -258,9 +258,97 @@ static void t_advanced_section() {
     fs::remove_all(tmp, ec);
 }
 
+static void t_home_and_data_dir() {
+    BEGIN_TEST("home folder, data_dir, and moving the files");
+    // prepareHome() is not exercised here on purpose: its first-run copy reads the
+    // folder this test binary runs from, which on a developer machine holds a real
+    // config and a real multi-gigabyte data folder. copyUserFiles() is the part
+    // with the logic, and the migration itself is checked by running the program.
+    const fs::path tmp = fs::temp_directory_path() / (L"mo_home_" + nowReportStamp());
+    const fs::path legacy = tmp / L"beside-exe";
+    const fs::path home = tmp / L"appdata";
+    fs::create_directories(legacy / L"data" / L"logs");
+    std::ofstream(legacy / "config.json", std::ios::binary)
+        << R"({ "source_drives": ["Q:\\Video"], "dry_run": false })";
+    std::ofstream(legacy / "config_local.json", std::ios::binary)
+        << R"({ "tvdb_api_key": "copied-key" })";
+    std::ofstream(legacy / "data" / "media_inventory.db", std::ios::binary) << "db";
+    std::ofstream(legacy / "data" / "logs" / "run.log", std::ios::binary) << "log";
+
+    // A release that moved these files brings the old layout with it, and leaves
+    // the original in place to be checked.
+    std::vector<std::wstring> notes;
+    CHECK(ConfigManager::copyUserFiles(legacy.wstring(), home.wstring(), &notes) == 4);
+    CHECK(fs::exists(home / "config.json"));
+    CHECK(fs::exists(home / "config_local.json"));
+    CHECK(fs::exists(home / "data" / "media_inventory.db"));
+    CHECK(fs::exists(home / "data" / "logs" / "run.log"));
+    CHECK(fs::exists(legacy / "data" / "logs" / "run.log"));   // nothing removed
+    CHECK(!notes.empty());
+    // A folder with no config.json has nothing to bring over.
+    fs::create_directories(tmp / L"empty");
+    CHECK(ConfigManager::copyUserFiles((tmp / L"empty").wstring(),
+                                       (tmp / L"other").wstring()) == 0);
+    CHECK(!fs::exists(tmp / L"other"));
+
+    // Read from the new folder and everything hangs off it: the database, the logs
+    // and the config file all belong to the home, not to the exe.
+    const Config moved = ConfigManager(home.wstring()).load();
+    CHECK_W(moved.homeDir, home.wstring());
+    CHECK_W(moved.configFile, (home / "config.json").wstring());
+    CHECK_W(moved.dbPath, (home / L"data" / L"media_inventory.db").wstring());
+    CHECK_W(moved.logDirectory, (home / L"data" / L"logs").wstring());
+    CHECK_W(moved.decisionsFile, (home / L"data" / L"decisions.json").wstring());
+    CHECK(moved.sourceDrives.size() == 1);
+    CHECK(!moved.dryRun);
+
+    // data_dir moves the working files on their own, and the config file stays put.
+    Config cfg;
+    cfg.dataDirSetting = L"D:\\mo-data\\";
+    CHECK(ConfigManager(home.wstring()).save(cfg));
+    const Config moved2 = ConfigManager(home.wstring()).load();
+    CHECK_W(moved2.dataDir, L"D:\\mo-data");
+    CHECK_W(moved2.dbPath, L"D:\\mo-data\\media_inventory.db");
+    CHECK_W(moved2.reportsDir, L"D:\\mo-data\\reports");
+    CHECK_W(moved2.reviewQueueMd, L"D:\\mo-data\\review_queue.md");
+    CHECK_W(moved2.configFile, (home / "config.json").wstring());
+    CHECK(fs::exists(home / "config.json"));
+
+    // Empty means "<home>\data", so the folder follows the home. A blank or a bare
+    // separator is treated the same way rather than making every path relative.
+    Config plain;
+    CHECK(ConfigManager(home.wstring()).save(plain));
+    const Config def = ConfigManager(home.wstring()).load();
+    CHECK(def.dataDirSetting.empty());
+    CHECK_W(def.dataDir, (home / L"data").wstring());
+    std::ofstream(home / "config.json", std::ios::binary)
+        << R"({ "data_dir": "   " })";
+    CHECK_W(ConfigManager(home.wstring()).load().dataDir, (home / L"data").wstring());
+    std::ofstream(home / "config.json", std::ios::binary)
+        << R"({ "data_dir": "\\" })";
+    CHECK_W(ConfigManager(home.wstring()).load().dataDir, (home / L"data").wstring());
+
+    // The home can be pointed elsewhere by environment, which is how a scratch
+    // workspace runs against its own config, database and logs. A trailing
+    // separator is not part of the answer.
+    const std::wstring prevHome = getEnvironmentSecret(L"MEDIAORGANIZER_HOME");
+    _putenv_s("MEDIAORGANIZER_HOME", utf8FromWide((tmp / L"envhome")
+                                                  .wstring() + L"\\").c_str());
+    CHECK_W(ConfigManager::defaultHomeDir(), (tmp / L"envhome").wstring());
+    // With nothing set, the default is the roaming application-data folder.
+    _putenv_s("MEDIAORGANIZER_HOME", "");
+    CHECK(containsCi(ConfigManager::defaultHomeDir(), L"MediaOrganizer"));
+    CHECK(!ConfigManager::defaultHomeDir().empty());
+    _putenv_s("MEDIAORGANIZER_HOME", utf8FromWide(prevHome).c_str());
+
+    std::error_code ec;
+    fs::remove_all(tmp, ec);
+}
+
 void tests_config() {
     t_defaults_and_finalize();
     t_roundtrip();
     t_advanced_section();
     t_broken_json();
+    t_home_and_data_dir();
 }

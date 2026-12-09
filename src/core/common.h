@@ -30,6 +30,14 @@ bool containsCi(const std::wstring& hay, const std::wstring& needle);
 bool wordContains(const std::wstring& textLower, const std::wstring& wordLower);
 
 // ---------------------------------------------------------------------------
+// Process helpers
+// ---------------------------------------------------------------------------
+// The folder the running exe lives in. Not where the program keeps its files
+// (see ConfigManager::defaultHomeDir); it is only used to find a layout left
+// behind by an older release, and as a last-resort home.
+std::wstring exeDir();
+
+// ---------------------------------------------------------------------------
 // Time helpers
 // ---------------------------------------------------------------------------
 // "2026-12-05T12:33:01" - ISO timestamps stored in the database.

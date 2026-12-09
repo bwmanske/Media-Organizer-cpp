@@ -1,9 +1,12 @@
 #include "core/common.h"
 
+#include <shlobj.h>   // SHGetFolderPathW, for the roaming application-data folder
+
 #include <algorithm>
 #include <chrono>
 #include <cwchar>
 #include <cctype>
+#include <filesystem>
 
 namespace mo {
 
@@ -162,6 +165,15 @@ MediaType mediaTypeFromName(const std::wstring& name) {
     if (iequals(name, L"TV")) return TV;
     if (iequals(name, L"MOVIE")) return MOVIE;
     return UNKNOWN;
+}
+
+// ---------------------------------------------------------------------------
+// Process helpers
+// ---------------------------------------------------------------------------
+std::wstring exeDir() {
+    wchar_t buf[32768];
+    GetModuleFileNameW(nullptr, buf, 32768);
+    return std::filesystem::path(buf).parent_path().wstring();
 }
 
 } // namespace mo

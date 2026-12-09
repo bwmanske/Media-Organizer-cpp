@@ -1,5 +1,14 @@
 # Workflows (Jobs)
 
+Before any job runs, the program resolves where its own files are: the home
+folder (`%APPDATA%\MediaOrganizer`, or `MEDIAORGANIZER_HOME`), the data folder
+(`data_dir`, else `<home>\data`) and the anchors derived from it - database, logs,
+reports, review queue, decisions file. `--cli paths` prints that map with the row
+count of the database it opens. When the home folder has to be created and the
+folder the executable runs from holds a `config.json`, that folder's config,
+secrets and `data\` tree are copied in first (nothing there is deleted, and an
+existing home is never refilled).
+
 Shared context for every job: config, database, logger (line sink +
 file), mode (`DRY_RUN`/`APPLY`), cancel flag, progress callback, and an
 output `PlanTable` (columns + string rows) that the GUI renders and the

@@ -1,10 +1,16 @@
 # Configuration
 
-Three layers, all resolved at startup (and on Settings save):
+Three layers, all resolved at startup (and on Settings save). They live in the
+program's **home folder**, not beside the executable:
 
-1. `config.json` — next to the executable. Safe to share/commit. All
+- **home** = `%APPDATA%\MediaOrganizer` (the roaming application-data folder from
+  the shell folder API), or `MEDIAORGANIZER_HOME` when that environment variable
+  is set. The home is created if missing; if it cannot be created, the folder the
+  executable runs from is used instead and the log says so.
+
+1. `config.json` — in the home. Safe to share/commit. All
    keys below unless marked secret-only.
-2. `config_local.json` — next to the executable, gitignored. Secrets
+2. `config_local.json` — in the home, gitignored. Secrets
    only: `TVDB_API_KEY`, `TVDB_PIN`, `TMDB_API_KEY`,
    `OPENROUTER_API_KEY`.
 3. Environment variables with the same names as the secret keys.
@@ -13,6 +19,12 @@ Three layers, all resolved at startup (and on Settings save):
 A reference copy ships as `config.example.json`. Missing files fall
 back to the defaults below. All string paths accept and normalize long
 paths; trailing separators on roots are trimmed.
+
+Before any of this, the first run of a release that moved these files copies
+`config.json`, `config_local.json` and the whole `data\` tree from the folder the
+executable runs into the home, when that folder has a `config.json` and the home
+folder did not exist yet. Nothing there is deleted, and a home that already exists
+is never refilled. `--cli paths` prints every resolved location.
 
 ## 1. Paths
 
@@ -24,10 +36,13 @@ paths; trailing separators on roots are trimmed.
 | `movie_destination_root` | string | — | destination for organized movies |
 | `quarantine_dir` | string | — | quarantine destination |
 | `tmp_work_dir` | string | "" | optional scratch dir for moves (empty = direct move) |
+| `data_dir` | string | "" | where the program's own working files go: `""` means `<home>\data`, anything else is that folder instead. Set from the Settings field **Data folder (database, logs)**, which shows the resolved path and stores nothing when it equals the default. The config file itself always stays in the home. Trailing separators are trimmed and a value of only separators falls back to the default |
 
-Derived anchors (not configurable): `<root>/data/` holds
+Derived anchors: `data_dir` (or `<home>/data`) holds
 `media_inventory.db`, `logs/`, `reports/`, `review_queue.json`,
-`review_queue.md`, `decisions.json`.
+`review_queue.md`, `decisions.json`. They are derived in one place
+(`ConfigManager::finalize`), so one setting moves all of them; `--cli paths`
+prints each one with the row count of the database it opens.
 
 ## 2. Safety flags
 

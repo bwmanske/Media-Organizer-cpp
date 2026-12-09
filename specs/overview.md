@@ -83,6 +83,13 @@ real change.
   offline operation must degrade to review-queue paths, not crashes.
 - NFR6 — Secrets must never be written by the GUI into the shared
   config file.
+- NFR7 — The program's own files (config, secrets, inventory database, logs,
+  reports, queues) belong to the user, not to whichever folder the executable was
+  built into: they live in a per-user home folder, the location is visible in the
+  interface and on the command line, the working files can be pointed at another
+  folder, and the home can be overridden for a scratch run. Moving them must not
+  lose an inventory: the first run copies the previous location's files, and that
+  copy does not delete or overwrite anything.
 
 ## Architecture (toolkit-independent)
 

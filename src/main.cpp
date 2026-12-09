@@ -39,12 +39,6 @@ namespace mo {
 
 namespace fs = std::filesystem;
 
-static std::wstring exeDir() {
-    wchar_t buf[32768];
-    GetModuleFileNameW(nullptr, buf, 32768);
-    return fs::path(buf).parent_path().wstring();
-}
-
 // --------------------------------------------------------------------- CLI
 
 [[noreturn]] static void cliUsage() {
@@ -60,6 +54,7 @@ static std::wstring exeDir() {
         L"  apply       execute decisions.json\n"
         L"  quarantine  move unusable (ffprobe failed) and ambiguous files aside\n"
         L"  plex        compare uncurated files with the curated Plex library (report only)\n"
+        L"  paths       print where the config, database, logs and reports are kept\n"
         L"Options:\n"
         L"  --apply     actually change files (else dry run for this invocation)\n"
         L"  --dry-run   force dry run even if config says otherwise\n"
@@ -101,10 +96,42 @@ static int runCli(int argc, wchar_t** argv) {
     }
     if (job.empty()) cliUsage();
 
-    const ConfigManager mgr(exeDir());
+    const ConfigManager::HomeSetup home = ConfigManager::prepareHome();
+    for (const auto& note : home.notes) std::wcout << note << L"\n";
+    const ConfigManager mgr(home.home);
     Config cfg = mgr.load();
     if (forceApply) cfg.dryRun = false;
     if (forceDry) cfg.dryRun = true;
+
+    // Where everything actually is. Handy when the same exe is built into
+    // several folders, and the answer is no longer the exe's own folder.
+    if (job == L"paths") {
+        std::wcout << L"Home (config, secrets, data): " << cfg.homeDir << L"\n";
+        std::wcout << L"  config      " << cfg.configFile << L"\n";
+        std::wcout << L"  secrets     " << mgr.secretsPath()
+                   << (fs::exists(mgr.secretsPath()) ? L"" : L"  (none)") << L"\n";
+        std::wcout << L"  data        " << cfg.dataDir << L"\n";
+        std::wcout << L"  database    " << cfg.dbPath
+                   << (fs::exists(cfg.dbPath) ? L"" : L"  (none yet)") << L"\n";
+        std::wcout << L"  logs        " << cfg.logDirectory << L"\n";
+        std::wcout << L"  reports     " << cfg.reportsDir << L"\n";
+        std::wcout << L"  review queue " << cfg.reviewQueueJson << L"\n";
+        std::wcout << L"  decisions   " << cfg.decisionsFile << L"\n";
+        // Opening the database is the only way to be sure this is the inventory the
+        // jobs use, so say what is in it. Read-only: nothing is created or changed.
+        if (fs::exists(cfg.dbPath)) {
+            Database db;
+            std::wstring dbErr;
+            if (db.open(cfg.dbPath, &dbErr))
+                std::wcout << L"  rows        " << db.countFiles()
+                           << L" file(s) in this inventory\n";
+            else
+                std::wcout << L"  rows        could not open: " << dbErr << L"\n";
+        }
+        std::wcout << L"Override the home with the MEDIAORGANIZER_HOME environment"
+                   << L" variable; the data folder with \"data_dir\" in config.json.\n";
+        return 0;
+    }
 
     std::error_code ec;
     fs::create_directories(fs::path(cfg.logDirectory), ec);

@@ -8,7 +8,7 @@ build\Debug\mo_tests.exe        # prints "<n> checks, <failures> failures"
 ctest --test-dir build -C Debug # runs the same binary as test "unit_tests"
 ```
 
-Current status: **1004 checks, 0 failures**.
+Current status: **1035 checks, 0 failures**.
 
 The suite is a tiny dependency-free harness (`tests/harness.h`:
 `CHECK`, `CHECK_EQ`, counters) driven from `tests/test_main.cpp`. No
@@ -32,7 +32,7 @@ under `%TEMP%` and skip themselves when ffprobe/ffmpeg are missing.
 | `test_scoring.cpp` | duplicate ranking: height/bitrate weights, preferred audio/sub bonuses, keep-winner selection and group sort order; duplicate grouping keys, incl. TV rows grouped by the **derived series name** (`Scrubs - My Golden Girl` + `Scrubs` → one `Scrubs / S2E12` group) and that group disappearing with `dupes_use_series` off; `adoptReparse` never downgrading an already-resolved row; `tvRowSelection`: only rows whose review reason the tv job can fix are considered, and the two metadata failures join only when `tv_retry_unmatched` is on (3 of 8 rows off, 5 on, against a temp database) |
 | `test_ffprobe.cpp` | deep ffprobe JSON parsing (`parseProbeJson`): profile/level (`level` 41  4.1), HDR transfer characteristics (`smpte2084`  `HDR10`, `arib-std-b67`  `HDR Vivid`), pixel format, per-track language/title/default disposition, `und` for an untagged track, an all-`und` audio list staying unknown; a real anime rip (2 audio tracks, one default, subtitle titles that say `Signs/Songs`) and a store-bought m4v (no subtitles, one default audio track) round-trip through the database, including the `audio_tracks` / `sub_tracks` text encoding and `levelValue()`; the schema migration itself - a database created with an older column set gains `source_kind`, `video_profile`, `video_level`, `video_hdr`, `video_pix_fmt`, `audio_tracks`, `sub_tracks` and `tmdb_genre_cache` on open, existing rows are stamped `source`, and the columns land in the order the reader expects |
 | `test_plex.cpp` | the copy-preference rules the Plex comparison scores with: `isPreferredH264` (High@4.1 yes, HEVC no, High at another level no), the codec rule as a pair-level override (`codecRuleWins` decides against a non-H.264 copy, stays silent between two H.264 encodes), the height targets for movies and TV with `plex_movie_height` / `plex_tv_height` changed, audio language and default-track scoring, the subtitle rules including "no subtitles costs nothing when the default audio is already a preferred language", the anime set (signs/songs track wanted, default-track rule differing between an original-language audio and an English dub), `localTitleKind` (CJK audio, CJK title, an `Anime` folder segment; not the bare word in a file name; a CJK track that is neither the default audio nor the majority of the tracks - a dubbed release - does not make a title anime), `defaultAudioLanguage` / `defaultSubtitleTrack` falling back to the first track when no disposition is set, `buildPlexPairs` pairing (one Plex row + one uncurated row per title, only-one-side groups dropped, the duplicates job's ranking picking the side), and the `tmdb_genre_cache` get/put round-trip including an "unknown" answer that is not asked again; and the pair verdict itself (`decidePair`): the codec override beating a higher score, same-hash copies deciding "identical copy", equal scores tying, and the "same size, unverified" note that appears when the copies are equal in size but one side has no quick hash to compare |
-| `test_config.cpp` | config load/save round-trip, secrets precedence (env > `config_local.json`), defaults, the nested `advanced` block (incl. saving it back) and the flat-key fallback for hand-edited files; the six quarantine keys (defaults, `advanced` + clamping of `quarantine_max_share_percent` to 0..100, save/load round trip) and the five language keys (defaults, `advanced` + flat form, `Wrong language` present in `quarantine_reasons`, save/load round trip) and the three no-dialogue keys (defaults, `language_silent_year_before` clamped to 0..9999, title list in both forms, round trip), plus `loose_season_dirs` (on by default, flat-key fallback, round trip), `plex_drives` (both list forms) and the ten Plex switches plus the two target heights (defaults, `plex_movie_height`/`plex_tv_height` clamped, save/load round trip) |
+| `test_config.cpp` | config load/save round-trip, secrets precedence (env > `config_local.json`), defaults, the nested `advanced` block (incl. saving it back) and the flat-key fallback for hand-edited files; the six quarantine keys (defaults, `advanced` + clamping of `quarantine_max_share_percent` to 0..100, save/load round trip) and the five language keys (defaults, `advanced` + flat form, `Wrong language` present in `quarantine_reasons`, save/load round trip) and the three no-dialogue keys (defaults, `language_silent_year_before` clamped to 0..9999, title list in both forms, round trip), plus `loose_season_dirs` (on by default, flat-key fallback, round trip), `plex_drives` (both list forms) and the ten Plex switches plus the two target heights (defaults, `plex_movie_height`/`plex_tv_height` clamped, save/load round trip); and the home folder (`copyUserFiles` between two temp folders copies the config, the secrets, the database and nested log folders while leaving the source alone, and answers 0 when there is no config to bring over; every derived anchor re-rooted onto a second home; `MEDIAORGANIZER_HOME` winning over the default and the default naming `MediaOrganizer`) with `data_dir` (round trip, trailing separator ignored, blank and separator-only values falling back to `<home>\data`, config file staying in the home) |
 | `test_quarantine.cpp` | the quarantine job: selection per switch (`quarantine_unusable` / `_unrecognized` / `_unparseable_names` / `_low_confidence`, and `verify_probe` setting each candidate's flag), unusable-beats-ambiguous-beats-language precedence and stable path order, finished rows and the quarantine/destination/temp roots excluded, `pathUnderAny` (case, `/` vs `\`, `\\?\` prefix, `H:\QuarantineX` not matching `H:\Quarantine`), `classifyProbeFailure` (tool-side vs file-side probe errors), `shareCapExceeded` (at-cap allowed, 0/negative disables, real-library ratios), the language rule (`normalizeLanguage` for `en`/`en-US`/`english`/`fre`/`GER`/`chi`/`und`, `parseLanguageList` dedup + blanks, `isUnknownLanguage`; `classifyLanguages` per row: English dub usable, English subtitles usable, neither unusable, `und`-only and no-probe-data rows unknown; and each of the five switches flipping its own decision, incl. a trimmed `quarantine_reasons` falling back to `Unresolved`), the no-dialogue exception (`zxx` audio, a year below `language_silent_year_before` with `officialYear` as fallback and the cutoff exclusive, `titleMatchesAny` substring/dot/dash/wildcard matching over parsed title, official title and file name, and the exemption switch itself), and 4 end-to-end runs on `%TEMP%` trees: ambiguous rows move only in apply mode (plan in dry run, `QUARANTINED` + `Unresolved` + new path afterwards), an apply run over the share cap fails with nothing moved (same run allowed in dry run, and applies with the cap at 0), a genuinely broken `.mkv` is re-probed and moved while an ffmpeg-generated playable file marked `File Corrupt` is kept and its row refreshed to `PARSED` (those two skip themselves when ffprobe/ffmpeg are absent), and language rows are planned with category/reason/destination checked in dry run and moved to `TV\Wrong language` in apply mode while the dubbed and subtitled rows stay put |
 | `test_tvdb.cpp` | TVDB v4 `/search` payload parsing against a captured live response: string-serialised ids (`"tvdb_id": "73871"`, `"id": "series-73871"`), numeric payloads, missing optional fields, non-object entries |
 
@@ -40,7 +40,8 @@ under `%TEMP%` and skip themselves when ffprobe/ffmpeg are missing.
 
 `test_config.cpp` clears and restores `TVDB_API_KEY`, `TVDB_PIN`,
 `TMDB_API_KEY`, and `OPENROUTER_API_KEY` via `_putenv_s` so developer
-machine keys cannot leak into assertions.
+machine keys cannot leak into assertions, and does the same for
+`MEDIAORGANIZER_HOME` before checking what the default home is.
 
 The end-to-end quarantine cases build a scratch tree under `%TEMP%` named
 `mo_q<n>_<stamp>_<pid>_<seq>`: the report stamp alone only has second
@@ -73,7 +74,8 @@ needs real keys and internet access):
 
 ```
 cmake --build build --config Debug --target mo_probe_network
-build\Debug\mo_probe_network.exe        # reads config.json next to the exe
+build\Debug\mo_probe_network.exe        # reads the home folder (%APPDATA%\MediaOrganizer,
+                                        # or MEDIAORGANIZER_HOME); a path argument overrides
 ```
 
 Expected: `PASS` for `TVDB lookup` (matched series with a usable id, a
@@ -142,7 +144,14 @@ Automation notes for re-running it:
   `Start-Process -FilePath MediaOrganizer.exe -ArgumentList '--cli','scan','--dry-run'`
   `-WindowStyle Hidden -RedirectStandardOutput ... -Wait`. Invoking the exe
   in-proc and piping it into `Select-Object -First N` looks like a hang: the
-  shell stops draining the pipe and the child blocks in `WriteFile`.
+  shell stops draining the pipe and the child blocks in `WriteFile`. Piping the
+  output into a PowerShell variable can swallow it entirely for this
+  GUI-subsystem exe; redirect to a file (`cmd /c "… > out.txt 2>&1"`) or use
+  `Start-Process -RedirectStandardOutput`.
+- A scratch run needs `MEDIAORGANIZER_HOME` pointed at a throwaway folder, or it
+  reads and writes the real home (`%APPDATA%\MediaOrganizer`) - config, keys,
+  database and logs included. Everything the run produces, including
+  `data\logs\` and `data\reports\`, follows that folder.
 - Trust `data\logs\<script>-<stamp>.log` over stdout; stdout only carries
   progress lines and the final `DONE:`/`FAILED:` line, and stdout is written
   in the console code page, so read the log **files** as UTF-8 before

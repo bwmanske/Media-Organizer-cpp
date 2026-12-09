@@ -1,6 +1,7 @@
 #include "core/Config.h"
 
 #include <nlohmann/json.hpp>
+#include <shlobj.h>   // SHGetFolderPathW, for the roaming application-data folder
 
 #include <algorithm>
 #include <filesystem>
@@ -9,6 +10,28 @@
 namespace mo {
 
 using nlohmann::json;
+
+// A directory written for the settings file is tidied the same way everywhere:
+// whitespace and a trailing separator removed (a volume root keeps its separator,
+// "C:\", because without it the drive means its current directory).
+static bool isVolumeRoot(const std::wstring& s) {
+    return s.size() == 3 && s[1] == L':' && (s[2] == L'\\' || s[2] == L'/');
+}
+
+static std::wstring cleanDir(std::wstring s) {
+    s = trimWs(s);
+    while (!s.empty() && (s.back() == L'\\' || s.back() == L'/') && !isVolumeRoot(s))
+        s.pop_back();
+    return s;
+}
+
+// Join a folder and a name without ever doubling the separator, so a data folder
+// written as "C:\mo-data\" or "C:\mo-data" gives the same database path.
+static std::wstring joinDir(const std::wstring& dir, const std::wstring& rel) {
+    std::wstring d = dir;
+    while (!d.empty() && (d.back() == L'\\' || d.back() == L'/')) d.pop_back();
+    return d + L"\\" + rel;
+}
 
 static json wideToJson(const std::wstring& s) { return json(utf8FromWide(s)); }
 
@@ -73,10 +96,10 @@ std::wstring getEnvironmentSecret(const wchar_t* name) {
     return trimWs(std::wstring(buf, n));
 }
 
-ConfigManager::ConfigManager(std::wstring rootDir) : rootDir_(std::move(rootDir)) {}
+ConfigManager::ConfigManager(std::wstring rootDir) : rootDir_(cleanDir(std::move(rootDir))) {}
 
-std::wstring ConfigManager::configPath() const { return rootDir_ + L"\\config.json"; }
-std::wstring ConfigManager::secretsPath() const { return rootDir_ + L"\\config_local.json"; }
+std::wstring ConfigManager::configPath() const { return joinDir(rootDir_, L"config.json"); }
+std::wstring ConfigManager::secretsPath() const { return joinDir(rootDir_, L"config_local.json"); }
 
 static bool readJsonFile(const std::wstring& path, json& out, std::wstring* err) {
     std::error_code ec;
@@ -107,6 +130,8 @@ Config ConfigManager::load(std::wstring* errorOut) const {
         cfg.movieDestinationRoot= getStr(j, "movie_destination_root", cfg.movieDestinationRoot);
         cfg.quarantineDir       = getStr(j, "quarantine_dir", cfg.quarantineDir);
         cfg.tmpWorkDir          = getStr(j, "tmp_work_dir", cfg.tmpWorkDir);
+        // Where the inventory database, logs, reports and queues are written.
+        cfg.dataDirSetting      = getStr(j, "data_dir", cfg.dataDirSetting);
 
         cfg.dryRun                  = getBool(j, "dry_run", cfg.dryRun);
         cfg.removeEmptySourceDirs   = getBool(j, "remove_empty_source_dirs", cfg.removeEmptySourceDirs);
@@ -251,6 +276,7 @@ bool ConfigManager::save(const Config& cfg, std::wstring* errorOut) const {
     j["movie_destination_root"]   = wideToJson(cfg.movieDestinationRoot);
     j["quarantine_dir"]           = wideToJson(cfg.quarantineDir);
     j["tmp_work_dir"]             = wideToJson(cfg.tmpWorkDir);
+    j["data_dir"]                 = wideToJson(cfg.dataDirSetting);
 
     j["dry_run"]                    = cfg.dryRun;
     j["remove_empty_source_dirs"]   = cfg.removeEmptySourceDirs;
@@ -340,13 +366,119 @@ bool ConfigManager::saveSecrets(const Config& cfg, std::wstring* errorOut) const
 }
 
 void ConfigManager::finalize(Config& cfg) const {
-    cfg.dataDir         = rootDir_ + L"\\data";
-    cfg.dbPath          = cfg.dataDir + L"\\media_inventory.db";
-    cfg.logDirectory    = cfg.dataDir + L"\\logs";
-    cfg.reportsDir      = cfg.dataDir + L"\\reports";
-    cfg.reviewQueueJson = cfg.dataDir + L"\\review_queue.json";
-    cfg.reviewQueueMd   = cfg.dataDir + L"\\review_queue.md";
-    cfg.decisionsFile   = cfg.dataDir + L"\\decisions.json";
+    cfg.homeDir    = rootDir_;
+    cfg.configFile = configPath();
+
+    // `data_dir` when it is set, otherwise <home>\data. Everything below hangs off
+    // that one folder, so a single Settings field moves the database, the logs,
+    // the reports and both queues together.
+    std::wstring data = cleanDir(cfg.dataDirSetting);
+    if (data.empty() || data.find_first_not_of(L"\\/") == std::wstring::npos)
+        data = joinDir(rootDir_, L"data");
+    cfg.dataDir         = data;
+    cfg.dbPath          = joinDir(data, L"media_inventory.db");
+    cfg.logDirectory    = joinDir(data, L"logs");
+    cfg.reportsDir      = joinDir(data, L"reports");
+    cfg.reviewQueueJson = joinDir(data, L"review_queue.json");
+    cfg.reviewQueueMd   = joinDir(data, L"review_queue.md");
+    cfg.decisionsFile   = joinDir(data, L"decisions.json");
+}
+
+std::wstring ConfigManager::defaultHomeDir() {
+    // An explicit override, so a scratch workspace (or a library on another
+    // disk) can run against its own config, database and logs.
+    wchar_t buf[32768];
+    const DWORD n = GetEnvironmentVariableW(L"MEDIAORGANIZER_HOME", buf, 32768);
+    if (n > 0 && n < 32768) {
+        const std::wstring fromEnv = cleanDir(std::wstring(buf, n));
+        if (!fromEnv.empty()) return fromEnv;
+    }
+    WCHAR appData[MAX_PATH] = {};
+    if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_APPDATA, nullptr, 0, appData))
+        && appData[0])
+        return std::wstring(appData) + L"\\MediaOrganizer";
+    // No roaming application data (odd service context, or a Roaming profile on
+    // a network share that is not up yet): stay with the exe.
+    return exeDir();
+}
+
+int ConfigManager::copyUserFiles(const std::wstring& from, const std::wstring& to,
+                                std::vector<std::wstring>* notes) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    if (!fs::exists(from + L"\\config.json", ec)) return 0;   // nothing to bring over
+    int copied = 0;
+
+    auto copyFile = [&](const std::wstring& rel) {
+        const std::wstring src = from + L"\\" + rel;
+        if (!fs::exists(src, ec)) return;
+        const fs::path dst(to + L"\\" + rel);
+        fs::create_directories(dst.parent_path(), ec);
+        fs::copy_file(fs::path(src), dst, fs::copy_options::overwrite_existing, ec);
+        if (ec) {
+            if (notes) notes->push_back(L"  could not copy " + src + L": "
+                                        + wideFromUtf8(ec.message()));
+        } else {
+            ++copied;
+        }
+    };
+
+    copyFile(L"config.json");
+    copyFile(L"config_local.json");
+    if (fs::exists(from + L"\\data", ec)) {
+        for (fs::recursive_directory_iterator it(from + L"\\data",
+                                                fs::directory_options::skip_permission_denied, ec);
+             !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+            if (!it->is_regular_file(ec)) continue;
+            const std::wstring rel = fs::relative(it->path(), from, ec).wstring();
+            if (!rel.empty()) copyFile(rel);
+        }
+    }
+    if (notes && copied)
+        notes->push_back(L"  " + std::to_wstring(copied)
+                         + L" file(s) copied. The originals are still in " + from
+                         + L"; remove them once the new location looks right.");
+    return copied;
+}
+
+ConfigManager::HomeSetup ConfigManager::prepareHome() {
+    HomeSetup setup;
+    setup.home = defaultHomeDir();
+    namespace fs = std::filesystem;
+    std::error_code ec;
+
+    bool created = false;
+    if (!fs::exists(setup.home, ec)) {
+        fs::create_directories(setup.home, ec);
+        if (ec) {
+            setup.notes.push_back(L"Could not create the data folder " + setup.home
+                                  + L": " + wideFromUtf8(ec.message())
+                                  + L" - using the folder the program runs from instead.");
+            setup.home = exeDir();
+            return setup;
+        }
+        created = true;
+        setup.notes.push_back(L"Created the data folder: " + setup.home);
+    }
+
+    // The first run of a release that moved these files (before 0.7.0 the config
+    // and the whole data folder lived beside the exe). Bring the setup over rather
+    // than leave the user with an empty inventory - but only when this folder was
+    // just made, so a config.json deleted on purpose is not silently refilled.
+    // Nothing beside the exe is touched, so the copy can be checked before the
+    // original is removed.
+    if (created) {
+        const std::wstring legacy = exeDir();
+        if (!iequals(legacy, setup.home)) {
+            std::vector<std::wstring> notes;
+            if (copyUserFiles(legacy, setup.home, &notes)) {
+                setup.notes.push_back(L"First run: copying the configuration and "
+                                      L"inventory from " + legacy + L" to " + setup.home);
+                for (auto& n : notes) setup.notes.push_back(std::move(n));
+            }
+        }
+    }
+    return setup;
 }
 
 } // namespace mo

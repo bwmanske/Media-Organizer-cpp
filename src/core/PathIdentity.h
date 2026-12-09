@@ -60,8 +60,8 @@ PathIdentity defaultPathIdentity();
 //  - a known DNS suffix is stripped from the host, and a numeric host becomes
 //    its resolved name when DNS answers.
 // A local path (C:\...) only gets the separator tidying. A bare letter means
-// something on exactly one machine, and each machine keeps its own database
-// next to the exe, so there is nothing to unify.
+// something on exactly one machine, and each machine keeps its own inventory,
+// so there is nothing to unify.
 std::wstring canonicalPath(const std::wstring& path, const PathIdentity& id);
 
 // True when the host part of a UNC path is an address rather than a name.

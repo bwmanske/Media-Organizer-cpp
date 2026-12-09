@@ -3,6 +3,7 @@
 #include <windowsx.h>
 
 #include <shellapi.h>
+#include <shlobj.h>   // SHBrowseForFolder, for the data-folder picker
 
 #include <algorithm>
 #include <cmath>
@@ -26,11 +27,8 @@ const wchar_t* MainWindow::kClassName = L"MediaOrganizerMainWindow";
 
 MainWindow::MainWindow(HINSTANCE instance)
     : instance_(instance),
-      cfgMgr_([] {
-          wchar_t buf[32768];
-          GetModuleFileNameW(nullptr, buf, 32768);
-          return fs::path(buf).parent_path().wstring();
-      }()) {}
+      homeSetup_(ConfigManager::prepareHome()),
+      cfgMgr_(homeSetup_.home) {}
 
 // static
 bool MainWindow::create(HINSTANCE instance, int showCmd) {
@@ -79,7 +77,7 @@ const wchar_t* const* MainWindow::fieldLabels() {
         L"TVDB API key", L"TVDB PIN", L"TMDB API key", L"Max path length",
         L"Max name length", L"No-dialogue titles (;)", L"Series folder levels",
         L"Max share moved %", L"Silent year <", L"Plex drives (;)",
-        L"Movie height p", L"TV height p"};
+        L"Movie height p", L"TV height p", L"Data folder (database, logs)"};
     return labels;
 }
 
@@ -114,6 +112,8 @@ void MainWindow::onCreate() {
     }
     dryRun_ = cfg.dryRun;
     llmFallback_ = cfg.useLlmFallback;
+    dataDir_ = cfg.dataDir;
+    for (const auto& note : homeSetup_.notes) addLocalLog(2, note);
     addLocalLog(1, L"Database: " + cfg.dbPath);
     addLocalLog(1, L"Config: " + cfgMgr_.configPath());
 
@@ -197,6 +197,9 @@ void MainWindow::buildToolbar() {
         buttons_.back().icon = Button::kIconPencil;
         btn(ID_EDIT_PLEX_DRIVES, L"");
         buttons_.back().icon = Button::kIconPencil;
+        // The data folder is one path, so a shell folder picker is the quicker
+        // way to point at it than typing it.
+        btn(ID_BROWSE_DATA, L"...");
         // Advanced switches: drawn in the form body, positioned by
         // layoutSettingsForm, saved by "Save Settings".
         chk(ID_ADV_SPLIT_TITLES, L"Split 'Show - Episode' titles", &splitTitles_);
@@ -442,6 +445,7 @@ std::wstring MainWindow::statusLine() {
     std::wostringstream out;
     out << L"Mode: " << (dryRun_ ? L"DRY RUN (no writes)" : L"APPLY")
         << L"   Files: " << (db_.isOpen() ? db_.countFiles() : 0);
+    if (!dataDir_.empty()) out << L"   Data: " << dataDir_;
     if (!lastJobScript_.empty())
         out << L"   Last job: " << lastJobScript_ << L" - " << lastJobMessage_;
     return out.str();
@@ -594,20 +598,23 @@ void MainWindow::layoutSettingsForm() {
     advCol2X_ = advColumns_ >= 2 ? advX + advW + gap : advX;
     advCol3X_ = advColumns_ >= 3 ? advCol2X_ + advW + gap : advCol2X_;
 
-    // Both drive lists leave room on their right for a pencil button.
+    // Both drive lists leave room on their right for a pencil button, and the
+    // data folder leaves room for its "..." picker.
     const int drivesW = std::max(120, w - 36);
     for (int i = 0; i < kFieldCount; ++i) {
         // The Advanced numbers follow their column instead of this grid, and the
-        // drive lists get their own width for the pencil button beside them.
+        // fields with a button beside them get their own width.
         if (!edits_[i]) continue;
-        const bool drives = (i == kFieldSourceDrives || i == kFieldPlexDrives);
-        if (!drives && isNumericField(i)) continue;
+        const bool withButton = (i == kFieldSourceDrives || i == kFieldPlexDrives ||
+                                 i == kFieldDataDir);
+        if (!withButton && isNumericField(i)) continue;
         MoveWindow(edits_[i], editX, grid_.rc.Y + fieldRow(i) * 32,
-                   drives ? drivesW : w, 26, TRUE);
+                   withButton ? drivesW : w, 26, TRUE);
     }
     for (auto& b : buttons_) {
         const int field = b.id == ID_EDIT_PLEX_DRIVES ? kFieldPlexDrives
-                        : b.id == ID_EDIT_DRIVES      ? kFieldSourceDrives : -1;
+                        : b.id == ID_EDIT_DRIVES      ? kFieldSourceDrives
+                        : b.id == ID_BROWSE_DATA      ? kFieldDataDir : -1;
         if (field < 0) continue;
         b.rc = gp::Rect(editX + drivesW + 6, grid_.rc.Y + fieldRow(field) * 32 - 1, 30, 28);
     }
@@ -779,6 +786,7 @@ void MainWindow::loadSettingsForm() {
     set(kFieldSilentYear, std::to_wstring(cfg.languageSilentYearBefore));
     set(kFieldMovieHeight, std::to_wstring(cfg.plexMovieHeight));
     set(kFieldTvHeight, std::to_wstring(cfg.plexTvHeight));
+    set(kFieldDataDir, cfg.dataDir);
     std::wstring noDialogue;
     for (size_t i = 0; i < cfg.languageNoDialogueTitles.size(); ++i) {
         if (i) noDialogue += L";";
@@ -904,12 +912,72 @@ void MainWindow::saveSettingsForm() {
     cfg.plexMovieHeight = std::max(0, std::min(4321, std::stoi(get(kFieldMovieHeight))));
     cfg.plexTvHeight = std::max(0, std::min(4321, std::stoi(get(kFieldTvHeight))));
     cfg.languageNoDialogueTitles = splitSemi(get(kFieldNoDialogueTitles));
+
+    // The data folder. The field shows the resolved path, so a value equal to the
+    // default (<home>\data) is stored as empty: the folder then follows the home
+    // instead of being pinned to one absolute path.
+    {
+        std::wstring typed = get(kFieldDataDir);
+        while (!typed.empty() && (typed.back() == L'\\' || typed.back() == L'/'))
+            typed.pop_back();
+        const std::wstring def = cfgMgr_.rootDir() + L"\\data";
+        const bool isDefault = typed.empty() || iequals(typed, def);
+        cfg.dataDirSetting = isDefault ? L"" : typed;
+        const std::wstring resolved = isDefault ? def : typed;
+        if (!iequals(resolved, dataDir_)) {
+            addLocalLog(2, L"Data folder set to " + resolved
+                              + L". Reports, the review queue and the decisions file are"
+                              + L" written there from now on, but the inventory database and"
+                              + L" the job logs stay in " + dataDir_ + L" until the program is"
+                              + L" restarted - and nothing is copied for you: move"
+                              + L" media_inventory.db into the new folder first, or the"
+                              + L" inventory starts empty.");
+        }
+    }
+
     bool ok = cfgMgr_.save(cfg, &err);
     if (ok) ok = cfgMgr_.saveSecrets(cfg, &err);
     addLocalLog(ok ? 1 : 3, ok ? L"Settings saved." : L"Could not save settings: " + err);
     loadSettingsForm();
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
+
+// The "..." beside the data-folder field: the shell folder picker. Like the drive
+// list editor it only changes the field; "Save Settings" is what stores it, and the
+// database itself is only opened again at the next start.
+static int CALLBACK DataDirBrowseCallback(HWND hwnd, UINT msg, LPARAM, LPARAM data) {
+    if (msg == BFFM_INITIALIZED && data)
+        SendMessageW(hwnd, BFFM_SETSELECTIONW, TRUE, data);
+    return 0;
+}
+
+void MainWindow::browseDataDir() {
+    wchar_t cur[8192] = L"";
+    if (edits_[kFieldDataDir]) GetWindowTextW(edits_[kFieldDataDir], cur, 8192);
+
+    const HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    const bool ownCom = SUCCEEDED(hr);
+    BROWSEINFOW bi{};
+    bi.hwndOwner = hwnd_;
+    bi.lpszTitle = L"Pick the folder for the database, logs and reports:";
+    bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE | BIF_EDITBOX;
+    bi.lpfn = DataDirBrowseCallback;
+    bi.lParam = reinterpret_cast<LPARAM>(cur);
+    std::wstring picked;
+    if (const PIDLIST_ABSOLUTE pidl = SHBrowseForFolderW(&bi)) {
+        wchar_t path[4096] = L"";
+        if (SHGetPathFromIDListW(pidl, path)) picked = path;
+        CoTaskMemFree(pidl);
+    }
+    if (ownCom) CoUninitialize();
+
+    if (picked.empty()) return;
+    if (edits_[kFieldDataDir]) SetWindowTextW(edits_[kFieldDataDir], picked.c_str());
+    addLocalLog(2, L"Data folder set to " + picked
+                      + L" - press \"Save Settings\" to store it, and restart to move"
+                      + L" the database and job logs there.");
+}
+
 
 // Pencil button beside a drive-list field: modal list editor. It only edits the
 // text field - nothing is written to config.json until "Save Settings".
@@ -1092,8 +1160,12 @@ void MainWindow::onCommand(WPARAM wParam) {
         InvalidateRect(hwnd_, nullptr, FALSE);
         break;
     case ID_OPEN_DATA: {
+        // The folder the running program actually writes to - the same one the
+        // status line names - not whatever a later Settings edit configured for
+        // the next start.
         const Config cfg = cfgMgr_.load();
-        ShellExecuteW(hwnd_, L"open", cfg.dataDir.c_str(), nullptr, nullptr, SW_SHOW);
+        const std::wstring dir = dataDir_.empty() ? cfg.dataDir : dataDir_;
+        ShellExecuteW(hwnd_, L"open", dir.c_str(), nullptr, nullptr, SW_SHOW);
         break;
     }
     case ID_SCAN:
@@ -1149,6 +1221,9 @@ void MainWindow::onCommand(WPARAM wParam) {
         break;
     case ID_EDIT_PLEX_DRIVES:
         openDrivesDialog(kFieldPlexDrives);
+        break;
+    case ID_BROWSE_DATA:
+        browseDataDir();
         break;
     case ID_TEST_LLM:
     case ID_TEST_TVDB:

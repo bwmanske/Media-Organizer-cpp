@@ -45,7 +45,7 @@ front ends share behavior exactly.
 | Module | Role |
 |---|---|
 | `common` | UTF-8 ↔ UTF-16 conversion, exe directory, timestamp stamps |
-| `Config` | `config.json` + `config_local.json` load/save; env-var secrets |
+| `Config` | `config.json` + `config_local.json` load/save; env-var secrets; the home folder (default, override, first-run copy) and every derived path |
 | `Database` | SQLite wrapper, schema, upserts, caches, actions log |
 | `Ffprobe` | `ffprobe -print_format json` subprocess + stream parsing; stdout is drained on a helper thread while the process is awaited, because a multi-stream probe JSON (30-100 KB) overflows the default pipe buffer and would otherwise deadlock until the timeout |
 | `Hashing` | SHA-256 over files (hand-written, no OpenSSL) |
@@ -266,7 +266,7 @@ engine canonicalizes instead of asking the user to be consistent:
   collapses separators, lower-cases the host only, strips a DNS suffix of the local
   machine, and replaces a numeric host with the name it resolves to. A local volume
   is left alone: a bare letter is meaningful on one machine, and each machine keeps
-  its own database next to the exe.
+  its own inventory in its own user profile.
 - `remoteRootAsUnc()` expands a remote root written as a letter. `WNetGetConnectionW`
   wants the device as `Z:`, **not** `Z:\` - with the backslash it returns nothing,
   which is how the first version quietly did nothing at all. The unit test that
@@ -299,6 +299,50 @@ engine canonicalizes instead of asking the user to be consistent:
 The switch is `normalize_paths` (default on, shown as **Canonical share paths** in
 Settings > Advanced). Off, both passes return immediately and the log says so, which
 restores the 0.5.2 behaviour exactly.
+
+### The program's own files: home folder and data folder
+
+Until 0.7.0 the program read `config.json` and wrote `data\` beside the executable,
+so an inventory belonged to a build folder: a rebuild into `build\Release`, or
+copying the exe to another machine, started from an empty library. `ConfigManager`
+resolves a **home** instead.
+
+- `defaultHomeDir()`: `MEDIAORGANIZER_HOME` if set, otherwise
+  `SHGetFolderPathW(CSIDL_APPDATA)` + `\MediaOrganizer`. The shell folder API rather
+  than the `APPDATA` variable, so an unusual profile path stays correct. If that
+  folder cannot be created - a service context, a roaming profile that is not
+  mounted yet - the exe folder is used and the reason is logged instead of the
+  program failing to start.
+- `prepareHome()` runs before any configuration is read. It creates the folder, and
+  only when the folder did not exist *and* the folder the exe runs from holds a
+  `config.json` does it call `copyUserFiles()`, which copies `config.json`,
+  `config_local.json` and every regular file under `data\` - including a `-wal`
+  journal, so a journal is never orphaned. Nothing beside the exe is deleted.
+  Order matters in both places that call it: the CLI calls it before constructing
+  its `ConfigManager`, and in `MainWindow` the member `homeSetup_` is declared
+  before `cfgMgr_` so initialization order gives the same result.
+- Two guards on that copy, both exercised: an existing home is never refilled, so a
+  `config.json` deleted on purpose stays deleted, and `copyUserFiles()` answers 0
+  when there is nothing to bring over.
+- `finalize()` is the only place that derives `dataDir`, `dbPath`, `logDirectory`,
+  `reportsDir` and the two queue paths, so one `data_dir` setting moves all of them.
+  `cleanDir`/`joinDir` keep the path arithmetic honest: no doubled separator, a
+  volume root keeps its trailing separator (`C:\` is not the same as `C:`), and a
+  `data_dir` of blanks or separators alone falls back to `<home>\data`.
+- The GUI opens the database and the job logs at startup, so a data-folder change
+  takes effect at the next start. `MainWindow` therefore keeps `dataDir_` = the
+  folder the *open* database belongs to: the status line and **Open Data Folder**
+  use it, while the Settings field shows the configured value, so the interface
+  cannot claim a folder it is not writing to.
+- `--cli paths` prints the resolved map together with the row count of the database
+  it opens, and `mo_probe_network.exe` reads the same home. A scratch run sets
+  `MEDIAORGANIZER_HOME`, which is how the measurements in `docs/engineEvaluation.md`
+  are taken without touching a real inventory.
+
+`prepareHome`'s copy is deliberately not a unit test: it reads the folder the test
+binary runs from, and here that is a real 67,588-row inventory. `copyUserFiles()` is
+the part with logic and is tested between two temp folders; the migration itself is
+checked by running the program (0.7.0 in `docs/history.md`).
 
 ### WinHTTP gotcha
 
