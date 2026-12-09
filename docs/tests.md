@@ -8,7 +8,7 @@ build\Debug\mo_tests.exe        # prints "<n> checks, <failures> failures"
 ctest --test-dir build -C Debug # runs the same binary as test "unit_tests"
 ```
 
-Current status: **886 checks, 0 failures**.
+Current status: **890 checks, 0 failures**.
 
 The suite is a tiny dependency-free harness (`tests/harness.h`:
 `CHECK`, `CHECK_EQ`, counters) driven from `tests/test_main.cpp`. No
@@ -24,7 +24,7 @@ under `%TEMP%` and skip themselves when ffprobe/ffmpeg are missing.
 | `test_util.cpp` | UTF-8 ↔ UTF-16 round-trips, string helpers, stamps |
 | `test_textmatch.cpp` | title normalization, similarity thresholds, the documented containment rule (`Breaking Bad` vs `Breaking` matches) |
 | `test_nameparse.cpp` | rule-based parser: `SxxExx` variants (incl. scene version suffixes such as `S01E21v2`), year detection, delimiter cleanup, release-naming scrub (encode markers such as `1080p`, `WEB-DL`, `[Bluray-1080p]` are cut from the title), title-edge leftovers (`S01e01-Title` → no leading `-`, trailing ` - v3` cut), season-dir regex `^(.+?)\s*\((\d{4})\)\s*S(\d{1,3})\s*E(\d{1,4})$`, ambiguous names → needs-review; **series-name derivation**: `splitShowAndEpisode`, `folderHints` (series/year/season/episode-count from `Show (1999) S04 E24`, layout folders rejected, `levels = 0` disables, a season directory that carries both a subtitle dash and season markers - `Show - Subtitle (2025) S01 E12 (complete)` - keeps the subtitle in the series name), `seriesNameCandidates` order and the `split_titles`/`folder_series`/`raw_title_first` switches, season/episode taken from a season directory (`Episode 11 - Title`, `07 - Title`) with `parse_folder_seasons` off/on; **season directory names**: strict and loose agree on `Show (2001) S02 E24`, and the loose parser also reads `Show () S01 E`, `Show (2023) S01 E12 (complete)`, `Bewitched Season 2 1080p h265`, `Scrubs 2001 S1`, `Futurama S04 E24 (1999)` and a bare `Season 2` (empty show, matched by season), keeps brackets inside a name (`The Office (US)`), and rejects `Video`, `TV`, `Season 1999` and a bare `2` in both forms |
-| `test_path.cpp` | sanitizing illegal characters, template rendering, `shortenName` (incl. `keep_extension`), long-path `\\?\` prefix trigger at `min(260, max_path_length)` |
+| `test_path.cpp` | sanitizing illegal characters, template rendering, `shortenName` (incl. `keep_extension`), long-path `\\?\` prefix trigger at `min(260, max_path_length)` - including the `\\?\UNC\` variant a library on another machine needs, and that short UNC paths (the usual case for a share) get no prefix at all |
 | `test_hash.cpp` | SHA-256 against canonical vectors: `"abc"`, the 56-byte two-block boundary case (`248d6a61…06c1`), 1,000,000 × `a` (`cdc76e5c…12cd0`) — cross-verified with `Get-FileHash`/`certutil` — plus small-file streaming edge cases |
 | `test_db.cpp` | schema init, upserts, status updates, cache tables, actions log |
 | `test_fileops.cpp` | move/copy with collisions, quarantine layout, empty-dir removal (temp dirs), and `long paths`: folders built past 260 characters, then created/stat'ed/hashed/deleted through the file helpers - the regression for the scan reporting "Cannot stat" and skipping the file, since MSVC's `<filesystem>` and stream open both refuse an unprefixed path that deep |

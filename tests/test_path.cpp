@@ -48,6 +48,16 @@ static void t_longpath() {
     CHECK(startsWith(lp, L"\\\\?\\"));
     CHECK(!startsWith(lp, L"\\\\?\\\\")); // exactly one prefix
     CHECK(startsWith(toLongPath(L"\\\\?\\C:\\already", 260), L"\\\\?\\"));
+    // A library on another machine: the UNC form needs the UNC variant of the
+    // prefix, or the API reads "host" as a drive name. Short UNC paths need no
+    // prefix at all, which is the common case for a mapped or addressed share.
+    CHECK_W(toLongPath(L"\\\\server\\share\\Video\\show.mkv", 260),
+            L"\\\\server\\share\\Video\\show.mkv");
+    const std::wstring bigUnc = L"\\\\server\\share\\Video\\" + std::wstring(300, L'y');
+    const std::wstring lpUnc = toLongPath(bigUnc, 260);
+    CHECK(startsWith(lpUnc, L"\\\\?\\UNC\\server\\share\\Video\\"));
+    CHECK(!startsWith(lpUnc, L"\\\\?\\UNC\\\\"));   // the host is not re-escaped
+    CHECK(!startsWith(lpUnc, L"\\\\?\\\\"));        // and never the drive form
 }
 
 static void t_season_dir() {
