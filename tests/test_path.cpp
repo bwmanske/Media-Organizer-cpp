@@ -48,6 +48,16 @@ static void t_longpath() {
     CHECK(startsWith(lp, L"\\\\?\\"));
     CHECK(!startsWith(lp, L"\\\\?\\\\")); // exactly one prefix
     CHECK(startsWith(toLongPath(L"\\\\?\\C:\\already", 260), L"\\\\?\\"));
+    // The exact boundary, measured against the real API rather than assumed:
+    // MAX_PATH is 260 including the terminating NUL, so 259 characters is the
+    // longest path the unprefixed forms accept and 260 already needs the prefix.
+    const std::wstring base = L"C:\\" + std::wstring(255, L'x');   // 258 chars
+    CHECK(static_cast<int>(base.size()) == 258);
+    CHECK_W(toLongPath(base, 260), base);                          // fits as is
+    const std::wstring edge = base + L"y";                         // 259
+    CHECK_W(toLongPath(edge, 260), edge);
+    const std::wstring over = edge + L"z";                         // 260
+    CHECK(startsWith(toLongPath(over, 260), L"\\\\?\\"));
     // A library on another machine: the UNC form needs the UNC variant of the
     // prefix, or the API reads "host" as a drive name. Short UNC paths need no
     // prefix at all, which is the common case for a mapped or addressed share.
@@ -58,6 +68,12 @@ static void t_longpath() {
     CHECK(startsWith(lpUnc, L"\\\\?\\UNC\\server\\share\\Video\\"));
     CHECK(!startsWith(lpUnc, L"\\\\?\\UNC\\\\"));   // the host is not re-escaped
     CHECK(!startsWith(lpUnc, L"\\\\?\\\\"));        // and never the drive form
+    // Same boundary on a share: four files in the reference library sit at
+    // exactly 260 characters under \\192.168.1.3, and the scan used to skip them.
+    const std::wstring uncEdge = L"\\\\server\\share\\" + std::wstring(244, L'z');
+    CHECK(static_cast<int>(uncEdge.size()) == 259);
+    CHECK_W(toLongPath(uncEdge, 260), uncEdge);
+    CHECK(startsWith(toLongPath(uncEdge + L"q", 260), L"\\\\?\\UNC\\server\\share\\"));
 }
 
 static void t_season_dir() {

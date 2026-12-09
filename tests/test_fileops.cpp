@@ -178,6 +178,30 @@ static void t_long_paths() {
     CHECK(deleteFile(file));
     CHECK(!pathExists(file));
 
+    // The off-by-one the reference library actually hit: the API accepts a path
+    // of 259 characters and refuses one of 260 (MAX_PATH counts the terminating
+    // NUL), so the prefix has to appear at 260, not above it. Four files on the
+    // \\192.168.1.3\Plex-K share sit at exactly that length, and every one of
+    // them was reported as "Cannot stat" and left out of the inventory.
+    std::wstring pad = tmp.wstring();
+    while (static_cast<int>(pad.size()) < 240)
+        pad += L"\\d";   // two characters at a time, to land just under the edge
+    CHECK(static_cast<int>(pad.size()) <= 245);
+    CHECK(createDirectories(pad));
+    CHECK(isDirectory(pad));
+    for (const int total : {259, 260, 261}) {
+        const int stem = total - static_cast<int>(pad.size()) - 1 - 4;
+        const std::wstring edge = joinPath(pad, std::wstring(stem, L'n') + L".mkv");
+        CHECK(static_cast<int>(edge.size()) == total);
+        { std::ofstream out(fs::path(apiPath(edge)), std::ios::binary); out << "abc"; }
+        CHECK(pathExists(edge));
+        const auto es = fileSizeOf(edge);
+        CHECK(es && *es == 3);
+        CHECK(fileMtimeOf(edge).has_value());
+        CHECK(!quickHash(edge).empty());
+        CHECK(deleteFile(edge));
+    }
+
     // Clean up with the \\?\ prefix forced on: remove_all walks the tree itself,
     // and it is the folders under here that are past 260 characters.
     std::error_code ec;

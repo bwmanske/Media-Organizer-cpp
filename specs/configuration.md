@@ -18,7 +18,7 @@ paths; trailing separators on roots are trimmed.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `source_drives` | string[] | — | roots to crawl (also used by cleanup/duplicates) |
+| `source_drives` | string[] | — | roots to crawl (also used by cleanup/duplicates). A root may be a local folder, a mapped drive letter or a network share (`\\server\share\folder`); rows are keyed by the path as written, so one library should be addressed the same way everywhere |
 | `plex_drives` | string[] | — | roots of the **already curated** library (the folders a Plex server serves). Scanned into the same inventory, but marked `source_kind='plex'` and left out of the organizing jobs |
 | `tv_destination_root` | string | — | destination for organized TV |
 | `movie_destination_root` | string | — | destination for organized movies |

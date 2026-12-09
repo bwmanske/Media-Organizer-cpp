@@ -13,9 +13,13 @@ a scriptable CLI.
   series name from the `Show - Episode` split and the folder chain
   (switchable under Settings → Advanced), optional LLM fallback
   (OpenAI-compatible), and a human review queue for everything else.
-- **Real data** — ffprobe quality metadata, SHA-256 duplicate
+- **Real data** - ffprobe quality metadata, SHA-256 duplicate
   detection with quality-ranked keep decisions, TVDB v4 and TMDB
   lookups with persistent caches.
+- **Any folder, anywhere** - source and Plex roots may be local folders, mapped
+  drives or shares on another machine (`\\server\share\Video`); files deeper than
+  the platform's path limit are inventoried and organized like any other, and an
+  offline share is reported and skipped instead of failing the run.
 - **Quarantine** - a switch per category: files ffprobe cannot read (each
   confirmed by a second probe), files whose names could never be worked out,
   and - off by default, with its own switches - files whose audio is in a
@@ -86,7 +90,7 @@ queue) lives next to the executable and is git-ignored.
 - `docs/tests.md` — test suite
 - `docs/engineEvaluation.md` - measured behaviour on a real library (9,601
   unorganized files plus a 57,987-file curated Plex library, dry runs)
-- `docs/history.md` - version history (current: **0.5.1**)
+- `docs/history.md` - version history (current: **0.5.2**)
 - `specs/` — platform-independent specifications (porting target)
 
 ## Repository layout

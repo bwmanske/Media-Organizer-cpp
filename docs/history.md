@@ -1,5 +1,56 @@
 # Version History
 
+## 0.5.2 - 2026-12-09 (a library on another computer, and the 260th character)
+
+Checking that a source drive can be a share on another machine turned up the
+off-by-one that 0.5.1 had left behind. Scanning `\\192.168.1.3\Plex-K\Overflow`
+(4,011 files, 4,009 of them video) into a scratch inventory logged four warnings:
+
+```
+[WARNING] [SCAN] Cannot stat \\192.168.1.3\Plex-K\Overflow\Split File Encodes\
+The New Woody Woodpecker Show (1999) S01 1080p PCOCK.WEB-DL.AAC2.0.H.264-iVy\
+The.New.Woody.Woodpecker.Show.S01E01-E03.Wiener.Wars.&.Electric.Chilly...mkv
+```
+
+Every one of those paths is **exactly 260 characters**, while a 315-character file
+on the same share was inventoried without any trouble. So the 0.5.1 prefixing worked
+- except at one particular length. `toLongPath()` added the prefix to paths *longer
+than* 260, which is one character late: `MAX_PATH` is 260 **including the terminating
+NUL**, so 259 characters is the longest path the unprefixed API accepts, and 260 is
+already refused.
+
+Measured rather than argued, with this program's own exe: three real tiny MKVs in
+the same folder, file names sized so the full paths land on 259, 260 and 261.
+
+| path length | before | after |
+|---|---|---|
+| 259 | inventoried | inventoried |
+| 260 | `Cannot stat`, left out | inventoried |
+| 261 | inventoried (prefixed) | inventoried (prefixed) |
+
+- The trigger is now `min(max_path_length, 259)`, in one place: `toLongPath()`, which
+  `apiPath()` and every file helper go through.
+- Why nobody hit this locally: the reference library contains no path of exactly 260
+  characters (4 at 259, 2 at 261, longest 395). A share full of long `.WEB-DL.`
+  release names runs right into that length. It also stays invisible from scripts -
+  `python.exe` declares `longPathAware`, so the limit is lifted for it, and ffprobe
+  does its own long-path handling. Only a process like this one meets the wall.
+- A share was also verified end to end, which had never been measured: see
+  `docs/engineEvaluation.md`. 4,009 files on `\\192.168.1.3\Plex-K\Overflow`, 5.5 TB,
+  every row carrying sizes and mtimes identical to a direct read of the share, a
+  probe and a quick hash; 0.19 s per file, so the network costs about a third again
+  what a local disk costs.
+- Unreachable roots behave: a dead IP, an unknown host name and a valid host with a
+  missing share each log one `[SCAN] Path not found, skipping:` warning and the job
+  finishes normally. The timeouts cost seconds per root, not a hang.
+- For a share past the limit the prefix must be `\\?\UNC\host\share\...`; the plain
+  `\\?\` form is rejected (error 123). Tests assert both, and `\\?\UNC\` was
+  confirmed against a file on that share.
+- **Tests: 890 -> 918 checks, 0 failures.** `test_path.cpp` gained the exact boundary
+  (258/259/260, drive and UNC form); `test_fileops.cpp` gained the same boundary at
+  the filesystem level - files created, stat'ed, hashed and deleted at 259, 260 and
+  261 characters, which is the shape of the four files this release recovers.
+
 ## 0.5.1 - 2026-12-09 (files deeper than 260 characters are no longer invisible)
 
 The live scan of the Plex library surfaced a defect that had been hiding in the

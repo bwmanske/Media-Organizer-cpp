@@ -84,10 +84,16 @@ std::wstring joinPath(const std::wstring& a, const std::wstring& b) {
 }
 
 std::wstring toLongPath(const std::wstring& path, int maxPathLength) {
-    // The \\?\ prefix is a Win32 API requirement: it becomes necessary once a
-    // path exceeds 260 characters, even if the configured policy limit is
-    // higher (checkPathLengths handles the policy side).
-    const int trigger = std::min(maxPathLength, 260);
+    // The \\?\ prefix is a Win32 API requirement, and the trigger is one less
+    // than the number everyone quotes: MAX_PATH is 260 *including the terminating
+    // NUL*, so a path of exactly 260 characters is already refused. Measured with
+    // this program's own exe (which, unlike Python, has no longPathAware manifest,
+    // so the limit applies to it): a file at 259 characters stats fine, one at
+    // 260 fails with "Cannot stat", one at 261 fails until the prefix is added.
+    // The same rule holds for a share: four files on \\192.168.1.3\Plex-K were
+    // skipped, each path exactly 260 characters.
+    // checkPathLengths handles the policy side, which is a separate question.
+    const int trigger = std::min(maxPathLength, 259);
     if (static_cast<int>(path.size()) <= trigger) return path;
     if (startsWith(path, L"\\\\?\\")) return path;
     // Lexical absolute normalization (no filesystem access, mirrors

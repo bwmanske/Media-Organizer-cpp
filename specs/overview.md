@@ -61,7 +61,11 @@ real change.
 - NFR1 — Non-ASCII file names must survive end to end (Unicode paths;
   UTF-8 for text/JSON/storage layers).
 - NFR2 - Long paths beyond the platform limit must still be operable: both when
-  reading/inventorying an existing file and when moving one.
+  reading/inventorying an existing file and when moving one. The limit is 260
+  characters *including the terminating NUL*, so the extended-path prefix is
+  required from 260 up, and for a share it must be the `\\?\UNC\host\share` form.
+- NFR2b - A source or Plex root may live on another machine (mapped drive or UNC
+  share); an unreachable root is reported and skipped rather than fatal.
 - NFR3 — Jobs must be cancellable at file boundaries without leaving
   half-moved files.
 - NFR4 — Never overwrite an existing destination; disambiguate with a

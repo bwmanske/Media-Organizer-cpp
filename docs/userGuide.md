@@ -38,6 +38,25 @@ string pass, no ffprobe or hashing for unchanged files), so parser
 improvements reach an existing inventory by themselves. Files that have
 already been planned, moved or quarantined keep their recorded state.
 
+### A drive on another computer
+
+`source_drives` and `plex_drives` may name folders on any accessible path,
+including a share on another machine — either a UNC path
+(`\\server\Share\Video`) or a mapped drive letter (`Z:\Video`). The GUI's drive
+dialog accepts both: type the path in the edit box and press **Add**, or use
+**Browse** and navigate into Network. The scan, the change detection between
+scans, ffprobe and the hash pass all work over the network unchanged; measured,
+scanning a share costs about 0.19 s per file against 0.14 s on a local disk.
+
+Two things to keep in mind:
+
+- **Be consistent about the form.** The inventory keys rows by path, so the same
+  library addressed once as `\\server\Share\Video` and once as `Z:\Video` is two
+  sets of rows, and the jobs will treat them as unrelated copies. Pick one form.
+- **An offline drive is not an error.** A root that cannot be reached logs one
+  `[SCAN] Path not found, skipping: …` warning and the rest of the scan carries
+  on, so a sleeping machine costs a few seconds rather than breaking the run.
+
 ## Using the GUI
 
 Start `MediaOrganizer.exe`. The tab strip picks a tab; each tab shows

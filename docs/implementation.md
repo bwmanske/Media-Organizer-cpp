@@ -217,19 +217,30 @@ not flagging anyway).
 
 ### Long-path gotcha
 
-MSVC's `<filesystem>` and its stream opens refuse any path over 260 characters
-unless it carries the `\\?\` prefix - quietly, through the `error_code`
-overload. The organizer never noticed, because every path it *builds* goes
-through `toLongPath()` with the configured `max_path_length`; the read side did
-not, so `fileSizeOf` returned nothing for a deep file, the scan logged
-"Cannot stat" and left it out of the inventory (123 files in the reference
-library, 261-395 characters). `apiPath()` in `PathSafety.cpp` applies the API's
-own 260-character trigger and is used by every file helper there, by
-`quickHash`, and by `removeEmptyDirs` - the configured length limit stays a
-policy about what may be created, not what may be read.
+MSVC's `<filesystem>` and its stream opens refuse any path of 260 characters or
+more unless it carries the `\\?\` prefix - quietly, through the `error_code`
+overload. The count is one less than the number quoted in the documentation,
+because `MAX_PATH` includes the terminating NUL: 259 characters is the longest
+path accepted unprefixed, and 260 already needs the prefix. The organizer never
+noticed, because every path it *builds* goes through `toLongPath()` with the
+configured `max_path_length`; the read side did not, so `fileSizeOf` returned
+nothing for a deep file, the scan logged "Cannot stat" and left it out of the
+inventory (123 files in the reference library, 261-395 characters, and 4 more on
+a share at exactly 260). `apiPath()` in `PathSafety.cpp` applies the API's own
+259-character trigger and is used by every file helper there, by `quickHash`, and
+by `removeEmptyDirs` - the configured length limit stays a policy about what may
+be created, not what may be read.
 
-Two related things do *not* need it and one still does not work:
+A path for a share needs the other form of the prefix, `\\?\UNC\host\share\...`;
+prefixing a UNC path with plain `\\?\` is rejected by the API with error 123.
+`toLongPath()` picks the form by looking at the leading `\\`.
 
+Two related processes do *not* see this limit and one case still does not work:
+
+- `python.exe` declares `longPathAware` in its manifest, so a script stat'ing a
+  260-character path succeeds while this exe fails - which is how the off-by-one
+  hid for two releases. A C++ exe built without that manifest declaration gets
+  the strict limit.
 - ffprobe takes the path as an argument and does its own long-path handling, so
   probing a 395-character path succeeds either way.
 - The scan's `recursive_directory_iterator` yields children of a directory that

@@ -806,6 +806,52 @@ The remaining limit is measured too: the walk still does not descend into a
 path). In this library the deepest folder is 144 characters, so nothing is hidden
 by that today.
 
+## A library on another machine (v0.5.2)
+
+Every measurement so far was a local disk. This one scans a share on a second
+Windows PC, `\\192.168.1.3\Plex-K\Overflow`, addressed by UNC rather than through a
+mapped drive letter, into a scratch workspace with its own database:
+
+| measurement | result |
+|---|---|
+| content of the share | 4,011 files, 4,009 of them video, 5.5 TB, 145 folders, longest path 315 characters |
+| first scan | 12.6 min for 3,996 new files: **0.19 s per file**, against 0.14 s on a local disk - the network costs about a third again as much |
+| rows written | 4,009 - exactly the video-file count a direct walk of the share finds |
+| values stored | every `file_size` identical to `os.stat` on the share, every `file_mtime` within 0.0 s (the FILETIME-to-epoch conversion is stable across SMB); all 4,009 rows carry probe detail and a quick hash |
+| parse | 3,667 `PARSED`, 342 `NEEDS_REVIEW` (unparseable filenames - the same behaviour as locally, nothing about the share involved) |
+| second scan | `4 processed, 342 re-parsed, 3663 skipped (unchanged)`, 5 s: change detection works over the network, and the 342 re-parses are the name-only pass over the review rows, not a re-probe |
+| unreachable roots | a dead IP, an unknown host name and a reachable host with a missing share each log `[SCAN] Path not found, skipping: <root>` and the job ends normally; the timeouts cost ~7 s per root, not a hang |
+| probe and hash over SMB | ffprobe reads a remote MKV as if it were local; the hash pass reads its 2 MB (head and tail) per file without incident |
+
+The scan found a defect that only this kind of source exposes. Four files were
+skipped with `[SCAN] Cannot stat …`, and all four paths were **exactly 260
+characters** - while a 315-character file in the same tree was inventoried without
+problem. That is the off-by-one in the 0.5.1 fix: `MAX_PATH` is 260 including the
+terminating NUL, so the unprefixed API stops at 259, and the prefix was only being
+added *above* 260. The boundary was then pinned down with the exe itself, on three
+identical tiny MKVs whose full paths were made 259, 260 and 261 characters long:
+
+| path length | 0.5.1 | 0.5.2 |
+|---|---|---|
+| 259 | inventoried | inventoried |
+| 260 | `Cannot stat`, left out of the inventory | inventoried |
+| 261 | inventoried (prefixed) | inventoried (prefixed) |
+
+After the trigger became `min(max_path_length, 259)` the re-scan reported
+`Scan complete: 4 processed, 342 re-parsed, 3663 skipped (unchanged), 4009 total in
+inventory.` with **no warnings**, and those four rows carry the same full detail as
+the rest - `TV/PARSED`, `h264 High@40 1080p`, audio and subtitle languages, a quick
+hash, sizes matching the share to the byte.
+
+Two things about shares are worth recording because they mislead anyone testing
+from a script: `python.exe` declares `longPathAware` in its manifest, so a 260- or
+315-character path works from Python and from any long-path-aware process while a
+plain C++ exe fails at 260; and a share path past the limit needs `\\?\UNC\host\
+share\…` - prefixing a UNC path with plain `\\?\` is rejected with error 123.
+
+The library on that machine was **not** added to the live configuration; all of
+this ran in a scratch workspace against its own database.
+
 ## How to re-run this evaluation
 
 See the "Real-library dry run" section of `docs/tests.md` (process

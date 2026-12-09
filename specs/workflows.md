@@ -13,7 +13,9 @@ Cancellation stops at the next file boundary.
 ## scan (inventory)
 
 1. For each `source_drives` root, then each `plex_drives` root: recursive walk;
-   consider files whose extension ∈ video ∪ unrecognized media extensions.
+   consider files whose extension ∈ video ∪ unrecognized media extensions. A root
+   that cannot be reached — missing path, offline machine, wrong share name — is
+   logged as a warning and skipped, never fatal.
    Rows found under the Plex roots are stored with `source_kind='plex'`
    (`plex_mark_curated`) — the same table, one extra column, so the curated
    library can be reported on without ever being organized (configuration §12).
