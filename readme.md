@@ -80,9 +80,9 @@ queue) lives next to the executable and is git-ignored.
 - `docs/userGuide.md` — how to use it
 - `docs/implementation.md` — architecture and build internals
 - `docs/tests.md` — test suite
-- `docs/engineEvaluation.md` - measured behaviour on a real library (9,478
-  unorganized files plus a 30,692-file curated Plex library, dry runs)
-- `docs/history.md` - version history (current: **0.5.0**)
+- `docs/engineEvaluation.md` - measured behaviour on a real library (9,601
+  unorganized files plus a 57,987-file curated Plex library, dry runs)
+- `docs/history.md` - version history (current: **0.5.1**)
 - `specs/` — platform-independent specifications (porting target)
 
 ## Repository layout

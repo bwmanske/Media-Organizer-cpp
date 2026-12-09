@@ -305,8 +305,10 @@ Setup, in order:
    (*Plex rows = curated*), and they carry the stream detail the comparison
    needs: codec profile and level, HDR tag, pixel format, and one entry per audio
    and subtitle track with its language and whether a player would pick it by
-   default. Expect the scan to be probe-bound: the 30,692-file Plex library here
-   took 94 minutes, about 0.2 s per file.
+   default. Expect the scan to be probe-bound: the 57,987-file Plex library here
+   took 155 minutes for the whole scan (0.14 s per file, including the one-time
+    re-probe of rows written by an earlier scan), and a scan afterwards that finds
+    nothing changed takes a minute.
 3. **Plex  Compare with Plex** (or `--cli plex`). It pairs each uncurated row
    with the curated copy of the same title - same show/season/episode, or same
    title and year - scores both copies and writes a report. Nothing is moved, in
@@ -346,21 +348,21 @@ Two things the rules deliberately do not score:
   duplicates job is the one that quarantines copies, and it leaves curated files
   alone unless *Jobs may move Plex rows* is switched on.
 
-A measured dry run against this library (30,692 curated files scanned, of which
-29,928 parsed; 9,478 uncurated files):
+A measured dry run against this library (57,987 curated files scanned, of which
+57,159 parsed; 9,601 uncurated files):
 
 ```
-[PLEX] 29928 curated row(s) of 36039 considered.
-[PLEX] 414 title(s) exist on both sides.
-[PLEX] Zombieland (MOVIE Zombieland / 2009): keep Plex - Plex 129.0 vs new 120.0
-414 title(s) compared: Plex copy better in 249, uncurated copy better in 138,
-identical 0, tied 27 (414 re-probed). Nothing was moved.
+[PLEX] 57159 curated row(s) of 66173 considered.
+[PLEX] 422 title(s) exist on both sides.
+[PLEX] 12 Angry Men (MOVIE 12 Angry Men / 1957): keep Plex - Plex 159.0 vs new 131.0
+422 title(s) compared: Plex copy better in 256, uncurated copy better in 140,
+identical 0, tied 26 (0 re-probed). Nothing was moved.
 ```
 
 The report is `data\reports\plex_compare_comparison_<stamp>.csv` (and `.json`),
 one row per title: both paths, both video encodes, both audio and subtitle track
-lists, both scores, the verdict and the notes that made it differ. Of those 414
-pairs, 89 were decided by the H.264 High 4.1 rule and 14 carry a
+lists, both scores, the verdict and the notes that made it differ. Of those 422
+pairs, 93 were decided by the H.264 High 4.1 rule and 83 carry a
 "check by eye" colour note. The verdicts are only as good as the pairing: a title
 that the parser could not read on one side simply does not appear, so scanning
 and parsing the uncurated files first is what makes the report complete.

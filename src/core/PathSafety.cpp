@@ -9,37 +9,49 @@ namespace mo {
 
 namespace fs = std::filesystem;
 
+// Win32 refuses a path longer than 260 characters unless it carries the \\?\
+// prefix, and MSVC's <filesystem> does not add that prefix itself. So every
+// helper in this file that touches the filesystem adds it, using the API's own
+// trigger: the configured max_path_length is a policy about what the organizer
+// may *create* (checkPathLengths, and FileOps passing it to toLongPath), while
+// reading a library must work whatever the depth of the folder it found a file
+// in. Without this, deep folders are invisible: the scan enumerated the file,
+// reported "Cannot stat", and left it out of the inventory.
+std::wstring apiPath(const std::wstring& path) {
+    return toLongPath(path, 260);
+}
+
 bool pathExists(const std::wstring& path) {
     std::error_code ec;
-    return fs::exists(fs::path(path), ec);
+    return fs::exists(fs::path(apiPath(path)), ec);
 }
 
 bool isDirectory(const std::wstring& path) {
     std::error_code ec;
-    return fs::is_directory(fs::path(path), ec);
+    return fs::is_directory(fs::path(apiPath(path)), ec);
 }
 
 bool createDirectories(const std::wstring& path) {
     std::error_code ec;
-    fs::create_directories(fs::path(path), ec);
+    fs::create_directories(fs::path(apiPath(path)), ec);
     return !ec || isDirectory(path);
 }
 
 bool deleteFile(const std::wstring& path) {
     std::error_code ec;
-    return fs::remove(fs::path(path), ec) && !ec;
+    return fs::remove(fs::path(apiPath(path)), ec) && !ec;
 }
 
 std::optional<long long> fileSizeOf(const std::wstring& path) {
     std::error_code ec;
-    const auto sz = fs::file_size(fs::path(path), ec);
+    const auto sz = fs::file_size(fs::path(apiPath(path)), ec);
     if (ec) return std::nullopt;
     return static_cast<long long>(sz);
 }
 
 std::optional<double> fileMtimeOf(const std::wstring& path) {
     std::error_code ec;
-    const auto t = fs::last_write_time(fs::path(path), ec);
+    const auto t = fs::last_write_time(fs::path(apiPath(path)), ec);
     if (ec) return std::nullopt;
     // Convert to a POSIX-like epoch seconds value (only used for change
     // detection, like the Python mtime comparison).

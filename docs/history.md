@@ -1,5 +1,60 @@
 # Version History
 
+## 0.5.1 - 2026-12-09 (files deeper than 260 characters are no longer invisible)
+
+The live scan of the Plex library surfaced a defect that had been hiding in the
+warning log. 123 files on `H:\Overflow\Video` were reported as
+
+```
+[WARNING] [SCAN] Cannot stat H:\Overflow\Video\Anime Series (complete)\Bogus Skill
+＜＜Fruitmaster＞＞ ~About that time I became able to eat unlimited numbers of Skill
+Fruits (that kill you)~ (2025) S01 E12\...mkv
+```
+
+and left out of the inventory. They are not broken: the longest is 395 characters,
+it reads fine from Python, and `ffprobe` probes it successfully, prefix or no
+prefix.
+What failed was the engine's own measuring step. `fileSizeOf` / `fileMtimeOf`
+handed the raw path to `std::filesystem`, and MSVC's `<filesystem>` refuses any
+path over 260 characters unless it carries the `\\?\` prefix - so the scan
+enumerated the file, failed to stat it, warned, and moved on. Nothing else in the
+program was affected that way, because the paths the *organizer* builds already
+went through `toLongPath()`: `specs/overview.md` NFR2 ("long paths beyond the
+platform limit must still be operable") held for moving and renaming, and silently
+did not hold for reading a library.
+
+- A shared helper, `apiPath()`, applies the API's own 260-character rule rather
+  than the configured `max_path_length` - that setting is a policy about what the
+  organizer may *create*, not about what it may read. `pathExists`,
+  `isDirectory`, `createDirectories`, `deleteFile`, `fileSizeOf` and
+  `fileMtimeOf` all go through it now, so the fix is in one place instead of at
+  each call site.
+- The same rule for `quickHash`: MSVC's stream open fails on the unprefixed path
+  too, so an inventory row for a deep file would have existed with no hash and
+  the duplicates job could never have grouped it.
+- `removeEmptyDirs` canonicalizes and removes through the same helper. Before, a
+  deep directory could not be opened to check whether it was empty, so it was
+  left behind after its files moved; and because the canonical form of a long
+  path could not be computed, the protected-directory comparison was comparing a
+  value that had failed to resolve.
+- Probing needed no change: ffprobe takes the path as an argument and does its
+  own long-path handling.
+- **Measured**: `test_fileops.cpp` gained a `long paths` suite - folders built out
+  past 260 characters, then created/stat'ed/hashed/deleted through the helpers
+  (875 -> **886 checks, 0 failures**). A re-scan of the live inventory, 1 minute
+  because everything else was unchanged, logged `123 processed, 1283 re-parsed,
+  66159 skipped (unchanged), 67588 total` with **zero** "Cannot stat" warnings.
+  All 123 rows (up to 395 characters, 9,601 unorganized rows in total) came in as
+  `PARSED` with a probe and a quick hash, so the duplicates job can group them too.
+- One limit stays, and it is now documented rather than implied: a *directory*
+  deeper than 260 characters is still not descended into by the walk, because
+  `recursive_directory_iterator` opens each directory by path. In this library no
+  folder reaches that depth - the deepest is 144 characters, and its children at
+  395 are files, which are now handled.
+
+While this was being measured, the live library also produced the first real
+numbers for the 0.5.0 Plex comparison; they are in `docs/engineEvaluation.md`.
+
 ## 0.5.0 - 2026-12-07 (a Plex library as a second source, and which copy is better)
 
 The library on disk is two libraries: the folders a Plex server serves are

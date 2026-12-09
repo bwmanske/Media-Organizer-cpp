@@ -169,14 +169,16 @@ void removeEmptyDirs(const Config& cfg, Logger& log) {
                                    &cfg.quarantineDir, &cfg.tmpWorkDir }) {
         std::error_code ec;
         if (!p->empty())
-            protectedDirs.insert(fs::weakly_canonical(fs::path(*p), ec).wstring());
+            protectedDirs.insert(
+                fs::weakly_canonical(fs::path(apiPath(*p)), ec).wstring());
     }
 
     int removed = 0;
     for (const auto& root : cfg.sourceDrives) {
         if (!isDirectory(root)) continue;
         std::error_code ec;
-        const std::wstring rootAbs = fs::weakly_canonical(fs::path(root), ec).wstring();
+        const std::wstring rootAbs =
+            fs::weakly_canonical(fs::path(apiPath(root)), ec).wstring();
         std::vector<std::wstring> dirs;
         std::vector<fs::path> stack{ fs::path(root) };
         while (!stack.empty()) {
@@ -199,14 +201,18 @@ void removeEmptyDirs(const Config& cfg, Logger& log) {
                   });
         for (const auto& dir : dirs) {
             std::error_code canonEc;
-            const std::wstring abs = fs::weakly_canonical(fs::path(dir), canonEc).wstring();
+            // Canonicalize and operate through apiPath() so both sides of the
+            // protected-directory comparison are in the same form, and so a
+            // directory deeper than 260 characters can be opened at all.
+            const std::wstring abs =
+                fs::weakly_canonical(fs::path(apiPath(dir)), canonEc).wstring();
             if (abs == rootAbs || protectedDirs.count(abs)) continue;
             std::error_code emptyEc;
-            fs::directory_iterator it(fs::path(dir), emptyEc);
+            fs::directory_iterator it(fs::path(apiPath(dir)), emptyEc);
             if (emptyEc) continue; // cannot enumerate: leave it alone
             if (it != fs::directory_iterator()) continue; // not empty
             std::error_code rmEc;
-            fs::remove(fs::path(dir), rmEc);
+            fs::remove(fs::path(apiPath(dir)), rmEc);
             if (!rmEc) {
                 ++removed;
                 log.info(L"[TIDY] Removed empty directory: " + dir);

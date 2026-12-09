@@ -1,4 +1,5 @@
 #include "core/Hashing.h"
+#include "core/PathSafety.h"
 
 #include <algorithm>
 #include <array>
@@ -126,7 +127,10 @@ std::string sha256Hex(const std::vector<uint8_t>& data) {
 }
 
 std::string quickHash(const std::wstring& path, size_t headBytes, size_t tailBytes) {
-    std::ifstream in(std::filesystem::path(path), std::ios::binary);
+    // Same \\?\ rule as the PathSafety helpers: a video file deeper than 260
+    // characters in the library exists and probes fine, but MSVC's stream open
+    // refuses the unprefixed path, and the row would end up with no hash.
+    std::ifstream in(std::filesystem::path(apiPath(path)), std::ios::binary);
     if (!in) return {};
     in.seekg(0, std::ios::end);
     const std::streamoff size = in.tellg();

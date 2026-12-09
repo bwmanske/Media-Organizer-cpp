@@ -1,6 +1,7 @@
 #include "harness.h"
 #include "core/Database.h"
 #include "core/FileOps.h"
+#include "core/Hashing.h"
 #include "core/Jobs.h"
 #include "core/Logger.h"
 #include "core/PathSafety.h"
@@ -146,10 +147,49 @@ static void t_remove_empty_dirs() {
     fs::remove_all(tmp, ec);
 }
 
+static void t_long_paths() {
+    BEGIN_TEST("long paths");
+    // A real library contains paths well past 260 characters, and MSVC's
+    // <filesystem> refuses those unless they carry the \\?\ prefix. The scan
+    // used to answer "Cannot stat" for them and leave the file out of the
+    // inventory entirely (123 files in the reference library, see
+    // docs/engineEvaluation.md), so the file helpers add the prefix themselves.
+    const fs::path tmp = fs::temp_directory_path() / (L"mo_deep_" + nowReportStamp());
+    std::wstring deep = tmp.wstring();
+    while (static_cast<int>(deep.size()) < 270)
+        deep += L"\\a-deeply-nested-library-folder";
+    CHECK(static_cast<int>(deep.size()) > 260);
+    CHECK(createDirectories(deep));
+    CHECK(isDirectory(deep));
+
+    const std::wstring file = joinPath(deep, L"a-file-name-past-the-max-path-length.mkv");
+    CHECK(static_cast<int>(file.size()) > 260);
+    // Written through the prefixed path, because a plain stream open cannot
+    // reach it either - which is the whole reason the helpers exist.
+    { std::ofstream out(fs::path(apiPath(file)), std::ios::binary); out << "0123456789"; }
+
+    CHECK(pathExists(file));
+    const auto size = fileSizeOf(file);
+    CHECK(size && *size == 10);
+    const auto mtime = fileMtimeOf(file);
+    CHECK(mtime && *mtime > 0.0);
+    CHECK(!quickHash(file).empty());
+
+    CHECK(deleteFile(file));
+    CHECK(!pathExists(file));
+
+    // Clean up with the \\?\ prefix forced on: remove_all walks the tree itself,
+    // and it is the folders under here that are past 260 characters.
+    std::error_code ec;
+    fs::remove_all(fs::path(L"\\\\?\\" + tmp.wstring()), ec);
+    CHECK(!pathExists(tmp.wstring()));
+}
+
 void tests_fileops() {
     t_classify_junk();
     t_quarantine_dir();
     t_safe_move();
     t_move_to_quarantine();
     t_remove_empty_dirs();
+    t_long_paths();
 }

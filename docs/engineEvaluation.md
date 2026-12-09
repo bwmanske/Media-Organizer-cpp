@@ -739,6 +739,73 @@ Two things the measurement says about the *pairing*, which the rules cannot fix:
   `NEEDS_REVIEW` and have no title to pair on, so they cannot appear; the report
   is complete only after scanning and parsing, which is the order the guide gives.
 
+## The whole Plex library, and the files no one could stat (v0.5.0 / v0.5.1)
+
+The curated library was then put into the live configuration and scanned for real,
+with a fourth root added (`G:\Video\TV 2`):
+
+| measurement | result |
+|---|---|
+| files crawled | 57,987 (`G:\Video\TV 2` 27,295 / `F:\Video\TV` 22,412 / `F:\Video\Movies` 7,815 / `F:\Video\Cartoon Shorts` 465) - matches the directory counts exactly |
+| scan wall time | 155.1 min for 67,442 files including the one-time re-probe of the 9,478 pre-existing rows: **0.14 s per file** |
+| curated rows | 57,159 `PARSED`, 825 `NEEDS_REVIEW` (all `Unparseable filename`), 3 `SCANNED` |
+| type split | 49,509 TV, 7,653 movie, 825 unknown |
+| probe detail | 57,987 rows with a video profile, 57,971 with per-track languages |
+| encode spread | 52,149 h264 High, 1,524 hevc Main, 2,780 mpeg4 (divx), 656 h264 Main, 274 Constrained Baseline |
+| subtitle shape | 54,051 curated files carry **no subtitle track at all**, 45,664 have exactly one default `eng` AAC track - the store-bought case the 0.5.0 subtitle rule was changed to stop penalizing |
+
+The comparison over that library, dry run:
+
+| | value |
+|---|---|
+| rows considered | 66,173, of which 57,159 curated |
+| titles on both sides | **422** (416 movie, 6 TV) |
+| verdicts | 256 keep Plex, 140 keep uncurated, 26 tied, 0 byte-identical |
+| decided by the H.264 High 4.1 override | 93 |
+| pairs with a `check by eye:` colour note | 83 |
+| cross-codec pairs | 104, of which 95 are curated H.264 vs uncurated HEVC |
+| title kinds | 390 unflagged, 26 animation (TMDB), 6 anime (own streams) |
+| re-probes during the run | **0** |
+| wall time | **2.3 min** |
+
+Two things this says about the pairing rather than the rules. Adding 27,295
+curated TV files moved the pair count from 414 to 422, so the unorganized TV pile
+and the curated TV library are almost disjoint: the inbox is series that are not
+in Plex yet, and only 6 episodes exist on both sides. And because the scan now
+stores everything the rules read, the comparison costs 2.3 min with no probing -
+the 94-minute scan is what makes it cheap, so running the comparison first (0 re-probes
+possible only because the detail is in the table) is the order that pays.
+
+**The 123 files.** That same scan reported 123 warnings and skipped those files:
+
+```
+[SCAN] Cannot stat H:\Overflow\Video\Anime Series (complete)\Bogus Skill
+＜＜Fruitmaster＞＞ ~About that time I became able to eat unlimited numbers of Skill
+Fruits (that kill you)~ (2025) S01 E12\...mkv
+```
+
+11 folders, path lengths 261-395 characters, all on `H:\Overflow\Video`, 0 errors.
+The files are healthy: Python `os.stat` reads them, and `ffprobe` probes them
+successfully with or without a `\\?\` prefix. Only the engine's own `stat` failed,
+because MSVC's `std::filesystem` refuses an unprefixed path past 260 characters -
+while every path the organizer *builds* already went through `toLongPath()`. Fixed
+in 0.5.1 by applying the prefix inside the file helpers (`apiPath()`) and the hash
+open; see `docs/history.md`. The re-scan that proves it ran in a minute, because
+everything else was unchanged, and logged:
+
+```
+Scan complete: 123 processed, 1283 re-parsed, 66159 skipped (unchanged), 67588 total in inventory.
+```
+
+with no warnings at all. All 123 rows - 391 to 395 characters deep - are `PARSED`,
+carry probe detail and carry a quick hash, so the duplicates job can group them;
+the unorganized side of the inventory goes from 9,478 to 9,601 rows.
+
+The remaining limit is measured too: the walk still does not descend into a
+*directory* deeper than 260 characters (the iterator opens each directory by
+path). In this library the deepest folder is 144 characters, so nothing is hidden
+by that today.
+
 ## How to re-run this evaluation
 
 See the "Real-library dry run" section of `docs/tests.md` (process

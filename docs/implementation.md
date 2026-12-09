@@ -215,6 +215,30 @@ instead takes the language rows to 1,454, of which the no-dialogue exemption
 rescues 9 (10 `zxx` rows and 36 silent-era rows, most of which the rule was
 not flagging anyway).
 
+### Long-path gotcha
+
+MSVC's `<filesystem>` and its stream opens refuse any path over 260 characters
+unless it carries the `\\?\` prefix - quietly, through the `error_code`
+overload. The organizer never noticed, because every path it *builds* goes
+through `toLongPath()` with the configured `max_path_length`; the read side did
+not, so `fileSizeOf` returned nothing for a deep file, the scan logged
+"Cannot stat" and left it out of the inventory (123 files in the reference
+library, 261-395 characters). `apiPath()` in `PathSafety.cpp` applies the API's
+own 260-character trigger and is used by every file helper there, by
+`quickHash`, and by `removeEmptyDirs` - the configured length limit stays a
+policy about what may be created, not what may be read.
+
+Two related things do *not* need it and one still does not work:
+
+- ffprobe takes the path as an argument and does its own long-path handling, so
+  probing a 395-character path succeeds either way.
+- The scan's `recursive_directory_iterator` yields children of a directory that
+  is itself under 260 characters fine (MSVC answers `is_regular_file` from the
+  cached `WIN32_FIND_DATA`), which is why those 123 files were enumerated at all.
+  A *directory* deeper than 260 is still not descended into, because opening it
+  requires the prefix the iterator does not add; no folder in the reference
+  library reaches that depth (deepest 144).
+
 ### WinHTTP gotcha
 
 `WinHttpQueryHeaders` takes its buffer size *by value* on input. Passing
@@ -291,12 +315,14 @@ question once, and every later job reads the answer out of the database.
   Charlie Brown specials are animation, and the rule that wants on-screen-text
   subtitles is an anime rule.
 
-Measured on the reference library (30,692 curated rows crawled in 94 min, 9,478
-uncurated rows, dry run): 414 titles exist on both sides - 249 where the curated
-copy is better, 138 where the uncurated one is, 27 ties, 89 pairs decided by the
-codec rule and 14 carrying a colour note. Two rule changes were measured rather
-than guessed: before them the same run said 62 / 197 / 19, and the 197 were
-mostly HEVC rips winning over the store-bought m4v the library is curated with.
+Measured on the reference library as configured now (57,987 curated rows crawled
+in 155 min, 9,601 uncurated rows, dry run): 422 titles exist on both sides - 256
+where the curated copy is better, 140 where the uncurated one is, 26 ties, 93
+pairs decided by the codec rule and 83 carrying a colour note; 0 re-probes and 2.3
+minutes, because the scan had already stored everything the rules read. Two rule
+changes were measured rather than guessed: before them the first 414-pair run said
+62 / 197 / 19, and the 197 were mostly HEVC rips winning over the store-bought m4v
+the library is curated with.
 
 ## Status lifecycle (database)
 

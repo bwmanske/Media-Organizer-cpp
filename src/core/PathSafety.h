@@ -11,6 +11,12 @@
 namespace mo {
 
 // File system helpers (all UTF-16 paths).
+// The \\?\ prefix past the Win32 260-character limit. Read this instead of
+// toLongPath() when the path comes from the library rather than from a plan:
+// the configured max_path_length governs what the organizer may create, while
+// reading an existing file has to work at whatever depth it was found.
+std::wstring apiPath(const std::wstring& path);
+
 bool pathExists(const std::wstring& path);
 bool isDirectory(const std::wstring& path);
 bool createDirectories(const std::wstring& path);

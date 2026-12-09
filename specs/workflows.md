@@ -19,7 +19,10 @@ Cancellation stops at the next file boundary.
    library can be reported on without ever being organized (configuration §12).
    Plex rows are skipped by every other job unless `plex_allow_jobs`.
 2. Upsert row by path. Skip probe/parse when size+mtime unchanged and
-   the row already has a useful parse (unless `--refresh`). With
+   the row already has a useful parse (unless `--refresh`). Size and mtime are
+   read through the platform's long-path form, so a file whose path is deeper
+   than the platform limit is inventoried like any other rather than skipped.
+   With
    `plex_backfill_probe`, a row that predates the codec-profile and per-track
    language columns is probed once anyway so the `plex` job has something to
    score. A row whose path moves from a Plex root to a source root is re-stamped
