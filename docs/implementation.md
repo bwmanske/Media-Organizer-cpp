@@ -562,6 +562,47 @@ fit-to-content double-click) at the room the grid still has, since the body has 
 horizontal scroll, and never lets a column below 44 px. The sort column and
 direction are per tab as well (`tabSort_`), restored when a tab is selected.
 
+That per-tab state is stored by *name*, not by index, and it outlives the run:
+`tabSort_` holds the column's title and the direction, `colWidths_` the widths, and
+`applyWindowSettings` / `rememberWindowSettings` move both into `config.json`
+(`grid_views`, one entry per tab keyed by the tab's lower-case name) - read at
+startup, written when a sort is clicked, a column is fitted, a width drag ends and
+a log drag ends. Storing the name matters because the same tab shows different
+columns at different times (a plan before it is built, a report after):
+`sortIndexFor` resolves the remembered name against the columns actually on screen
+and returns -1 when there is nothing to sort, so the table keeps the order the job
+built rather than sorting by an unrelated column. Window state is read-modify-write
+through `cfgMgr_.load()` like the dry-run switch, because the file may have been
+edited while the window was open.
+
+One row is excluded from any sort: `pinnedTailRows(tab)` is 1 for the Dashboard,
+whose last row is the **TOTAL** of the counts above it, and `sortTableRows` sorts
+only the rows before that tail and puts the tail back on the end in its own order.
+A total belongs under the rows it totals, so sorting the Dashboard by `count`
+descending gives the biggest count first and 67,588 still last.
+
+The log pane's height is the user's. `layoutWidgets` gives the log `logHeight_`
+pixels and the grid the rest, clamping `logHeight_` between `Theme::kMinLogHeight`
+(60 px) and `logHeightMax_` - what this window can spare while leaving the grid
+usable - so a height saved in a tall window shrinks instead of crushing the grid in
+a short one. The gap between the two is `logGrip_`, eight pixels tall and drawn as a
+line with three marks in the middle so the handle is visible before it is grabbed;
+`overLogGrip` is the single hit test for the grab, the double-click, the highlight
+and the `IDC_SIZENS` cursor in `WM_SETCURSOR`. `onMouseMove` moves the divider
+(dragging down shrinks the log), `onLButtonUp` writes the height out, and
+double-click calls `resetLogHeight` to go back to `Theme::kLogHeight`.
+
+Widths that were saved in a wider window are re-fitted rather than trusted:
+`layoutWidgets` re-reads every column's width from `columnWidth()` (the width the
+user set, or the default for that column name) and then calls
+`Grid::fitToAvailableWidth`, which scales all columns by one factor - so `file`
+staying twice as wide as `to` is preserved - and lets the widest give the last few
+pixels if the 44 px floor left the row over. Taking it all off the widest column
+instead collapsed a 548 px `file` to the minimum beside an untouched 430 px `why`.
+Because the widths are re-read each pass, a narrow window only borrows them: widen
+the window and the 548 px column is back, and nothing written to `config.json`
+changes on a resize.
+
 The process is not DPI-aware (no manifest), so all coordinates are in
 96-dpi space; consequently fonts use `UnitPixel`, not `UnitPoint`, or
 text would scale by the real display DPI and overflow the layout.

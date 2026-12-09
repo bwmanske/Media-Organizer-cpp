@@ -50,6 +50,10 @@
   "movie_file_template": "{title} ({year}){ext}",
   "unknown_episode_name": "Unknown Episode",
 
+  "_window_comment": "Written by the window, not usually by hand: `log_height` is the activity log pane's height in pixels, and `grid_views` remembers how each tab's grid was left - the column it was sorted by, the direction, and the column widths, keyed by the tab's name in lower case. Both are rewritten as you drag them, and deleting them goes back to the defaults.",
+  "log_height": 130,
+  "grid_views": {},
+
   "advanced": {
     "_comment": "Every behaviour switch, also accepted at the top level of this file. The first group is how the TV series name is worked out: TVDB only answers when asked with the series name, so for 'Show - Episode Title' files the series is taken before the ' - ', then from the folder chain, and the raw file-name title is queried last.",
     "split_titles": true,

@@ -45,7 +45,9 @@ a scriptable CLI.
 - **Native GUI** — single window, dark theme, custom-drawn grid/log/
   progress, jobs on a worker thread. Grid headers are controls: click one to
   sort by that column (again to reverse), drag its border to resize,
-  double-click the border to fit it to the content.
+  double-click the border to fit it to the content. Sorts, column widths and
+  the log pane's height (its divider drags) are remembered per tab in
+  `config.json`, and the Dashboard's **TOTAL** row stays last in any sort.
 
 ## Build
 
@@ -110,7 +112,7 @@ scratch run. None of it is in git.
 - `docs/tests.md` — test suite
 - `docs/engineEvaluation.md` - measured behaviour on a real library (9,601
   unorganized files plus a 57,987-file curated Plex library, dry runs)
-- `docs/history.md` - version history (current: **0.9.0**)
+- `docs/history.md` - version history (current: **0.10.0**)
 - `specs/` — platform-independent specifications (porting target)
 
 ## Repository layout

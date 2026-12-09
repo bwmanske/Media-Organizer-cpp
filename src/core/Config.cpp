@@ -242,6 +242,29 @@ Config ConfigManager::load(std::wstring* errorOut) const {
         cfg.movieDirTemplate      = getStr(j, "movie_dir_template", cfg.movieDirTemplate);
         cfg.movieFileTemplate     = getStr(j, "movie_file_template", cfg.movieFileTemplate);
         cfg.unknownEpisodeName    = getStr(j, "unknown_episode_name", cfg.unknownEpisodeName);
+
+        // Window state: the log pane's height and each tab's grid view. Written by
+        // the GUI; a hand-edited or absent entry just means defaults.
+        cfg.logHeight = static_cast<int>(getNum(j, "log_height", cfg.logHeight));
+        if (j.contains("grid_views") && j.at("grid_views").is_object()) {
+            for (auto it = j.at("grid_views").begin(); it != j.at("grid_views").end(); ++it) {
+                if (!it.value().is_object()) continue;
+                const json& v = it.value();
+                GridView gv;
+                gv.sortColumn    = getStr(v, "sort_column", L"");
+                gv.sortAscending = getBool(v, "sort_ascending", true);
+                if (v.contains("column_widths") && v.at("column_widths").is_object()) {
+                    for (auto w = v.at("column_widths").begin();
+                         w != v.at("column_widths").end(); ++w) {
+                        if (!w.value().is_number()) continue;
+                        const int width =
+                            static_cast<int>(std::clamp(w.value().get<double>(), 0.0, 4000.0));
+                        if (width > 0) gv.columnWidths[wideFromUtf8(w.key())] = width;
+                    }
+                }
+                cfg.gridViews[wideFromUtf8(it.key())] = gv;
+            }
+        }
     }
 
     // Secrets: environment first, then config_local.json.
@@ -359,6 +382,25 @@ bool ConfigManager::save(const Config& cfg, std::wstring* errorOut) const {
     j["movie_dir_template"]     = wideToJson(cfg.movieDirTemplate);
     j["movie_file_template"]    = wideToJson(cfg.movieFileTemplate);
     j["unknown_episode_name"]   = wideToJson(cfg.unknownEpisodeName);
+
+    // Window state. Only written when there is something to write: a config.json
+    // that has never been touched by a GUI run stays as it was.
+    j["log_height"] = cfg.logHeight;
+    if (!cfg.gridViews.empty()) {
+        json views = json::object();
+        for (const auto& kv : cfg.gridViews) {
+            json one = json::object();
+            if (!kv.second.sortColumn.empty())
+                one["sort_column"] = wideToJson(kv.second.sortColumn);
+            one["sort_ascending"] = kv.second.sortAscending;
+            json widths = json::object();
+            for (const auto& w : kv.second.columnWidths)
+                widths[utf8FromWide(w.first)] = w.second;
+            one["column_widths"] = widths;
+            views[utf8FromWide(kv.first)] = one;
+        }
+        j["grid_views"] = views;
+    }
 
     return writeJsonFile(configPath(), j, errorOut);
 }

@@ -33,6 +33,7 @@ private:
         TAB_SETTINGS, TAB_COUNT,
     };
     static const wchar_t* tabName(int tab);
+    static std::wstring viewKey(int tab);  // this tab's key in config.json
 
     // --- button ids ----------------------------------------------------------
     enum Id {
@@ -80,7 +81,14 @@ private:
     void sortByColumn(int col);          // grid header click: sort, or flip the order
     void fitColumnToContent(int col);    // grid header border double-click
     void sortTableRows(std::vector<std::vector<std::wstring>>& rows, int col, bool asc,
-                       std::vector<int>* aux) const; // re-order rows (and a parallel index list)
+                       std::vector<int>* aux, int pinnedTail = 0) const; // re-order rows
+    int sortIndexFor(int tab, const std::vector<std::wstring>& columns) const;
+    int columnWidth(int tab, const std::wstring& name);  // saved width, or the default
+    static int pinnedTailRows(int tab);  // rows that never move (the Dashboard TOTAL)
+    void applyWindowSettings(const Config& cfg);   // log height + grid views from config
+    void rememberWindowSettings();       // ... and back to config.json
+    void resetLogHeight();               // double-click on the log divider
+    bool overLogGrip(POINT p) const;     // the divider's eight-pixel hit band
     void layoutWidgets(RECT client);     // assign all widget rects
     void layoutSettingsForm();           // position native edits
     void showSettingsForm(bool visible);
@@ -212,12 +220,23 @@ private:
     Grid grid_;
     // Column widths the user dragged, keyed by (tab, column title): a column made
     // wider on the TV tab stays wider there, and other tabs keep their own.
+    // Seeded from config.json and written back when it changes.
     std::map<std::pair<int, std::wstring>, int> colWidths_;
     // Which column each tab's grid is sorted by, and in which direction: the
-    // tabs have different columns, so the sort belongs to the tab.
-    std::map<int, std::pair<int, bool>> tabSort_;
+    // tabs have different columns, so the sort belongs to the tab. Stored by
+    // column *name* (and in config.json), so it survives a column being renamed.
+    std::map<int, std::pair<std::wstring, bool>> tabSort_;
     int gridHoverEdge_ = -1;           // header border under the mouse, for the cursor
     LogView log_;
+    // The log pane's height is the user's: the divider between grid and log
+    // drags it, and it is kept in config.json (`log_height`).
+    int logHeight_ = Theme::kLogHeight;
+    int logHeightMax_ = 400;           // what this window can give the log
+    gp::Rect logGrip_{0, 0, 0, 0};     // the draggable divider, above the log
+    bool draggingLog_ = false;
+    int dragLogStartY_ = 0;
+    int dragLogStartHeight_ = 0;
+    bool logGripHover_ = false;        // for the cursor and the highlighted divider
     ProgressBar progress_;
     gp::Rect tabStripRc_{0, 0, 0, 0};
     gp::Rect statusRc_{0, 0, 0, 0};

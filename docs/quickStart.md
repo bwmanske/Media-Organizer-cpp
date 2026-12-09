@@ -95,7 +95,11 @@ nothing.
 The grid answers to its header: **click a column header to sort by it, click it
 again to reverse**, drag the border between two headers to widen a column, and
 double-click a border to fit a column to its content. Each tab keeps its own sort
-and its own widths.
+and its own widths, and the Dashboard's **TOTAL** row stays last however the table
+is sorted. The line between the grid and the log is a handle too: **drag it** to
+make the log taller or shorter, **double-click it** to go back to the default. The
+sorts, the widths and the log height are saved in `config.json`, so the window
+opens the way you left it.
 
 ## 4. Run the jobs in order
 

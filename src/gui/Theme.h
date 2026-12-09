@@ -35,6 +35,12 @@ constexpr int kTabHeight = 34;
 constexpr int kToolbarHeight = 36;
 constexpr int kStatusHeight = 22;
 constexpr int kLogHeight = 130;
+// The log pane is resizable: the divider between the grid and the log is this
+// tall to grab, and the log never shrinks below this. The grid keeps at least
+// kMinGridHeight of its own, which is what limits how tall the log may be.
+constexpr int kLogGripHeight = 8;
+constexpr int kMinLogHeight = 60;
+constexpr int kMinGridHeight = 80;
 // The plan summary band on the Cleanup/Duplicates/TV/Movies/Quarantine tabs:
 // one line of counts, one line of action chips, one line of destination bars.
 constexpr int kPlanSummaryHeight = 92;

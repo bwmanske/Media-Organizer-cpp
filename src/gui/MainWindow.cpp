@@ -119,6 +119,7 @@ void MainWindow::onCreate() {
     dryRun_ = cfg.dryRun;
     llmFallback_ = cfg.useLlmFallback;
     dataDir_ = cfg.dataDir;
+    applyWindowSettings(cfg);   // the log height and every tab's grid view
     for (const auto& note : homeSetup_.notes) addLocalLog(2, note);
     addLocalLog(1, L"Database: " + cfg.dbPath);
     addLocalLog(1, L"Config: " + cfgMgr_.configPath());
@@ -325,7 +326,6 @@ void MainWindow::layoutWidgets(RECT client) {
 
     const int contentTop = Theme::kTabHeight + 6 + toolbarRows * Theme::kToolbarHeight;
     statusRc_ = gp::Rect(client.left, contentTop, W, Theme::kStatusHeight);
-    const int bottom = H - Theme::kProgressHeight - Theme::kLogHeight;
     // On the plan tabs a summary band (what is proposed, and where) sits between
     // the status line and the grid, so the grid starts lower.
     int gridTop = contentTop + Theme::kStatusHeight + 6;
@@ -335,9 +335,25 @@ void MainWindow::layoutWidgets(RECT client) {
     } else {
         summaryRc_ = gp::Rect(0, 0, 0, 0);
     }
+    // The log pane takes logHeight_ pixels - the user drags the divider between it
+    // and the grid - and the grid takes the rest. Clamped here, so a height saved
+    // in a bigger window cannot squeeze the grid away in a smaller one.
+    logHeightMax_ = std::max(Theme::kMinLogHeight,
+                             H - Theme::kProgressHeight - Theme::kLogGripHeight -
+                                 gridTop - 6 - Theme::kMinGridHeight);
+    logHeight_ = std::clamp(logHeight_, Theme::kMinLogHeight, logHeightMax_);
+    const int bottom = H - Theme::kProgressHeight - logHeight_;
     grid_.rc = gp::Rect(client.left + 8, gridTop, W - 16,
-                        std::max(80, bottom - (gridTop + 6)));
-    log_.rc = gp::Rect(client.left, bottom, W, Theme::kLogHeight);
+                        std::max(Theme::kMinGridHeight,
+                                 bottom - Theme::kLogGripHeight - (gridTop + 6)));
+    // Widths come from what the user set for this tab, not from the last window's
+    // fit: dragging a `file` column wide and then widening the window shows the
+    // wide column again instead of keeping the shrunken one.
+    for (auto& c : grid_.columns) c.width = columnWidth(tab_, c.title);
+    grid_.fitToAvailableWidth();   // widths saved in a wider window must fit this one
+    logGrip_ = gp::Rect(client.left + 8, bottom - Theme::kLogGripHeight, W - 16,
+                        Theme::kLogGripHeight);
+    log_.rc = gp::Rect(client.left, bottom, W, logHeight_);
     progress_.rc = gp::Rect(8, H - Theme::kProgressHeight + 2,
                             W - 8 - 96 - 12, Theme::kProgressHeight - 4);
 }
@@ -445,6 +461,19 @@ void MainWindow::onPaint() {
 
         // Log + progress + cancel.
         log_.draw(g, *fMono);
+        // The divider between the grid and the log: a line with a handle in the
+        // middle, so the draggable edge is visible before it is grabbed, and
+        // bright while the mouse is on it or a drag is running.
+        {
+            const bool hot = logGripHover_ || draggingLog_;
+            const int y = log_.rc.Y - Theme::kLogGripHeight / 2;
+            gp::Pen line(hot ? Theme::kAccent : Theme::kGridline, 2.0f);
+            g.DrawLine(&line, logGrip_.X, y, logGrip_.X + logGrip_.Width, y);
+            gp::Pen mark(hot ? Theme::kAccentHover : Theme::kBorder, 3.0f);
+            const int mid = logGrip_.X + logGrip_.Width / 2;
+            for (int d = -14; d <= 14; d += 14)
+                g.DrawLine(&mark, mid + d - 5, y, mid + d + 5, y);
+        }
         progress_.draw(g);
         if (tab_ == TAB_SETTINGS) {
             // The numeric Advanced fields' labels are painted last: the log panel
@@ -499,16 +528,105 @@ void MainWindow::addLocalLog(int level, const std::wstring& text) {
 
 // ------------------------------------------------------------------ grid data
 
+// ------------------------------------------------------------------ view state
+//
+// The sort, the column widths and the height of the log pane are window state, and
+// they go into config.json as they change (`grid_views` per tab, `log_height`):
+// a plan sorted by destination comes back sorted by destination after a restart.
+
+std::wstring MainWindow::viewKey(int tab) {
+    // The tab's own name in lower case, so the entry in config.json reads as what
+    // it is: "tv", "cleanup", "dashboard".
+    return toLowerAscii(tabName(tab));
+}
+
+void MainWindow::applyWindowSettings(const Config& cfg) {
+    logHeight_ = cfg.logHeight > 0 ? cfg.logHeight : Theme::kLogHeight;
+    for (int tab = 0; tab < TAB_COUNT; ++tab) {
+        const auto it = cfg.gridViews.find(viewKey(tab));
+        if (it == cfg.gridViews.end()) continue;
+        if (!it->second.sortColumn.empty())
+            tabSort_[tab] = { it->second.sortColumn, it->second.sortAscending };
+        for (const auto& w : it->second.columnWidths)
+            colWidths_[{ tab, w.first }] = w.second;
+    }
+}
+
+void MainWindow::rememberWindowSettings() {
+    // Read-modify-write, like the dry-run switch does: the file may have been
+    // edited while the window was open, and only these keys are the window's to
+    // change.
+    Config cfg = cfgMgr_.load();
+    cfg.logHeight = logHeight_;
+    for (int tab = 0; tab < TAB_COUNT; ++tab) {
+        if (tab == TAB_SETTINGS) continue;   // a form, not a grid
+        GridView gv;
+        const auto s = tabSort_.find(tab);
+        if (s != tabSort_.end()) {
+            gv.sortColumn = s->second.first;
+            gv.sortAscending = s->second.second;
+        }
+        for (const auto& w : colWidths_)
+            if (w.first.first == tab) gv.columnWidths[w.first.second] = w.second;
+        if (gv.sortColumn.empty() && gv.columnWidths.empty()) {
+            cfg.gridViews.erase(viewKey(tab));   // nothing worth remembering
+            continue;
+        }
+        cfg.gridViews[viewKey(tab)] = gv;
+    }
+    std::wstring err;
+    if (!cfgMgr_.save(cfg, &err))
+        addLocalLog(2, L"[UI] Could not save the window layout: " + err);
+}
+
+// The index of the column this tab remembers sorting by, or -1 when the table has
+// no such column - a report with different columns, or a plan not built yet.
+int MainWindow::sortIndexFor(int tab, const std::vector<std::wstring>& columns) const {
+    const auto it = tabSort_.find(tab);
+    if (it == tabSort_.end() || it->second.first.empty()) return -1;
+    for (size_t i = 0; i < columns.size(); ++i)
+        if (columns[i] == it->second.first) return static_cast<int>(i);
+    return -1;
+}
+
+// Rows at the bottom of a table that are not entries, so no sort moves them: the
+// Dashboard's last row is the TOTAL of the counts above it, and it stays where a
+// total belongs whether the table is sorted by count, by status or by type.
+int MainWindow::pinnedTailRows(int tab) {
+    return tab == TAB_DASHBOARD ? 1 : 0;
+}
+
+// Is the point on the divider between the grid and the log? The band is only
+// eight pixels tall, so the hit test lives in one place: the grab, the
+// double-click, the cursor and the highlight all use it.
+bool MainWindow::overLogGrip(POINT p) const {
+    return logGrip_.Width > 0 && p.x >= logGrip_.X &&
+           p.x < logGrip_.X + logGrip_.Width && p.y >= logGrip_.Y &&
+           p.y < logGrip_.Y + logGrip_.Height;
+}
+
+// Double-click on the divider between grid and log: back to the default height.
+void MainWindow::resetLogHeight() {
+    if (logHeight_ == Theme::kLogHeight) return;
+    logHeight_ = Theme::kLogHeight;
+    rememberWindowSettings();
+    addLocalLog(1, L"Log pane back to its default height.");
+    InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
 // Puts a table's rows in the order one column gives, and re-orders a parallel
 // index list the same way. The plan tabs pass one: it maps a grid row back to the
 // staged action behind it, so it has to move with the row or a check box would
-// withdraw the wrong change.
+// withdraw the wrong change. `pinnedTail` rows at the bottom are left where they
+// are - see pinnedTailRows.
 void MainWindow::sortTableRows(std::vector<std::vector<std::wstring>>& rows, int col,
-                               bool asc, std::vector<int>* aux) const {
+                               bool asc, std::vector<int>* aux, int pinnedTail) const {
     if (col < 0) return;
     if (aux && !aux->empty() && aux->size() != rows.size()) return;
-    std::vector<int> idx(rows.size());
-    for (size_t k = 0; k < rows.size(); ++k) idx[k] = static_cast<int>(k);
+    const int movable = std::max(0, static_cast<int>(rows.size()) - std::max(0, pinnedTail));
+    std::vector<int> idx;
+    idx.reserve(rows.size());
+    for (int k = 0; k < movable; ++k) idx.push_back(k);
     const std::wstring empty;
     std::stable_sort(idx.begin(), idx.end(), [&](int p, int q) {
         const std::wstring& x = col < (int)rows[p].size() ? rows[p][col] : empty;
@@ -516,6 +634,8 @@ void MainWindow::sortTableRows(std::vector<std::vector<std::wstring>>& rows, int
         const int cmp = naturalCompare(x, y);
         return asc ? cmp < 0 : cmp > 0;
     });
+    // The pinned rows go back on the end in their own order.
+    for (int k = movable; k < (int)rows.size(); ++k) idx.push_back(k);
     std::vector<std::vector<std::wstring>> out;
     out.reserve(rows.size());
     for (int k : idx) out.push_back(std::move(rows[k]));
@@ -536,8 +656,11 @@ void MainWindow::sortByColumn(int col) {
         grid_.sortCol = col;
         grid_.sortAsc = true;
     }
+    // Remembered by name, for this tab, and written out to config.json.
+    tabSort_[tab_] = { grid_.columns[col].title, grid_.sortAsc };
     if (isPlanTab(tab_)) buildPlanTable(tab_);
     refreshGrid();
+    rememberWindowSettings();
     addLocalLog(1, L"Sorted by " + grid_.columns[col].title +
                    (grid_.sortAsc ? L" (A-Z)" : L" (Z-A)"));
     InvalidateRect(hwnd_, nullptr, FALSE);
@@ -552,39 +675,54 @@ void MainWindow::fitColumnToContent(int col) {
     if (w > 0) {
         grid_.columns[col].width = w;
         colWidths_[{tab_, grid_.columns[col].title}] = w;
+        rememberWindowSettings();
     }
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
+// The width a column should have on this tab: what the user dragged it to, or the
+// default for a column of that name. The grid build asks this once and every layout
+// pass asks it again, so a window that was made narrow - and had to shrink its
+// columns to fit - gives the widths back when it is widened.
+int MainWindow::columnWidth(int tab, const std::wstring& name) {
+    const auto saved = colWidths_.find({tab, name});
+    if (saved != colWidths_.end()) return saved->second;
+    if (name == L"id") return 60;
+    if (name == L"action") return 120;
+    if (name == L"file" || name == L"why") return 430;
+    if (name == L"to") return 360;
+    if (name == L"path" || name == L"file_path" || name == L"from" ||
+        name == L"to" || name == L"reason" || name == L"keep" ||
+        name == L"quarantine" || name == L"files" || name == L"have" ||
+        name == L"plex_path" || name == L"new_path")
+        return 420;
+    return 140;
+}
+
 void MainWindow::refreshGrid() {
+    // The sort belongs to the tab and is remembered by column *name*, so it has
+    // to be resolved against this tab's columns before anything is ordered.
+    grid_.sortCol = sortIndexFor(tab_, plans_[tab_].columns);
+    const auto rememberedSort = tabSort_.find(tab_);
+    grid_.sortAsc = rememberedSort != tabSort_.end() ? rememberedSort->second.second : true;
     // On a plan tab the grid lists the job's proposed changes, not its report:
     // that is what can be reviewed, excluded and released.
-    if (isPlanTab(tab_) && !planRows_[tab_].empty()) buildPlanTable(tab_);
+    if (isPlanTab(tab_) && !planRows_[tab_].empty()) {
+        buildPlanTable(tab_);
+        // buildPlanTable may have created the column list for the first time.
+        grid_.sortCol = sortIndexFor(tab_, plans_[tab_].columns);
+    }
     const PlanTable& p = plans_[tab_];
     grid_.columns.clear();
-    auto widthFor = [&](const std::wstring& name) {
-        // A width the user dragged wins over the default for this column name.
-        const auto saved = colWidths_.find({tab_, name});
-        if (saved != colWidths_.end()) return saved->second;
-        if (name == L"id") return 60;
-        if (name == L"action") return 120;
-        if (name == L"file" || name == L"why") return 430;
-        if (name == L"to") return 360;
-        if (name == L"path" || name == L"file_path" || name == L"from" ||
-            name == L"to" || name == L"reason" || name == L"keep" ||
-            name == L"quarantine" || name == L"files" || name == L"have" ||
-            name == L"plex_path" || name == L"new_path")
-            return 420;
-        return 140;
-    };
     for (const auto& c : p.columns)
-        grid_.columns.push_back(Grid::Column{c, widthFor(c)});
+        grid_.columns.push_back(Grid::Column{c, columnWidth(tab_, c)});
     grid_.setRows(p.rows);
     if (!isPlanTab(tab_) && grid_.sortCol >= 0) {
         // A report table has no index list behind it, so the rows sort here; a
         // plan table was already sorted in buildPlanTable, together with the
         // rows it maps back to.
-        sortTableRows(grid_.rows, grid_.sortCol, grid_.sortAsc, nullptr);
+        sortTableRows(grid_.rows, grid_.sortCol, grid_.sortAsc, nullptr,
+                      pinnedTailRows(tab_));
     }
     if (isPlanTab(tab_) && !planRows_[tab_].empty()) {
         // The check box marks a change you have withdrawn; those rows are drawn
@@ -800,9 +938,13 @@ void MainWindow::buildPlanTable(int tab) {
     s.destinations = std::move(dests);
     planSummary_[tab] = s;
     // A header click re-orders the grid; planVisible_ has to follow, since it is
-    // what maps a grid row back to the staged action behind it.
-    if (grid_.sortCol >= 0 && grid_.sortCol < (int)t.columns.size())
-        sortTableRows(t.rows, grid_.sortCol, grid_.sortAsc, &planVisible_[tab]);
+    // what maps a grid row back to the staged action behind it. The column is
+    // resolved by name, which is what the tab remembers.
+    const int sortCol = sortIndexFor(tab, t.columns);
+    const auto sortIt = tabSort_.find(tab);
+    const bool sortAsc = sortIt != tabSort_.end() ? sortIt->second.second : true;
+    if (sortCol >= 0)
+        sortTableRows(t.rows, sortCol, sortAsc, &planVisible_[tab]);
     plans_[tab] = std::move(t);
 }
 
@@ -1479,12 +1621,9 @@ void MainWindow::onLButtonDown(POINT p) {
             const int w = 24 + 8 * static_cast<int>(std::wcslen(tabName(t)));
             if (p.x >= tx && p.x < tx + w) {
                 if (t != tab_) {
-                    tabSort_[tab_] = {grid_.sortCol, grid_.sortAsc};
                     tab_ = t;
-                    // Each tab sorts by its own column.
-                    const auto sortIt = tabSort_.find(tab_);
-                    grid_.sortCol = sortIt != tabSort_.end() ? sortIt->second.first : -1;
-                    grid_.sortAsc = sortIt != tabSort_.end() ? sortIt->second.second : true;
+                    // Each tab keeps its own sort and column widths; refreshGrid
+                    // resolves them for the tab that is now showing.
                     if (tab_ == TAB_SETTINGS) loadSettingsForm();
                     showSettingsForm(tab_ == TAB_SETTINGS);
                     buildToolbar();
@@ -1537,6 +1676,18 @@ void MainWindow::onLButtonDown(POINT p) {
             InvalidateRect(hwnd_, nullptr, FALSE);
             return;
         }
+    }
+
+    // The divider between the grid and the log: dragging it changes the height of
+    // the log pane, which is kept in config.json. Checked before the Settings tab
+    // guard, because the log is there on every tab, and before the grid checks,
+    // because the divider belongs to neither.
+    if (overLogGrip(p)) {
+        draggingLog_ = true;
+        dragLogStartY_ = p.y;
+        dragLogStartHeight_ = logHeight_;
+        InvalidateRect(hwnd_, nullptr, FALSE);
+        return;
     }
 
     if (tab_ == TAB_SETTINGS) return;
@@ -1593,12 +1744,27 @@ void MainWindow::onLButtonDown(POINT p) {
 }
 
 void MainWindow::onLButtonUp(POINT) {
+    // A column that was dragged keeps its width in colWidths_ (updated during the
+    // drag); the release is the moment to write it out, so one config write
+    // follows one drag rather than one per mouse move.
+    const bool endedColumnDrag = grid_.draggingCol;
     grid_.draggingThumb = false;
     grid_.draggingCol = false;
     grid_.dragCol = -1;
+    if (draggingLog_) {
+        draggingLog_ = false;
+        rememberWindowSettings();   // the log keeps the height you gave it
+    } else if (endedColumnDrag) {
+        rememberWindowSettings();
+    }
 }
 
 void MainWindow::onLButtonDblClk(POINT p) {
+    // Double-click on the grid/log divider: back to the default log height.
+    if (overLogGrip(p)) {
+        resetLogHeight();
+        return;
+    }
     // Double-click on a header border: fit that column to its content.
     const int edge = grid_.edgeColAt(p);
     if (edge >= 0) {
@@ -1625,6 +1791,14 @@ void MainWindow::onLButtonDblClk(POINT p) {
 }
 
 void MainWindow::onMouseMove(POINT p) {
+    // Log pane height drag.
+    if (draggingLog_) {
+        const int want = dragLogStartHeight_ - (p.y - dragLogStartY_);
+        logHeight_ = std::clamp(want, Theme::kMinLogHeight, logHeightMax_);
+        mouse_ = p;
+        InvalidateRect(hwnd_, nullptr, FALSE);
+        return;
+    }
     // Column width drag.
     if (grid_.draggingCol) {
         const int w = grid_.dragColumnTo(p);
@@ -1657,11 +1831,15 @@ void MainWindow::onMouseMove(POINT p) {
     for (const auto& b : buttons_)
         if (b.contains(mouse_)) newHover = b.id;
     // The header border under the mouse is drawn brighter, so the resize target
-    // is visible before the drag starts.
+    // is visible before the drag starts; same for the log divider.
     const int edge = grid_.edgeColAt(p);
     const bool edgeChanged = edge != gridHoverEdge_;
     gridHoverEdge_ = edge;
-    if (prevHover != newHover || edgeChanged) InvalidateRect(hwnd_, nullptr, FALSE);
+    const bool onGrip = overLogGrip(p);
+    const bool gripChanged = onGrip != logGripHover_;
+    logGripHover_ = onGrip;
+    if (prevHover != newHover || edgeChanged || gripChanged)
+        InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
 double MainWindow::visibleFrac() const {
@@ -1858,9 +2036,14 @@ LRESULT MainWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         return 0;
     case WM_SETCURSOR: {
         // Over the border between two grid headers the cursor turns into the
-        // resize arrow, so the draggable edge is findable.
+        // resize arrow, so the draggable edge is findable; over the grid/log
+        // divider it turns into the vertical one.
         POINT pt{GET_X_LPARAM(GetMessagePos()), GET_Y_LPARAM(GetMessagePos())};
         ScreenToClient(hwnd_, &pt);
+        if (overLogGrip(pt)) {
+            SetCursor(LoadCursorW(nullptr, IDC_SIZENS));
+            return TRUE;
+        }
         if (tab_ != TAB_SETTINGS && grid_.edgeColAt(pt) >= 0) {
             SetCursor(LoadCursorW(nullptr, IDC_SIZEWE));
             return TRUE;

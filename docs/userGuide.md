@@ -153,6 +153,22 @@ into the room the grid has, because the grid does not scroll sideways, so wideni
 `file` eats the `to` and `why` columns until they run out. Widths are remembered
 per tab, and double-clicking a row still copies that row's path to the clipboard.
 
+One row does not move: on the **Dashboard** the **TOTAL** row stays at the bottom
+however the table is sorted, because it is the sum of the rows above it rather than
+another entry in them.
+
+**The log pane has a divider you can drag.** The line between the grid and the
+activity log is a handle - the cursor turns into the vertical resize arrow on it,
+drag it to give the log more or less room, and **double-click it** to go back to
+the default height. The grid takes whatever is left.
+
+What you set up is kept. The sort and the column widths of every tab, and the
+height of the log, are written to `config.json` (`grid_views` and `log_height`) as
+you change them, and read back at the next start: a 4,000-row plan sorted by `to`
+with a wide `file` column and a tall log comes back exactly that way. They are the
+only keys the window writes apart from the dry-run switch, and deleting them from
+the file just goes back to the defaults.
+
 The **Source drives** and **Plex drives** fields on Settings each have a pencil
 button that opens a drives editor: one folder per line, click a line to load it
 into the "Current entry" box (Enter or **Update Entry** applies the change),

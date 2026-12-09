@@ -363,11 +363,65 @@ static void t_home_and_data_dir() {
     fs::remove_all(tmp, ec);
 }
 
+static void t_window_state() {
+    BEGIN_TEST("window state (grid views, log height)");
+    const fs::path tmp = scratchDir(L"mo_win_");
+    fs::create_directories(tmp);
+    ConfigManager mgr(tmp.wstring());
+
+    // Defaults: the GUI's own starting height, and no remembered views.
+    Config fresh = mgr.load();
+    CHECK(fresh.logHeight == 130);
+    CHECK(fresh.gridViews.empty());
+
+    Config cfg;
+    cfg.logHeight = 300;
+    GridView tv;
+    tv.sortColumn = L"file";
+    tv.sortAscending = false;
+    tv.columnWidths = { { L"action", 86 }, { L"file", 584 } };
+    cfg.gridViews[L"tv"] = tv;
+    GridView dash;
+    dash.sortColumn = L"count";
+    cfg.gridViews[L"dashboard"] = dash;
+    std::wstring err;
+    CHECK(mgr.save(cfg, &err));
+
+    Config back = mgr.load();
+    CHECK(back.logHeight == 300);
+    CHECK(back.gridViews.size() == 2);
+    CHECK(back.gridViews[L"tv"].sortColumn == L"file");
+    CHECK(!back.gridViews[L"tv"].sortAscending);
+    CHECK(back.gridViews[L"tv"].columnWidths[L"action"] == 86);
+    CHECK(back.gridViews[L"tv"].columnWidths[L"file"] == 584);
+    // A view that only remembers a sort keeps the direction default.
+    CHECK(back.gridViews[L"dashboard"].sortColumn == L"count");
+    CHECK(back.gridViews[L"dashboard"].sortAscending);
+    CHECK(back.gridViews[L"dashboard"].columnWidths.empty());
+
+    // Junk in those keys is ignored rather than fatal: the GUI defaults are safer
+    // than anything a hand-edit can produce.
+    std::ofstream(tmp / L"config.json", std::ios::binary)
+        << R"({"log_height": "tall",
+              "grid_views": { "tv": "not an object",
+                              "movies": { "sort_column": 7, "column_widths": {"file": "wide", "to": 400} } }})";
+    Config junk = mgr.load();
+    CHECK(junk.logHeight == 130);
+    CHECK(junk.gridViews.size() == 1);
+    CHECK(junk.gridViews[L"movies"].sortColumn.empty());
+    CHECK(junk.gridViews[L"movies"].columnWidths.size() == 1);
+    CHECK(junk.gridViews[L"movies"].columnWidths[L"to"] == 400);
+
+    std::error_code ec;
+    fs::remove_all(tmp, ec);
+}
+
 void tests_config() {
     t_defaults_and_finalize();
     t_roundtrip();
     t_advanced_section();
     t_broken_json();
     t_utf8_bom();
+    t_window_state();
     t_home_and_data_dir();
 }

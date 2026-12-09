@@ -1,5 +1,54 @@
 # Version History
 
+## 0.10.0 - 2026-12-09 (the window keeps its shape: totals stay put, layouts come back, the log resizes)
+
+0.9 put the grid under the mouse. This release fixes what that left awkward: a
+sorted Dashboard turned its own total into the first row, and every sort, width and
+the 130 px log were forgotten the moment the window closed - on a 4,049-row plan
+that meant re-sorting and re-widening the same columns at every start.
+
+- **The Dashboard's TOTAL row never moves.** `pinnedTailRows(tab)` says how many
+  rows at the bottom of a table are not entries but a sum - one on the Dashboard,
+  none anywhere else - and `sortTableRows` sorts only the rows above that tail and
+  puts the tail back on the end, so `planVisible_` follows it like everything else.
+  Sorting `count` Z-A gives 54,810 / 9,909 / 1,577 / 1,283 / 5 / 4 with
+  **TOTAL 67,588** still last; A-Z reverses the six and leaves TOTAL where it was.
+  The rule belongs to the table, not the column, so no sort can lift the total.
+- **Sort, column widths and log height are saved to `config.json`.** New window
+  state beside the library settings: `log_height`, and `grid_views` - one entry per
+  tab, keyed by the tab's lower-case name, holding `sort_column`, `sort_ascending`
+  and a `column_widths` map. The window writes them as they change (a sort click, a
+  width drag ending, a fit-to-content, a log drag ending) through the same
+  read-modify-write the dry-run switch uses, and reads them back at startup. Junk in
+  those keys - a string where a width should be, an entry that is not an object - is
+  ignored rather than fatal, and deleting them returns the defaults.
+- **Sorting remembers the column by name.** `tabSort_` used to hold a column index,
+  which stops meaning anything once the tab is showing something else: the Inventory
+  tab has 24 columns, a plan tab has four. It now holds the column's *title*, and
+  `sortIndexFor` resolves it against the columns actually on screen, returning -1
+  when there is none. A tab sorted before its plan was built still sorts correctly
+  the moment the plan arrives, and a report whose columns changed is left in the
+  order the job built instead of being sorted by an unrelated column.
+- **The log pane is resizable.** The eight-pixel band between the grid and the log
+  is a divider: drawn as a line with three marks in the middle so the handle is
+  findable, lit in the accent colour under the mouse, cursor `IDC_SIZENS`. Drag it -
+  down shrinks the log and the grid takes the difference - and double-click it to go
+  back to 130 px. The height is clamped between 60 px and what this window can
+  spare, so a height saved in a 1200 px window does not squeeze the grid away in a
+  600 px one, and it is remembered like everything else.
+- **Verified in the GUI** against the live library (67,588 files, 4,049 rows
+  waiting, dry run on): the Dashboard sorted Z-A then A-Z by `count` with TOTAL
+  pinned last both ways; the log divider dragged to the 60 px floor, back up to
+  238 px, then double-clicked back to 130 px; `media_type` dragged 140 -> 260 px on
+  the Dashboard and `file` 430 -> 548 px on the TV tab. After a restart the
+  Dashboard came back with its 260 px column, its `count` Z-A caret and TOTAL last,
+  the TV tab with its 548 px `file` column sorted A-Z, and the log at 130 px - and
+  neither tab's widths had touched the other's.
+- **Tests:** 1,189 -> **1,206 checks, 0 failures** - a window-state case round-trips
+  `log_height` and two `grid_views` entries through the file, and feeds the reader
+  hand-edited nonsense (`"log_height": "tall"`, a view that is a string, widths that
+  are words) to check it falls back to the defaults instead of failing.
+
 ## 0.9.0 - 2026-12-09 (the grid takes instructions: sort a column, widen a column)
 
 A plan tab can hold 4,046 rows, and until now they arrived in the order the

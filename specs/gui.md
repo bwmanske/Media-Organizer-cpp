@@ -25,6 +25,10 @@ GDI+; any toolkit (Qt, wxWidgets, SwiftUI, web) can satisfy them.
     minimum and can never be widened past the room the grid has, since the body
     does not scroll sideways; double-clicking a border fits the column to its
     content. Widths are remembered per tab and column.
+    One row is not sorted with the rest: the Dashboard's **TOTAL** row stays last
+    under any sort of any column, since it is the sum of the rows above it.
+    The sort, the widths and the log height are window state and are written to
+    `config.json` (`grid_views` keyed by tab name, `log_height`) as they change.
     On the four review tabs (**Cleanup, Duplicates, TV, Movies**) and
     **Quarantine** the grid lists the staged plan instead of the job's last
     report: one row per proposed change, columns **action / file / to / why**,
@@ -48,7 +52,10 @@ GDI+; any toolkit (Qt, wxWidgets, SwiftUI, web) can satisfy them.
   - *Persistent bottom bar*: scrollable log view (level-colored, newest
     at bottom, word-wrapped) and a progress bar (indeterminate when the
     job gives no percentage) plus a status line (counts, current mode,
-    current tab).
+    current tab). The divider between the grid and the log is a drag handle
+    (vertical resize cursor, highlighted while grabbed): dragging it sets the log
+    pane's height, clamped between a minimum and what the window can spare, and
+    double-clicking it restores the default. The height is kept in `config.json`.
 - A global **Dry run** checkbox in the toolbar area, persisted to
   `config.json` immediately on change.
 - Settings tab: form for the non-secret config keys (paths, flags,

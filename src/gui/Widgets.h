@@ -116,6 +116,12 @@ struct Grid {
     // The longest cell in a column as it would be drawn, never wider than
     // maxColumnWidth - what double-clicking a header border asks for.
     int fitColumnWidth(gp::Graphics& g, const gp::Font& font, int col, int maxRows) const;
+    // Brings the row of columns back inside the grid. Used when the widths on
+    // screen came from a wider window (config.json): the body does not scroll
+    // sideways, so every column is scaled by the same factor - the ratios the user
+    // set survive - and the widest give up only the last few pixels, down to
+    // kMinColumnWidth.
+    void fitToAvailableWidth();
     static constexpr int kMinColumnWidth = 44;
     static constexpr int kMaxColumnWidth = 1600;
     static constexpr int kScrollTrack = 10;   // the thumb track, at the right edge

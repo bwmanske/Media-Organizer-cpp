@@ -214,6 +214,42 @@ int Grid::dragColumnTo(POINT p) {
     return columns[dragCol].width;
 }
 
+void Grid::fitToAvailableWidth() {
+    if (columns.empty() || rc.Width <= 0) return;
+    const int fixed = (showCheck ? 24 : 0) + kScrollTrack;
+    int total = fixed;
+    for (const auto& c : columns) total += c.width;
+    if (total <= rc.Width) return;
+    // Widths restored from config.json were dragged in whatever window the user
+    // last used, and a narrower window cannot show all of them: the body does not
+    // scroll sideways, so something has to give. Scaling every column by the same
+    // factor is the answer that keeps what the user meant - `file` twice as wide
+    // as `to` stays twice as wide - where taking it all off the widest column
+    // would collapse one and leave the others alone. Only this pass asks for it:
+    // the widths that were set stay in MainWindow, and a wider window shows them
+    // again.
+    const int room = rc.Width - fixed;
+    if (room < (int)columns.size() * kMinColumnWidth) return;   // nothing to do
+    const double scale = double(room) / double(total - fixed);
+    for (auto& c : columns)
+        c.width = std::max(kMinColumnWidth, int(c.width * scale));
+    // The 44 px floor can leave a little over: the widest columns give way first.
+    total = fixed;
+    for (const auto& c : columns) total += c.width;
+    while (total > rc.Width) {
+        int widest = -1;
+        for (int i = 0; i < (int)columns.size(); ++i)
+            if (columns[i].width > kMinColumnWidth &&
+                (widest < 0 || columns[i].width > columns[widest].width))
+                widest = i;
+        if (widest < 0) break;   // everything is at the floor: let it overflow
+        const int give = std::min(total - rc.Width, columns[widest].width - kMinColumnWidth);
+        if (give <= 0) break;
+        columns[widest].width -= give;
+        total -= give;
+    }
+}
+
 int Grid::fitColumnWidth(gp::Graphics& g, const gp::Font& font, int col, int maxRows) const {
     if (col < 0 || col >= (int)columns.size()) return 0;
     int widest = 0;

@@ -16,6 +16,17 @@
 
 namespace mo {
 
+// One tab's grid as the window left it: which column it was sorted by (by name,
+// so a column that no longer exists is simply ignored), in which direction, and
+// the column widths the user dragged. The GUI writes these back to config.json
+// when they change - they are window state, not library state, and they are what
+// makes a 4,000-row plan come back in the order you left it.
+struct GridView {
+    std::wstring sortColumn;                  // empty = the order the job built
+    bool sortAscending = true;
+    std::map<std::wstring, int> columnWidths; // column title -> width in pixels
+};
+
 struct Config {
     // --- 1. Drive & folder paths ------------------------------------------
     std::vector<std::wstring> sourceDrives;
@@ -224,6 +235,14 @@ struct Config {
     std::wstring movieDirTemplate      = L"{title} ({year})";
     std::wstring movieFileTemplate     = L"{title} ({year}){ext}";
     std::wstring unknownEpisodeName    = L"Unknown Episode";
+
+    // --- 9b. Window state (written by the GUI, not usually by hand) ----------
+    // Each tab's grid: the sort and the column widths, keyed by the tab's name in
+    // lower case ("dashboard", "tv", "cleanup", ...). See GridView.
+    std::map<std::wstring, GridView> gridViews;
+    // Height of the activity log pane in pixels; the divider between the grid and
+    // the log drags it, and the GUI clamps it to what the window can show.
+    int logHeight = 130;
 
     // --- 0. Derived anchors (set by ConfigManager::finalize) ------------------
     std::wstring homeDir;         // config.json, config_local.json, data/

@@ -314,3 +314,25 @@ report, one row per title, with both copies' encode, audio, subtitles, score and
 the reason for the verdict. Colour differences are not scored at all: whether a
 conversion threw away HDR or introduced banding is a judgement only a viewer can
 make, so the report says "check by eye" and leaves the choice there.
+
+## 13. Window state
+
+Two keys belong to the window rather than to the library: they say how the grid and
+the log were left, not what the program thinks about the files. The window reads
+them at startup and rewrites them when the mouse lets go; deleting either one goes
+back to the default. `--cli` reads the file and never writes it, so a command-line
+run leaves both keys as the window left them.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `log_height` | 130 | height in pixels of the activity log pane. The divider between the grid and the log drags it. It is clamped between 60 and whatever room the window has left for the grid, so a height saved in a large window is reduced - not applied literally - in a small one |
+| `grid_views` | `{}` | one entry per tab, keyed by the tab's name in lower case: `dashboard`, `inventory`, `cleanup`, `duplicates`, `tv`, `movies`, `review`, `apply`, `quarantine`, `plex` |
+| `grid_views.<tab>.sort_column` | none | the column that tab's grid was left sorted by, stored by **name**. A report with different columns, or a plan not built yet, simply has nothing to sort: the entry is ignored until its column comes back |
+| `grid_views.<tab>.sort_ascending` | `true` | `false` is Z-A |
+| `grid_views.<tab>.column_widths` | `{}` | column title -> width in pixels, as dragged or as fitted to content. A window narrower than the widths asks for shows them scaled down instead of running off the edge - every column by the same factor, so the ratios the user set survive - and the widths come back unscaled when the window is widened again. A resize never rewrites these numbers |
+
+Values that are not numbers, or an entry that is not an object, are ignored rather
+than fatal: the window's own defaults are a safer answer to a hand-edit than
+anything the file could insist on. What the sort does *not* move is not stored
+either: the Dashboard's **TOTAL** row is always the last row of its table, in
+whichever order the rows above it are sorted.
