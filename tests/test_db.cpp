@@ -9,7 +9,7 @@ namespace fs = std::filesystem;
 
 static void t_crud() {
     BEGIN_TEST("database crud");
-    const fs::path tmp = fs::temp_directory_path() / (L"mo_db_" + nowReportStamp());
+    const fs::path tmp = scratchDir(L"mo_db_");
     Database db;
     std::wstring err;
     CHECK(db.open((tmp / "inv.db").wstring(), &err));
@@ -62,7 +62,7 @@ static void t_crud() {
 
 static void t_caches_and_audit() {
     BEGIN_TEST("caches and actions_log");
-    const fs::path tmp = fs::temp_directory_path() / (L"mo_db2_" + nowReportStamp());
+    const fs::path tmp = scratchDir(L"mo_db2_");
     Database db;
     CHECK(db.open((tmp / "inv.db").wstring()));
     CHECK(db.initSchema());

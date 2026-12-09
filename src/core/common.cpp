@@ -31,10 +31,14 @@ std::string utf8FromWide(const std::wstring& s) {
     return out;
 }
 
+static wchar_t lowerCharAscii(wchar_t ch) {
+    return (ch >= L'A' && ch <= L'Z') ? static_cast<wchar_t>(ch - L'A' + L'a') : ch;
+}
+
 std::wstring toLowerAscii(const std::wstring& s) {
     std::wstring out = s;
     for (auto& ch : out)
-        ch = (ch >= L'A' && ch <= L'Z') ? static_cast<wchar_t>(ch - L'A' + L'a') : ch;
+        ch = lowerCharAscii(ch);
     return out;
 }
 
@@ -93,6 +97,45 @@ bool wordContains(const std::wstring& textLower, const std::wstring& wordLower) 
         pos += 1;
     }
     return false;
+}
+
+int naturalCompare(const std::wstring& a, const std::wstring& b) {
+    // Walk both strings side by side. Letters fold to ASCII lowercase and '\'
+    // folds to '/' (the two spellings of the same path should not sort apart);
+    // when both sides stand on a digit, the whole run is read as a number.
+    size_t i = 0, j = 0;
+    while (i < a.size() && j < b.size()) {
+        wchar_t x = a[i], y = b[j];
+        if (x == L'\\') x = L'/';
+        if (y == L'\\') y = L'/';
+        x = lowerCharAscii(x);
+        y = lowerCharAscii(y);
+        const bool digX = x >= L'0' && x <= L'9';
+        const bool digY = y >= L'0' && y <= L'9';
+        if (digX && digY) {
+            size_t si = i, sj = j;
+            while (si < a.size() && a[si] >= L'0' && a[si] <= L'9') ++si;
+            while (sj < b.size() && b[sj] >= L'0' && b[sj] <= L'9') ++sj;
+            // Compare the runs as numbers: drop the leading zeros, then the
+            // digit count decides, then the digits themselves. No overflow.
+            size_t zi = i, zj = j;
+            while (zi + 1 < si && a[zi] == L'0') ++zi;
+            while (zj + 1 < sj && b[zj] == L'0') ++zj;
+            const size_t la = si - zi, lb = sj - zj;
+            if (la != lb) return la < lb ? -1 : 1;
+            const int d = a.compare(zi, la, b, zj, lb);
+            if (d != 0) return d < 0 ? -1 : 1;
+            i = si;
+            j = sj;
+            continue;
+        }
+        if (x != y) return x < y ? -1 : 1;
+        ++i;
+        ++j;
+    }
+    if (i < a.size()) return 1;
+    if (j < b.size()) return -1;
+    return 0;
 }
 
 // ---------------------------------------------------------------------------

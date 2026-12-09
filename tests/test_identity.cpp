@@ -124,7 +124,7 @@ void t_numeric_host() {
 
 void t_roots() {
     BEGIN_TEST("root lists");
-    const fs::path tmp = fs::temp_directory_path() / (L"mo_id_" + nowReportStamp());
+    const fs::path tmp = scratchDir(L"mo_id_");
     Logger log((tmp / "logs").wstring(), L"test", false);
     const PathIdentity id = fixedIdentity();
     const std::wstring tail = L"\\Animation Series (unsorted)\\The Secret Squirrel Show";
@@ -175,7 +175,7 @@ void t_roots() {
 
 void t_rekey() {
     BEGIN_TEST("re-key stored rows");
-    const fs::path tmp = fs::temp_directory_path() / (L"mo_id_db_" + nowReportStamp());
+    const fs::path tmp = scratchDir(L"mo_id_db_");
     Logger log((tmp / "logs").wstring(), L"test", false);
     Database db;
     std::wstring err;

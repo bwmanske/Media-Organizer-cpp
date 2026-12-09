@@ -37,6 +37,29 @@ static void t_strings() {
     CHECK(wordContains(L"trailer", L"trailer"));          // whole string
 }
 
+static void t_natural_order() {
+    BEGIN_TEST("natural compare");
+    // Digit runs read as numbers, which is what a grid of paths needs.
+    CHECK(naturalCompare(L"Season 2", L"Season 10") < 0);
+    CHECK(naturalCompare(L"Season 10", L"Season 2") > 0);
+    CHECK(naturalCompare(L"Severance S01E02.mkv", L"Severance S01E01.mkv") > 0);
+    CHECK(naturalCompare(L"S1E9", L"S1E10") < 0);
+    // Leading zeros do not make a bigger number, and huge runs cannot overflow.
+    CHECK(naturalCompare(L"E01", L"E1") == 0);
+    CHECK(naturalCompare(L"E007", L"E8") < 0);
+    CHECK(naturalCompare(L"x99999999999999999999", L"x100000000000000000000") < 0);
+    // Case folded, and both spellings of a path compare equal.
+    CHECK(naturalCompare(L"THE FLASH", L"the flash") == 0);
+    CHECK(naturalCompare(L"C:\\Video\\TV", L"C:/Video/TV") == 0);
+    CHECK(naturalCompare(L"Apple", L"banana") < 0);
+    // A prefix sorts first; equal length and content is equal.
+    CHECK(naturalCompare(L"abc", L"abcd") < 0);
+    CHECK(naturalCompare(L"", L"") == 0);
+    CHECK(naturalCompare(L"", L"a") < 0);
+    // The two-digit year in a folder name does not outrank the season number.
+    CHECK(naturalCompare(L"Urusei Yatsura 2022 S01E01", L"Urusei Yatsura 2022 S01E02") < 0);
+}
+
 static void t_time() {
     BEGIN_TEST("time stamps");
     CHECK(nowIso().size() == 19 && nowIso()[4] == '-');
@@ -51,5 +74,6 @@ static void t_time() {
 void tests_util() {
     t_utf8();
     t_strings();
+    t_natural_order();
     t_time();
 }

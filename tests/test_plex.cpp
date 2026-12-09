@@ -411,7 +411,7 @@ static void t_verdict() {
 
 static void t_genre_cache() {
     BEGIN_TEST("plex genre cache");
-    const fs::path tmp = fs::temp_directory_path() / (L"mo_genre_" + nowReportStamp());
+    const fs::path tmp = scratchDir(L"mo_genre_");
     Database db;
     std::wstring err;
     CHECK(db.open((tmp / "g.db").wstring(), &err));

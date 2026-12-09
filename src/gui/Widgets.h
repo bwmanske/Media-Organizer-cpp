@@ -63,6 +63,18 @@ struct Grid {
     int dragOffset = 0;
     gp::Rect rc{0, 0, 0, 0};   // outer rect assigned by the owner
 
+    // Header interaction. A column header is clickable: the owner re-orders its
+    // rows on the sorted column and flips the order on the next click. The
+    // border between two headers drags the left column's width; the owner keeps
+    // that width. sortCol/sortAsc are only state - the widget draws the marker,
+    // the owner does the re-ordering (it owns the row order).
+    int sortCol = -1;          // -1 = however the owner built the rows
+    bool sortAsc = true;
+    bool draggingCol = false;
+    int dragCol = -1;
+    int dragStartX = 0;
+    int dragStartWidth = 0;
+
     void setRows(std::vector<std::vector<std::wstring>> newRows) {
         rows = std::move(newRows);
         checked.assign(rows.size(), 0);
@@ -89,6 +101,24 @@ struct Grid {
     gp::Rect thumbRect() const;
     // Returns row index for a point inside the body, or -1.
     int rowAt(POINT p) const;
+    // Header hit tests. headerColAt answers which column the point sits over in
+    // the header band (-1 outside it); edgeColAt answers which column's *right
+    // border* the point is grabbing, which is what a resize drag needs.
+    int headerColAt(POINT p) const;
+    int edgeColAt(POINT p, int slack = 5) const;
+    void beginColumnDrag(int col, POINT p);
+    // Applies the drag to the column width and returns the new width.
+    int dragColumnTo(POINT p);
+    // The widest a column may become: the grid body has no horizontal scroll, so
+    // a column can only grow by the room the grid still has. Everything else
+    // (the check column, the other columns, the scrollbar track) is subtracted.
+    int maxColumnWidth(int col) const;
+    // The longest cell in a column as it would be drawn, never wider than
+    // maxColumnWidth - what double-clicking a header border asks for.
+    int fitColumnWidth(gp::Graphics& g, const gp::Font& font, int col, int maxRows) const;
+    static constexpr int kMinColumnWidth = 44;
+    static constexpr int kMaxColumnWidth = 1600;
+    static constexpr int kScrollTrack = 10;   // the thumb track, at the right edge
     void scrollDelta(int rowsDelta);
     void draw(gp::Graphics& g, POINT mouse, const gp::Font& font, const gp::Font& bold) const;
 };

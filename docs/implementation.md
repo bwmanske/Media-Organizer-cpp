@@ -44,7 +44,7 @@ front ends share behavior exactly.
 
 | Module | Role |
 |---|---|
-| `common` | UTF-8 ↔ UTF-16 conversion, exe directory, timestamp stamps |
+| `common` | UTF-8 ↔ UTF-16 conversion, exe directory, timestamp stamps, natural (numeric-aware) text compare for the grid's column sort |
 | `Config` | `config.json` + `config_local.json` load/save; env-var secrets; the home folder (default, override, first-run copy) and every derived path |
 | `Database` | SQLite wrapper, schema, upserts, caches, actions log |
 | `Ffprobe` | `ffprobe -print_format json` subprocess + stream parsing; stdout is drained on a helper thread while the process is awaited, because a multi-stream probe JSON (30-100 KB) overflows the default pipe buffer and would otherwise deadlock until the timeout |
@@ -532,7 +532,8 @@ fields. The same `advOrigin_`/`advCol2X_`/`advColumns_`/`advFieldY_`
 anchors are used by the paint pass and the layout pass so they cannot
 drift apart.
 Widgets (`src/gui/Widgets.*`): tab strip, buttons, checkbox,
-grid (fixed header, pixel scrollbar drag, column widths per field name),
+grid (fixed header that sorts on a click and resizes on a border drag, pixel
+scrollbar drag, column widths per tab and field name),
 log view (word-wrapped, level colors), progress bar. The log view and
 progress bar persist at the bottom across tabs; each tab keeps its own
 `PlanTable` in `plans_[]` so switching tabs is instant. On the five plan
@@ -543,6 +544,23 @@ on, marks the rest `Grid::dimmed` so they draw struck through, and fills
 `planSummary_[]` for the band above the grid. The check box in a plan row
 is the exclusion, not a selection: clicking it calls `togglePlanExclusion`,
 which excludes or restores that one change and reloads.
+
+The grid header is an input surface. `Grid::headerColAt` answers which column a
+point in the header band sits over and `Grid::edgeColAt` which column's right
+border it is grabbing (within a few pixels), so `onLButtonDown` tries the border
+first - a width drag - and only then the sort; `WM_SETCURSOR` shows `IDC_SIZEWE`
+over a border and the header divider is drawn in the accent colour while the
+mouse is near it. `MainWindow::sortByColumn` flips the direction when the same
+column is clicked twice, and because a plan row means something (`planVisible_[]`
+maps a grid row back to the staged action behind it) `buildPlanTable` permutes
+that index list with the rows, through `sortTableRows`. Sorting compares with
+`naturalCompare` (`core/common`), which reads digit runs as numbers - the order
+episodes have in your head - and folds case and the two path separators; it is in
+the core so the test binary can reach it. Widths live in `colWidths_`, keyed by tab and column
+title, so each tab keeps its own layout; `Grid::maxColumnWidth` caps a drag (or a
+fit-to-content double-click) at the room the grid still has, since the body has no
+horizontal scroll, and never lets a column below 44 px. The sort column and
+direction are per tab as well (`tabSort_`), restored when a tab is selected.
 
 The process is not DPI-aware (no manifest), so all coordinates are in
 96-dpi space; consequently fonts use `UnitPixel`, not `UnitPoint`, or

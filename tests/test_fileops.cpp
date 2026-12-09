@@ -41,7 +41,7 @@ static void t_quarantine_dir() {
 
 static void t_safe_move() {
     BEGIN_TEST("safeMove");
-    const fs::path tmp = fs::temp_directory_path() / (L"mo_move_" + nowReportStamp());
+    const fs::path tmp = scratchDir(L"mo_move_");
     Config cfg; // maxPathLength 260 / maxNameLength 255 defaults
     Logger log((tmp / "logs").wstring(), L"test", false);
     Database db;
@@ -86,7 +86,7 @@ static void t_safe_move() {
 
 static void t_move_to_quarantine() {
     BEGIN_TEST("moveToQuarantine");
-    const fs::path tmp = fs::temp_directory_path() / (L"mo_quar_" + nowReportStamp());
+    const fs::path tmp = scratchDir(L"mo_quar_");
     Config cfg;
     cfg.quarantineDir = (tmp / "quarantine").wstring();
     Logger log((tmp / "logs").wstring(), L"test", false);
@@ -124,7 +124,7 @@ static void t_move_to_quarantine() {
 
 static void t_remove_empty_dirs() {
     BEGIN_TEST("removeEmptyDirs");
-    const fs::path tmp = fs::temp_directory_path() / (L"mo_tidy_" + nowReportStamp());
+    const fs::path tmp = scratchDir(L"mo_tidy_");
     Config cfg;
     cfg.sourceDrives = { (tmp / "source").wstring() };
     cfg.tvDestinationRoot = (tmp / "dest_tv").wstring();
@@ -154,7 +154,7 @@ static void t_long_paths() {
     // used to answer "Cannot stat" for them and leave the file out of the
     // inventory entirely (123 files in the reference library, see
     // docs/engineEvaluation.md), so the file helpers add the prefix themselves.
-    const fs::path tmp = fs::temp_directory_path() / (L"mo_deep_" + nowReportStamp());
+    const fs::path tmp = scratchDir(L"mo_deep_");
     std::wstring deep = tmp.wstring();
     while (static_cast<int>(deep.size()) < 270)
         deep += L"\\a-deeply-nested-library-folder";

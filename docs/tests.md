@@ -8,7 +8,7 @@ build\Debug\mo_tests.exe        # prints "<n> checks, <failures> failures"
 ctest --test-dir build -C Debug # runs the same binary as test "unit_tests"
 ```
 
-Current status: **1175 checks, 0 failures**.
+Current status: **1189 checks, 0 failures**.
 
 The suite is a tiny dependency-free harness (`tests/harness.h`:
 `CHECK`, `CHECK_EQ`, counters) driven from `tests/test_main.cpp`. No
@@ -21,7 +21,7 @@ under `%TEMP%` and skip themselves when ffprobe/ffmpeg are missing.
 
 | File | Covers |
 |---|---|
-| `test_util.cpp` | UTF-8 ↔ UTF-16 round-trips, string helpers, stamps |
+| `test_util.cpp` | UTF-8 ↔ UTF-16 round-trips, string helpers, stamps, and `naturalCompare` - the grid's column sort: digit runs read as numbers (`Season 2` before `Season 10`, `S1E9` before `S1E10`), leading zeros not making a bigger number (`E01` equals `E1`, `E007` before `E8`), 20-digit runs that must not overflow, case folded and `\` equal to `/`, a prefix sorting first |
 | `test_textmatch.cpp` | title normalization, similarity thresholds, the documented containment rule (`Breaking Bad` vs `Breaking` matches) |
 | `test_nameparse.cpp` | rule-based parser: `SxxExx` variants (incl. scene version suffixes such as `S01E21v2`), year detection, delimiter cleanup, release-naming scrub (encode markers such as `1080p`, `WEB-DL`, `[Bluray-1080p]` are cut from the title), title-edge leftovers (`S01e01-Title` → no leading `-`, trailing ` - v3` cut), season-dir regex `^(.+?)\s*\((\d{4})\)\s*S(\d{1,3})\s*E(\d{1,4})$`, ambiguous names → needs-review; **series-name derivation**: `splitShowAndEpisode`, `folderHints` (series/year/season/episode-count from `Show (1999) S04 E24`, layout folders rejected, `levels = 0` disables, a season directory that carries both a subtitle dash and season markers - `Show - Subtitle (2025) S01 E12 (complete)` - keeps the subtitle in the series name), `seriesNameCandidates` order and the `split_titles`/`folder_series`/`raw_title_first` switches, season/episode taken from a season directory (`Episode 11 - Title`, `07 - Title`) with `parse_folder_seasons` off/on; **season directory names**: strict and loose agree on `Show (2001) S02 E24`, and the loose parser also reads `Show () S01 E`, `Show (2023) S01 E12 (complete)`, `Bewitched Season 2 1080p h265`, `Scrubs 2001 S1`, `Futurama S04 E24 (1999)` and a bare `Season 2` (empty show, matched by season), keeps brackets inside a name (`The Office (US)`), and rejects `Video`, `TV`, `Season 1999` and a bare `2` in both forms |
 | `test_path.cpp` | sanitizing illegal characters, template rendering, `shortenName` (incl. `keep_extension`), the long-path `\\?\` prefix and its exact trigger - 259 characters fits unprefixed, 260 does not, because `MAX_PATH` counts the terminating NUL - including the `\\?\UNC\` variant a library on another machine needs, and that short UNC paths (the usual case for a share) get no prefix at all |
@@ -44,14 +44,19 @@ under `%TEMP%` and skip themselves when ffprobe/ffmpeg are missing.
 machine keys cannot leak into assertions, and does the same for
 `MEDIAORGANIZER_HOME` before checking what the default home is.
 
-The end-to-end quarantine cases build a scratch tree under `%TEMP%` named
-`mo_q<n>_<stamp>_<pid>_<seq>`: the report stamp alone only has second
-resolution, so running `mo_tests.exe` and then `ctest` back-to-back used to
-share one tree and report phantom failures (a leftover file looked like a
-name collision, an old `Quarantine\` folder looked like the job having
-moved something). The tree is also only removed *after* the database handle
-and the run's log file are closed - `fs::remove_all` fails on an open log
-file, which is what left those leftovers behind.
+Every end-to-end case takes its scratch folder from `scratchDir(tag)` in
+`harness.h`, which names it `<tag>_<stamp with microseconds>_<pid>` under
+`%TEMP%`. The second-resolution report stamp on its own was not enough and had
+already bitten once (documented in `test_quarantine.cpp`): starting
+`mo_tests.exe` and then `ctest` back-to-back put both runs in the same folder,
+and the second run reported phantom failures in whichever tests touched it - a
+leftover file looked like a name collision, an existing `old.db` already had the
+*new* schema so the legacy-`CREATE` assertion failed first, and the failure count
+changed from run to run. The folder rule now belongs to the harness instead of to
+each test; the suite has been run 16 times back-to-back, Debug and Release, with
+0 failures each time. The scratch tree is also only removed *after* the database
+handle and the run's log file are closed - `fs::remove_all` fails on an open log
+file, which is what left those leftovers behind in the first place.
 
 ## Integration smoke test (manual)
 

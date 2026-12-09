@@ -13,6 +13,18 @@ GDI+; any toolkit (Qt, wxWidgets, SwiftUI, web) can satisfy them.
     scrolling, selectable rows). Each tab keeps its last plan; switching
     tabs is instant and re-renders it. Dashboard shows the inventory
     summary table instead (media_type / status / count + TOTAL).
+    The header is a control: clicking a column header sorts the table by that
+    column, and clicking the same header again reverses the order; the sorted
+    header is marked (accent colour plus an up/down caret). Sorting compares
+    naturally - digit runs read as numbers, case folded, `\` and `/` folded - so
+    `Season 2` precedes `Season 10`. The sort belongs to the tab, and on a plan
+    tab the map from grid row to staged change follows the sort so a check box
+    always withdraws the change under the row it sits on.
+    The border between two headers drags that column's width (grab target
+    highlighted under the mouse, resize cursor): a column keeps a sensible
+    minimum and can never be widened past the room the grid has, since the body
+    does not scroll sideways; double-clicking a border fits the column to its
+    content. Widths are remembered per tab and column.
     On the four review tabs (**Cleanup, Duplicates, TV, Movies**) and
     **Quarantine** the grid lists the staged plan instead of the job's last
     report: one row per proposed change, columns **action / file / to / why**,
@@ -87,6 +99,11 @@ GDI+; any toolkit (Qt, wxWidgets, SwiftUI, web) can satisfy them.
   marshaled to the UI asynchronously (message queue / signals).
 - Starting a job clears its tab's grid; completion repopulates it and
   re-enables buttons; Cancel completes the current file then stops.
+- Header interaction is separate from row interaction: a point within a few
+  pixels of a header border grabs the width, anywhere else in the header sorts,
+  and only the body takes row selection / check-box clicks. A double-click
+  therefore fits the column when it lands on a border and copies the row's path
+  when it lands on a row.
 - Every job run appends to the GUI log the same lines the CLI prints,
   and each run writes a log file regardless of the GUI session.
 - Closing the window while a job runs requests cancel, waits briefly

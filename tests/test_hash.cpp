@@ -30,7 +30,7 @@ static void t_sha256_vectors() {
 
 static void t_quick_hash() {
     BEGIN_TEST("quick hash");
-    const fs::path tmp = fs::temp_directory_path() / (L"mo_hash_" + nowReportStamp());
+    const fs::path tmp = scratchDir(L"mo_hash_");
     fs::create_directories(tmp);
 
     // Small file: quick hash == full SHA-256.

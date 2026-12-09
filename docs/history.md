@@ -1,5 +1,54 @@
 # Version History
 
+## 0.9.0 - 2026-12-09 (the grid takes instructions: sort a column, widen a column)
+
+A plan tab can hold 4,046 rows, and until now they arrived in the order the
+staging loop wrote them - finding the two rows that belong to one episode meant
+copying a path into Explorer. The grid header is a control now.
+
+- **Click a column header to sort by it, click it again to reverse the order.**
+  Every grid in the app answers to its header: the plan tabs' **action / file /
+  to / why** and the report tabs' columns. The sorted header is drawn in the
+  accent colour with a caret - point up for A-Z, down for Z-A - so the order you
+  are looking at is visible without reading the log line that announced it.
+- **The order is the one a library has in your head.** A run of digits is
+  compared as the number it spells, so `Season 2` sorts before `Season 10` and
+  `S01E09` before `S01E10`; letters fold case and `\` folds to `/`, because most
+  of the cells are paths. It lives in `src/core/common.cpp` as `naturalCompare`
+  so it can be unit-tested, not as a GUI lambda.
+- **Sort state belongs to the tab.** Sorting TV by `file` and switching to Movies
+  leaves Movies alone, and a plan tab re-applies its order whenever the plan is
+  reloaded - including after a job has just staged something new.
+- **Drag the border between two headers to resize a column.** The border lights
+  up in the accent colour under the mouse and the cursor becomes the resize
+  arrow, so the grab target is findable. A column never shrinks below 44 px and
+  never grows past the room the grid has: there is no horizontal scroll, so a
+  wide `file` column eats `to` and `why` and then stops. **Double-click a border**
+  and the column fits its content - measured over the first 400 rows, so a
+  4,046-row plan does not pause. Widths are remembered per tab and column name.
+- **On a plan tab the order is not cosmetic.** The check box withdraws the change
+  behind a row, so `planVisible_` - the map from grid row to staged action - is
+  permuted by the same sort, and a check box can never withdraw the wrong change.
+- **Verified in the GUI** against the real plan (4,049 waiting rows, dry run on):
+  `file` A-Z then Z-A (the caret flips, `Urusei Yatsura … E23` on top), the
+  `file | to` border dragged far past the window and stopping at exactly the
+  clamp (`file` 430 → 584 px, the `why` column landing flush with the right edge),
+  double-click on `action | file` fitting that column to `RENAME_DIR`
+  (120 → 86 px, everything else sliding left), and the Cleanup tab keeping its
+  own widths and order while TV kept its own across a tab round trip.
+- **The suite stopped flaking.** Four test files failed at random - 4, 7, 11
+  failures in different runs, always in the tests that open a scratch database -
+  and the cause was in the harness, not the code: every scratch folder was named
+  with `nowReportStamp()`, which only resolves to the second, so two runs started
+  in the same second shared a folder and the second run found the first one's
+  `old.db` and leftover files in place. `scratchDir(tag)` in `tests/harness.h`
+  now names them with a microsecond stamp and the process id, and the 19 places
+  that built their own name use it. 16 back-to-back runs, Debug and Release: 0
+  failures each time.
+- **Tests:** 1,175 → **1,189 checks, 0 failures** - `naturalCompare` brings 14
+  cases: digit runs, leading zeros that must not make a bigger number, the
+  20-digit numbers that must not overflow, and case / separator folding.
+
 ## 0.8.0 - 2026-12-09 (a job plans, you review, then it applies)
 
 Until now the only brake on a destructive job was `dry_run`: with it off,

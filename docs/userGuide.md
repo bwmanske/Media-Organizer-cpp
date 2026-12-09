@@ -138,6 +138,21 @@ global and persists immediately.
 | Plex | **Compare with Plex** scores every title that exists both in the curated Plex library and among the files that are not in it, and says which copy is better; report-only, nothing is moved |
 | Settings | edits `config.json` (paths, extensions, scoring weights, templates); the four API-key fields are read from the environment or `config_local.json` and saved back only to that file, never to `config.json` |
 
+The grids answer to their headers. **Click a column header to sort by that column,
+click the same header again to reverse the order** - the column being sorted is
+drawn in the accent colour with a caret, point up for A-Z and down for Z-A. Text
+is compared the way a library reads it: a run of digits counts as the number it
+spells, so `Season 2` comes before `Season 10` and `S01E09` before `S01E10`, and
+case and the difference between `\` and `/` are ignored. Each tab keeps its own
+sort, so sorting the TV plan does not move the Movies plan.
+
+**Drag the border between two headers to resize a column** - the border lights up
+under the mouse and the cursor becomes the resize arrow - and **double-click a
+border** to make the column exactly as wide as its content. A column can only grow
+into the room the grid has, because the grid does not scroll sideways, so widening
+`file` eats the `to` and `why` columns until they run out. Widths are remembered
+per tab, and double-clicking a row still copies that row's path to the clipboard.
+
 The **Source drives** and **Plex drives** fields on Settings each have a pencil
 button that opens a drives editor: one folder per line, click a line to load it
 into the "Current entry" box (Enter or **Update Entry** applies the change),
@@ -505,6 +520,14 @@ change: what kind, the file it acts on, where it would go, and why. Above the
 grid a summary line counts what is waiting and how much data it is, a chip shows
 each kind of change, and a bar shows how many bytes would land in each
 destination folder.
+
+A plan of four thousand rows is only reviewable if you can move through it, so the
+grid sorts on a click of its header: **file** walks the plan in path order, **to**
+brings together everything that would land in one folder, **action** puts the
+season-directory renames next to each other, **why** groups the reasons. Click the
+header again for the reverse order, and drag the header borders - or double-click
+one - when a path is cut off. Sorting changes what you see, never what a release
+would do: the check box still withdraws the change drawn on that row.
 
 Then decide:
 

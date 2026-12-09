@@ -92,6 +92,11 @@ The **Dashboard** tab counts your inventory by type and status
 first pass through everything: in that mode each job writes a report and changes
 nothing.
 
+The grid answers to its header: **click a column header to sort by it, click it
+again to reverse**, drag the border between two headers to widen a column, and
+double-click a border to fit a column to its content. Each tab keeps its own sort
+and its own widths.
+
 ## 4. Run the jobs in order
 
 Each tab has one button. Click through them in this order, still in dry run:

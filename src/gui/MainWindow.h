@@ -2,9 +2,11 @@
 // MainWindow.h - the single application window: tab strip, per-tab toolbars,
 // a shared grid + activity log + progress bar, and a native-control
 // Settings form. All custom painting is double-buffered (GDI+).
+#include <map>
 #include <memory>
 #include <string>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 #include "core/Config.h"
@@ -75,6 +77,10 @@ private:
     // --- UI plumbing ------------------------------------------------------------
     void buildToolbar();                 // buttons_/checks_ for current tab
     void refreshGrid();                  // copy plans_[tab_] into grid_
+    void sortByColumn(int col);          // grid header click: sort, or flip the order
+    void fitColumnToContent(int col);    // grid header border double-click
+    void sortTableRows(std::vector<std::vector<std::wstring>>& rows, int col, bool asc,
+                       std::vector<int>* aux) const; // re-order rows (and a parallel index list)
     void layoutWidgets(RECT client);     // assign all widget rects
     void layoutSettingsForm();           // position native edits
     void showSettingsForm(bool visible);
@@ -204,6 +210,13 @@ private:
     std::vector<Button> buttons_;
     std::vector<CheckBox> checks_;
     Grid grid_;
+    // Column widths the user dragged, keyed by (tab, column title): a column made
+    // wider on the TV tab stays wider there, and other tabs keep their own.
+    std::map<std::pair<int, std::wstring>, int> colWidths_;
+    // Which column each tab's grid is sorted by, and in which direction: the
+    // tabs have different columns, so the sort belongs to the tab.
+    std::map<int, std::pair<int, bool>> tabSort_;
+    int gridHoverEdge_ = -1;           // header border under the mouse, for the cursor
     LogView log_;
     ProgressBar progress_;
     gp::Rect tabStripRc_{0, 0, 0, 0};

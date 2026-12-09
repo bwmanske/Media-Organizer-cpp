@@ -34,7 +34,7 @@ static void t_roundtrip() {
     const std::wstring prevTvdb = getEnvironmentSecret(L"TVDB_API_KEY");
     _putenv_s("TVDB_API_KEY", "");
 
-    const fs::path tmp = fs::temp_directory_path() / (L"mo_cfg_" + nowReportStamp());
+    const fs::path tmp = scratchDir(L"mo_cfg_");
     fs::create_directories(tmp);
     ConfigManager mgr(tmp.wstring());
 
@@ -89,7 +89,7 @@ static void t_roundtrip() {
 
 static void t_broken_json() {
     BEGIN_TEST("config broken JSON reports error");
-    const fs::path tmp = fs::temp_directory_path() / (L"mo_cfg2_" + nowReportStamp());
+    const fs::path tmp = scratchDir(L"mo_cfg2_");
     fs::create_directories(tmp);
     std::ofstream(tmp / "config.json", std::ios::binary) << "{ this is not json";
     ConfigManager mgr(tmp.wstring());
@@ -102,7 +102,7 @@ static void t_broken_json() {
 
 static void t_utf8_bom() {
     BEGIN_TEST("config: a UTF-8 byte-order mark is tolerated");
-    const fs::path tmp = fs::temp_directory_path() / (L"mo_cfg2b_" + nowReportStamp());
+    const fs::path tmp = scratchDir(L"mo_cfg2b_");
     fs::create_directories(tmp);
     // Notepad and PowerShell both like to add one. It used to mean "empty config
     // with no explanation".
@@ -120,7 +120,7 @@ static void t_utf8_bom() {
 
 static void t_advanced_section() {
     BEGIN_TEST("config: advanced switches (nested + flat keys)");
-    const fs::path tmp = fs::temp_directory_path() / (L"mo_cfg3_" + nowReportStamp());
+    const fs::path tmp = scratchDir(L"mo_cfg3_");
     fs::create_directories(tmp);
     {
         std::ofstream(tmp / "config.json", std::ios::binary)
@@ -282,7 +282,7 @@ static void t_home_and_data_dir() {
     // folder this test binary runs from, which on a developer machine holds a real
     // config and a real multi-gigabyte data folder. copyUserFiles() is the part
     // with the logic, and the migration itself is checked by running the program.
-    const fs::path tmp = fs::temp_directory_path() / (L"mo_home_" + nowReportStamp());
+    const fs::path tmp = scratchDir(L"mo_home_");
     const fs::path legacy = tmp / L"beside-exe";
     const fs::path home = tmp / L"appdata";
     fs::create_directories(legacy / L"data" / L"logs");

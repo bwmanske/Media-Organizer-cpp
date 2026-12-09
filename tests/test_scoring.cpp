@@ -209,7 +209,7 @@ static void t_review_context() {
 static void t_tv_row_selection() {
     BEGIN_TEST("tvRowSelection: which TV rows the tv job may act on");
     namespace fs = std::filesystem;
-    const fs::path tmp = fs::temp_directory_path() / (L"mo_tvsel_" + nowReportStamp());
+    const fs::path tmp = scratchDir(L"mo_tvsel_");
     Database db;
     std::wstring err;
     CHECK(db.open((tmp / "inv.db").wstring(), &err));

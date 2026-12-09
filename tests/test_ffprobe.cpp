@@ -168,7 +168,7 @@ static const char* kLegacySchema = R"SQL(
 
 static void t_migration() {
     BEGIN_TEST("schema migration");
-    const fs::path tmp = fs::temp_directory_path() / (L"mo_mig_" + nowReportStamp());
+    const fs::path tmp = scratchDir(L"mo_mig_");
     Database db;
     std::wstring err;
     CHECK(db.open((tmp / "old.db").wstring(), &err));
@@ -217,7 +217,7 @@ static void t_migration() {
 
 static void t_provenance() {
     BEGIN_TEST("provenance");
-    const fs::path tmp = fs::temp_directory_path() / (L"mo_src_" + nowReportStamp());
+    const fs::path tmp = scratchDir(L"mo_src_");
     Database db;
     std::wstring err;
     CHECK(db.open((tmp / "kind.db").wstring(), &err));

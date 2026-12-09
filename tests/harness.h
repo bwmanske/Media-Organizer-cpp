@@ -2,7 +2,10 @@
 #pragma once
 
 #include <cstdio>
+#include <filesystem>
 #include <string>
+
+#include "core/common.h"   // nowFileStamp, and windows.h for GetCurrentProcessId
 
 inline int& checkCount() { static int v = 0; return v; }
 inline int& failureCount() { static int v = 0; return v; }
@@ -30,6 +33,17 @@ inline const char*& currentTest() { static const char* v = "?"; return v; }
     } while (0)
 
 #define BEGIN_TEST(name) currentTest() = name;
+
+// One scratch folder per test, unique per run of the test binary. A
+// second-precision stamp on its own was not enough: starting the suite twice
+// inside the same second gave both runs the same folder, and the second run then
+// found the first run's database and files still in place - which showed up as
+// unrelated failures in whichever test happened to use that folder.
+inline std::filesystem::path scratchDir(const wchar_t* tag) {
+    static const std::wstring runId =
+        L"_" + std::to_wstring(GetCurrentProcessId()) + L"_" + mo::nowFileStamp();
+    return std::filesystem::temp_directory_path() / (std::wstring(tag) + runId);
+}
 
 // One aggregator per test file, called from test_main.cpp.
 void tests_util();

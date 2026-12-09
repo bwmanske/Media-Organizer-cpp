@@ -122,7 +122,7 @@ static void t_fs_helpers() {
     CHECK_W(joinPath(L"C:\\a", L"b"), L"C:\\a\\b");
     CHECK_W(joinPath(L"C:\\a\\", L"b"), L"C:\\a\\b");
 
-    const fs::path tmp = fs::temp_directory_path() / (L"mo_test_" + nowReportStamp());
+    const fs::path tmp = scratchDir(L"mo_test_");
     CHECK(createDirectories(tmp.wstring()));
     CHECK(isDirectory(tmp.wstring()));
     std::ofstream(tmp / "x.bin") << "hello";

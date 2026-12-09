@@ -499,13 +499,73 @@ void MainWindow::addLocalLog(int level, const std::wstring& text) {
 
 // ------------------------------------------------------------------ grid data
 
+// Puts a table's rows in the order one column gives, and re-orders a parallel
+// index list the same way. The plan tabs pass one: it maps a grid row back to the
+// staged action behind it, so it has to move with the row or a check box would
+// withdraw the wrong change.
+void MainWindow::sortTableRows(std::vector<std::vector<std::wstring>>& rows, int col,
+                               bool asc, std::vector<int>* aux) const {
+    if (col < 0) return;
+    if (aux && !aux->empty() && aux->size() != rows.size()) return;
+    std::vector<int> idx(rows.size());
+    for (size_t k = 0; k < rows.size(); ++k) idx[k] = static_cast<int>(k);
+    const std::wstring empty;
+    std::stable_sort(idx.begin(), idx.end(), [&](int p, int q) {
+        const std::wstring& x = col < (int)rows[p].size() ? rows[p][col] : empty;
+        const std::wstring& y = col < (int)rows[q].size() ? rows[q][col] : empty;
+        const int cmp = naturalCompare(x, y);
+        return asc ? cmp < 0 : cmp > 0;
+    });
+    std::vector<std::vector<std::wstring>> out;
+    out.reserve(rows.size());
+    for (int k : idx) out.push_back(std::move(rows[k]));
+    rows = std::move(out);
+    if (aux && !aux->empty()) {
+        std::vector<int> moved;
+        moved.reserve(aux->size());
+        for (int k : idx) moved.push_back((*aux)[k]);
+        *aux = std::move(moved);
+    }
+}
+
+// A header click: the first click sorts by that column, the next one flips it.
+void MainWindow::sortByColumn(int col) {
+    if (col < 0 || col >= (int)grid_.columns.size()) return;
+    if (grid_.sortCol == col) grid_.sortAsc = !grid_.sortAsc;
+    else {
+        grid_.sortCol = col;
+        grid_.sortAsc = true;
+    }
+    if (isPlanTab(tab_)) buildPlanTable(tab_);
+    refreshGrid();
+    addLocalLog(1, L"Sorted by " + grid_.columns[col].title +
+                   (grid_.sortAsc ? L" (A-Z)" : L" (Z-A)"));
+    InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+// Double-click on a header border: make that column as wide as its content.
+void MainWindow::fitColumnToContent(int col) {
+    if (col < 0 || col >= (int)grid_.columns.size()) return;
+    gp::Bitmap tmp(1, 1);
+    gp::Graphics g(&tmp);
+    const int w = grid_.fitColumnWidth(g, *makeFont(g, 12.0f, false), col, 400);
+    if (w > 0) {
+        grid_.columns[col].width = w;
+        colWidths_[{tab_, grid_.columns[col].title}] = w;
+    }
+    InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
 void MainWindow::refreshGrid() {
     // On a plan tab the grid lists the job's proposed changes, not its report:
     // that is what can be reviewed, excluded and released.
     if (isPlanTab(tab_) && !planRows_[tab_].empty()) buildPlanTable(tab_);
     const PlanTable& p = plans_[tab_];
     grid_.columns.clear();
-    auto widthFor = [](const std::wstring& name) {
+    auto widthFor = [&](const std::wstring& name) {
+        // A width the user dragged wins over the default for this column name.
+        const auto saved = colWidths_.find({tab_, name});
+        if (saved != colWidths_.end()) return saved->second;
         if (name == L"id") return 60;
         if (name == L"action") return 120;
         if (name == L"file" || name == L"why") return 430;
@@ -520,6 +580,12 @@ void MainWindow::refreshGrid() {
     for (const auto& c : p.columns)
         grid_.columns.push_back(Grid::Column{c, widthFor(c)});
     grid_.setRows(p.rows);
+    if (!isPlanTab(tab_) && grid_.sortCol >= 0) {
+        // A report table has no index list behind it, so the rows sort here; a
+        // plan table was already sorted in buildPlanTable, together with the
+        // rows it maps back to.
+        sortTableRows(grid_.rows, grid_.sortCol, grid_.sortAsc, nullptr);
+    }
     if (isPlanTab(tab_) && !planRows_[tab_].empty()) {
         // The check box marks a change you have withdrawn; those rows are drawn
         // struck through so they stay visible instead of disappearing.
@@ -733,6 +799,10 @@ void MainWindow::buildPlanTable(int tab) {
                  const std::pair<std::wstring, long long>& b) { return a.second > b.second; });
     s.destinations = std::move(dests);
     planSummary_[tab] = s;
+    // A header click re-orders the grid; planVisible_ has to follow, since it is
+    // what maps a grid row back to the staged action behind it.
+    if (grid_.sortCol >= 0 && grid_.sortCol < (int)t.columns.size())
+        sortTableRows(t.rows, grid_.sortCol, grid_.sortAsc, &planVisible_[tab]);
     plans_[tab] = std::move(t);
 }
 
@@ -1409,7 +1479,12 @@ void MainWindow::onLButtonDown(POINT p) {
             const int w = 24 + 8 * static_cast<int>(std::wcslen(tabName(t)));
             if (p.x >= tx && p.x < tx + w) {
                 if (t != tab_) {
+                    tabSort_[tab_] = {grid_.sortCol, grid_.sortAsc};
                     tab_ = t;
+                    // Each tab sorts by its own column.
+                    const auto sortIt = tabSort_.find(tab_);
+                    grid_.sortCol = sortIt != tabSort_.end() ? sortIt->second.first : -1;
+                    grid_.sortAsc = sortIt != tabSort_.end() ? sortIt->second.second : true;
                     if (tab_ == TAB_SETTINGS) loadSettingsForm();
                     showSettingsForm(tab_ == TAB_SETTINGS);
                     buildToolbar();
@@ -1466,6 +1541,22 @@ void MainWindow::onLButtonDown(POINT p) {
 
     if (tab_ == TAB_SETTINGS) return;
 
+    // Grid header: the right border of a column resizes it, anywhere else along
+    // the header sorts by that column (a second click on the same one reverses
+    // it). Checked before the scrollbar and the rows, because the header sits
+    // above all of them.
+    const int edge = grid_.edgeColAt(p);
+    if (edge >= 0) {
+        grid_.beginColumnDrag(edge, p);
+        InvalidateRect(hwnd_, nullptr, FALSE);
+        return;
+    }
+    const int headCol = grid_.headerColAt(p);
+    if (headCol >= 0) {
+        sortByColumn(headCol);
+        return;
+    }
+
     // Grid scrollbar thumb drag.
     if ((int)grid_.rows.size() > grid_.visibleRows()) {
         const gp::Rect thumb = grid_.thumbRect();
@@ -1503,9 +1594,17 @@ void MainWindow::onLButtonDown(POINT p) {
 
 void MainWindow::onLButtonUp(POINT) {
     grid_.draggingThumb = false;
+    grid_.draggingCol = false;
+    grid_.dragCol = -1;
 }
 
 void MainWindow::onLButtonDblClk(POINT p) {
+    // Double-click on a header border: fit that column to its content.
+    const int edge = grid_.edgeColAt(p);
+    if (edge >= 0) {
+        fitColumnToContent(edge);
+        return;
+    }
     // Double-click on a grid row copies the first wide cell (the path).
     const int row = grid_.rowAt(p);
     if (row >= 0 && !grid_.rows[row].empty()) {
@@ -1526,6 +1625,15 @@ void MainWindow::onLButtonDblClk(POINT p) {
 }
 
 void MainWindow::onMouseMove(POINT p) {
+    // Column width drag.
+    if (grid_.draggingCol) {
+        const int w = grid_.dragColumnTo(p);
+        if (w > 0 && grid_.dragCol >= 0 && grid_.dragCol < (int)grid_.columns.size())
+            colWidths_[{tab_, grid_.columns[grid_.dragCol].title}] = w;
+        mouse_ = p;
+        InvalidateRect(hwnd_, nullptr, FALSE);
+        return;
+    }
     // Thumb drag.
     if (grid_.draggingThumb) {
         const int trackTop = grid_.rc.Y + Theme::kHeaderRowHeight;
@@ -1548,7 +1656,12 @@ void MainWindow::onMouseMove(POINT p) {
     mouse_ = p;
     for (const auto& b : buttons_)
         if (b.contains(mouse_)) newHover = b.id;
-    if (prevHover != newHover) InvalidateRect(hwnd_, nullptr, FALSE);
+    // The header border under the mouse is drawn brighter, so the resize target
+    // is visible before the drag starts.
+    const int edge = grid_.edgeColAt(p);
+    const bool edgeChanged = edge != gridHoverEdge_;
+    gridHoverEdge_ = edge;
+    if (prevHover != newHover || edgeChanged) InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
 double MainWindow::visibleFrac() const {
@@ -1743,6 +1856,17 @@ LRESULT MainWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
     case WM_MOUSEMOVE:
         onMouseMove(POINT{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)});
         return 0;
+    case WM_SETCURSOR: {
+        // Over the border between two grid headers the cursor turns into the
+        // resize arrow, so the draggable edge is findable.
+        POINT pt{GET_X_LPARAM(GetMessagePos()), GET_Y_LPARAM(GetMessagePos())};
+        ScreenToClient(hwnd_, &pt);
+        if (tab_ != TAB_SETTINGS && grid_.edgeColAt(pt) >= 0) {
+            SetCursor(LoadCursorW(nullptr, IDC_SIZEWE));
+            return TRUE;
+        }
+        return DefWindowProcW(hwnd_, msg, wParam, lParam);
+    }
     case WM_MOUSEWHEEL: {
         POINT pt{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
         ScreenToClient(hwnd_, &pt);

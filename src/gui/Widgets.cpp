@@ -1,6 +1,7 @@
 #include "gui/Widgets.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <map>
 #include <memory>
 #include <utility>
@@ -133,7 +134,7 @@ gp::Rect Grid::cellRect(int rowIdx, int colIdx) const {
 }
 
 gp::Rect Grid::thumbRect() const {
-    const int trackW = 10;
+    const int trackW = kScrollTrack;
     const gp::Rect track(rc.X + rc.Width - trackW, rc.Y + Theme::kHeaderRowHeight,
                          trackW, bodyHeight());
     if (rows.empty()) return track;
@@ -161,9 +162,78 @@ void Grid::scrollDelta(int rowsDelta) {
     firstVisible = std::clamp(firstVisible + rowsDelta, 0, maxFirst);
 }
 
+int Grid::headerColAt(POINT p) const {
+    if (rc.Width <= 0 || p.x < rc.X || p.x >= rc.X + rc.Width) return -1;
+    if (p.y < rc.Y || p.y >= rc.Y + Theme::kHeaderRowHeight) return -1;
+    int x = rc.X + (showCheck ? 24 : 0);
+    for (size_t i = 0; i < columns.size(); ++i) {
+        if (p.x >= x && p.x < x + columns[i].width) return (int)i;
+        x += columns[i].width;
+    }
+    return -1;
+}
+
+int Grid::edgeColAt(POINT p, int slack) const {
+    if (columns.empty()) return -1;
+    if (rc.Width <= 0 || p.y < rc.Y || p.y >= rc.Y + Theme::kHeaderRowHeight) return -1;
+    // Walk the header once: the point is on a border when it sits within `slack`
+    // pixels of the x where a column ends. A column whose right edge falls off the
+    // grid has nothing visible to grab, so it is skipped.
+    int x = rc.X + (showCheck ? 24 : 0);
+    for (size_t i = 0; i < columns.size(); ++i) {
+        x += columns[i].width;
+        if (x > rc.X + rc.Width) break;
+        if (std::abs(p.x - x) <= slack) return (int)i;
+    }
+    return -1;
+}
+
+void Grid::beginColumnDrag(int col, POINT p) {
+    if (col < 0 || col >= (int)columns.size()) return;
+    draggingCol = true;
+    dragCol = col;
+    dragStartX = p.x;
+    dragStartWidth = columns[col].width;
+}
+
+int Grid::maxColumnWidth(int col) const {
+    if (col < 0 || col >= (int)columns.size() || rc.Width <= 0) return kMinColumnWidth;
+    // Everything except this column, plus the thumb track that always sits at the
+    // right edge of the body.
+    int used = (showCheck ? 24 : 0) + kScrollTrack;
+    for (size_t i = 0; i < columns.size(); ++i)
+        if ((int)i != col) used += columns[i].width;
+    const int room = rc.Width - used;
+    return std::max(kMinColumnWidth, std::min(kMaxColumnWidth, room));
+}
+
+int Grid::dragColumnTo(POINT p) {
+    if (!draggingCol || dragCol < 0 || dragCol >= (int)columns.size()) return 0;
+    const int want = dragStartWidth + (p.x - dragStartX);
+    columns[dragCol].width = std::clamp(want, kMinColumnWidth, maxColumnWidth(dragCol));
+    return columns[dragCol].width;
+}
+
+int Grid::fitColumnWidth(gp::Graphics& g, const gp::Font& font, int col, int maxRows) const {
+    if (col < 0 || col >= (int)columns.size()) return 0;
+    int widest = 0;
+    const gp::RectF big(0.0f, 0.0f, 100000.0f, 20.0f);
+    // Measuring every row of a 4,000-row plan costs a visible pause, and the
+    // longest path is nearly always in the first stretch of rows.
+    const int limit = std::min((int)rows.size(), std::max(1, maxRows));
+    for (int i = 0; i < limit; ++i) {
+        if (col >= (int)rows[i].size()) continue;
+        const std::wstring& text = rows[i][col];
+        if (text.empty()) continue;
+        gp::RectF box;
+        g.MeasureString(text.c_str(), (int)text.size(), &font, big, &box);
+        widest = std::max(widest, static_cast<int>(box.Width) + 10);
+    }
+    return std::clamp(widest, kMinColumnWidth, maxColumnWidth(col));
+}
+
 void Grid::draw(gp::Graphics& g, POINT mouse, const gp::Font& font,
                 const gp::Font& bold) const {
-    static_cast<void>(mouse); // reserved: row hover styling
     // body background
     gp::SolidBrush bkg(Theme::kBkg);
     g.FillRectangle(&bkg, rc);
@@ -175,11 +245,43 @@ void Grid::draw(gp::Graphics& g, POINT mouse, const gp::Font& font,
     gp::Pen line(Theme::kGridline);
     g.DrawLine(&line, rc.X, rc.Y + Theme::kHeaderRowHeight, rc.X + rc.Width,
                rc.Y + Theme::kHeaderRowHeight);
+    // A header is clickable (sort) and its right border is draggable (resize), so
+    // the border is drawn and the sorted column gets a caret plus the accent
+    // colour. The border under the mouse is drawn in the accent to show that the
+    // drag will grab it.
+    const int hoverEdge = edgeColAt(mouse);
     int hx = rc.X + (showCheck ? 24 : 0);
-    for (const auto& c : columns) {
-        const gp::Rect hr(hx, rc.Y, c.width, Theme::kHeaderRowHeight);
-        drawText(g, hr, fitText(g, c.title, bold, (float)c.width - 8), bold, Theme::kText);
-        hx += c.width;
+    for (size_t i = 0; i < columns.size(); ++i) {
+        const bool sorted = ((int)i == sortCol);
+        const gp::Rect hr(hx, rc.Y, columns[i].width, Theme::kHeaderRowHeight);
+        const int textW = columns[i].width - (sorted ? 24 : 8);
+        drawText(g, gp::Rect(hx, rc.Y, std::max(8, textW), Theme::kHeaderRowHeight),
+                 fitText(g, columns[i].title, bold, (float)std::max(8, textW)), bold,
+                 sorted ? Theme::kAccent : Theme::kText);
+        if (sorted) {
+            // Up = A-Z, down = Z-A.
+            const int cx = hx + columns[i].width - 14;
+            const int cy = rc.Y + Theme::kHeaderRowHeight / 2;
+            gp::PointF pts[3];
+            if (sortAsc) {
+                pts[0] = gp::PointF(static_cast<FLOAT>(cx), static_cast<FLOAT>(cy - 4));
+                pts[1] = gp::PointF(static_cast<FLOAT>(cx - 5), static_cast<FLOAT>(cy + 3));
+                pts[2] = gp::PointF(static_cast<FLOAT>(cx + 5), static_cast<FLOAT>(cy + 3));
+            } else {
+                pts[0] = gp::PointF(static_cast<FLOAT>(cx), static_cast<FLOAT>(cy + 4));
+                pts[1] = gp::PointF(static_cast<FLOAT>(cx - 5), static_cast<FLOAT>(cy - 3));
+                pts[2] = gp::PointF(static_cast<FLOAT>(cx + 5), static_cast<FLOAT>(cy - 3));
+            }
+            gp::SolidBrush caret(Theme::kAccent);
+            g.FillPolygon(&caret, pts, 3);
+        }
+        const int borderX = hx + columns[i].width;
+        if (borderX < rc.X + rc.Width) {
+            gp::Pen divider(hoverEdge == (int)i ? Theme::kAccent : Theme::kBorder);
+            g.DrawLine(&divider, borderX, rc.Y + 3, borderX,
+                       rc.Y + Theme::kHeaderRowHeight - 3);
+        }
+        hx += columns[i].width;
     }
 
     // rows

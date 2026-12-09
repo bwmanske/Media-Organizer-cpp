@@ -29,6 +29,13 @@ bool containsCi(const std::wstring& hay, const std::wstring& needle);
 // junk-name rules so "promo" does not fire on "The Promotion".
 bool wordContains(const std::wstring& textLower, const std::wstring& wordLower);
 
+// Case-insensitive compare that reads a run of digits as the number it spells,
+// so "Season 2" sorts before "Season 10" and "S02E03" before "S02E09" - the
+// order a library has in your head, which an ordinal compare never gives.
+// '\' and '/' fold together, because most of what this compares are paths.
+// <0 / 0 / >0, like strcmp.
+int naturalCompare(const std::wstring& a, const std::wstring& b);
+
 // ---------------------------------------------------------------------------
 // Process helpers
 // ---------------------------------------------------------------------------
