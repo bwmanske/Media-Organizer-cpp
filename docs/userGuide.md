@@ -352,7 +352,7 @@ A measured dry run against this library (57,987 curated files scanned, of which
 57,159 parsed; 9,601 uncurated files):
 
 ```
-[PLEX] 57159 curated row(s) of 66173 considered.
+[PLEX] 57159 curated row(s) of 66296 considered.
 [PLEX] 422 title(s) exist on both sides.
 [PLEX] 12 Angry Men (MOVIE 12 Angry Men / 1957): keep Plex - Plex 159.0 vs new 131.0
 422 title(s) compared: Plex copy better in 256, uncurated copy better in 140,

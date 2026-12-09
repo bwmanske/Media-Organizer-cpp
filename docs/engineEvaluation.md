@@ -758,7 +758,7 @@ The comparison over that library, dry run:
 
 | | value |
 |---|---|
-| rows considered | 66,173, of which 57,159 curated |
+| rows considered | 66,173, of which 57,159 curated (66,296 after the 0.5.1 re-scan took in the 123 deep files - the same 422 pairs, unchanged) |
 | titles on both sides | **422** (416 movie, 6 TV) |
 | verdicts | 256 keep Plex, 140 keep uncurated, 26 tied, 0 byte-identical |
 | decided by the H.264 High 4.1 override | 93 |
