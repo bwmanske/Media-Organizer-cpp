@@ -9,6 +9,10 @@ or named, and renames/moves the rest into a clean library layout.
 Everything plans in **dry run** first; nothing moves until you explicitly
 apply.
 
+This is the reference guide: every tab, every switch, what each job decides. If
+you have never run the program, `docs/quickStart.md` walks through a first pass
+instead.
+
 ## Getting started
 
 1. Build (or copy) `MediaOrganizer.exe`. Runtime data lives next to the

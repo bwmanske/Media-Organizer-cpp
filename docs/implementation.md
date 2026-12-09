@@ -3,7 +3,7 @@
 ## Layout and build
 
 ```
-CMakeLists.txt          CMake >= 3.16, C++17, MSVC on Windows
+CMakeLists.txt          CMake >= 3.21, C++17, MSVC on Windows
 src/core/               mo_core static library: all portable logic, no GUI
 src/gui/                Win32 + GDI+ interface (MainWindow, Widgets, Theme, JobRunner)
 src/main.cpp            wWinMain: GUI startup, --cli mode, GDI+ init/shutdown

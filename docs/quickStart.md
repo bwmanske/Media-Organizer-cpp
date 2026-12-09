@@ -1,0 +1,176 @@
+# Quick Start
+
+Fifteen minutes from a clean checkout to a plan you can read, and an honest
+answer to "what will this do to my files?". Every step below is the one the
+program actually performs; nothing here changes a file until you say so.
+
+## What you need
+
+- Windows, x64. This is a Win32 program; there is no other port.
+- `ffprobe.exe` (part of ffmpeg) on `PATH`. Without it no file can be probed,
+  and every file looks broken. Check with `ffprobe -version` in a console.
+- To build: Visual Studio (Community is enough) with the *Desktop development
+  with C++* workload, and CMake 3.21 or newer.
+- Optional, and all of them genuinely optional: a TVDB v4 API key and PIN (the
+  TV job needs them), a TMDB key (movie matching), an OpenRouter key (the name
+  fallback for filenames the parser cannot read). Without them the program runs
+  and puts what it could not resolve in the review queue.
+
+## 1. Build
+
+```
+cmake -S . -B build
+cmake --build build --config Debug
+ctest --test-dir build -C Debug
+```
+
+The program is `build\Debug\MediaOrganizer.exe`. Everything it creates - the
+SQLite database, logs, reports - lives in a `data\` folder next to the exe, and
+none of it is in git. Deleting `data\media_inventory.db` is safe: the next scan
+rebuilds it.
+
+## 2. Configure once
+
+Copy `config.example.json` to `config.json` **next to the exe** and set the four
+paths that matter:
+
+| key | what it is |
+|---|---|
+| `source_drives` | the folders that hold your unorganized videos (the inbox) |
+| `tv_destination_root` | where TV shows should end up |
+| `movie_destination_root` | where movies should end up |
+| `quarantine_dir` | where files that will not organize are moved to |
+
+The same settings are in the GUI's **Settings** tab, under the labels
+`Source drives (;)`, `TV destination root`, `Movies destination root`,
+`Quarantine directory` - semicolons separate several drives, and the pencil
+button next to the drives field lets you tick them from a list instead of
+typing.
+
+Keys go in environment variables (`TVDB_API_KEY`, `TVDB_PIN`, `TMDB_API_KEY`,
+`OPENROUTER_API_KEY`) or in a git-ignored `config_local.json` beside the exe.
+The GUI deliberately never writes a key into `config.json`.
+
+Then press **Save Settings** if you edited in the GUI.
+
+## 3. Open it and look around
+
+One window. Along the top: the tabs, the job buttons for the current tab, and a
+**Dry run** checkbox. Below: a grid with the job's plan and a log panel. At the
+bottom a status line that always tells you where you stand:
+
+```
+Mode: DRY RUN (no writes)   Files: 9601   Last job: scan_inventory - Scan complete: ...
+```
+
+The **Dashboard** tab counts your inventory by type and status
+(`TV / PARSED`, `MOVIE / NEEDS_REVIEW`, ...). Leave **Dry run** ticked for your
+first pass through everything: in that mode each job writes a report and changes
+nothing.
+
+## 4. Run the jobs in order
+
+Each tab has one button. Click through them in this order, still in dry run:
+
+1. **Inventory → Scan Inventory.** Crawls `source_drives`, asks ffprobe what
+   each file is, reads the filename, fills the database. This is the slow one:
+   it is probe-bound, measured at 0.14 s per file, so expect roughly 25 minutes
+   for 10,000 files and considerably longer on a USB drive that has gone to
+   sleep. A second scan costs seconds, because files whose size and modification
+   time are unchanged are skipped; tick *Re-scan existing rows* to force a full
+   re-probe.
+2. **Cleanup → Clean Junk.** Junk extensions and junk filenames (`.tmp`,
+   `Thumbs.db`), `SAMPLE` files, tiny media files, fake extensions - each hit
+   listed with its reason.
+3. **Duplicates → Find Duplicates.** Hashes files, groups exact duplicates and
+   same-series/same-episode candidates, and shows which copy is kept and why.
+4. **TV → Organize TV** and **Movies → Organize Movies.** The renames, using
+   TVDB and TMDB.
+5. **Review → Build Review Queue.** Everything the parsers could not resolve,
+   in a file you can read and fix.
+6. **Quarantine → Quarantine Files.** Files ffprobe cannot read (each confirmed
+   by a second probe) and names that can never be worked out. Two further
+   categories - exotic containers, and audio in a language outside your
+   `preferred_languages` - are off until you switch them on under
+   Settings → Advanced.
+
+Each job fills its tab's grid with the plan and writes a CSV and JSON report of
+the same thing. Reading those reports is the point of the dry run.
+
+## 5. Where the output goes
+
+Under `data\` next to the exe - the **Open Data Folder** button on the Dashboard
+opens it.
+
+| path | what it is |
+|---|---|
+| `media_inventory.db` | the SQLite inventory; delete it to start over |
+| `logs\<job>-<timestamp>.log` | one log per run; the first place to look when a job surprises you |
+| `reports\<plan>_<timestamp>.csv`, `.json` | the plan: one row per file, what would happen to it |
+| `review_queue.md` / `.json` | files that need your judgement |
+| `decisions.json` | *you* write this; **Apply Decisions** executes it |
+
+## 6. Making it real
+
+Once the reports look right: untick **Dry run** (or pass `--apply` on the
+command line) and run the job again. What protects you then:
+
+- Nothing is deleted. Quarantine is a *move* into `quarantine_dir`, into a
+  folder named after the reason.
+- A name collision never overwrites: the mover adds a suffix.
+- Every real move and copy is recorded in the `actions_log` table.
+- **Quarantine Files** refuses an apply run that would move more than *Max share
+  moved %* (default 25) of the inventory, in case a bad rule would clear a
+  drive.
+
+There is no undo button. Your safety net is the report from the dry run and the
+`actions_log`, so keep them.
+
+## 7. The same thing without the GUI
+
+`--cli` must be the **first** argument, otherwise the program opens the window
+and it looks like a hang.
+
+```
+MediaOrganizer.exe --cli scan
+MediaOrganizer.exe --cli cleanup
+MediaOrganizer.exe --cli duplicates
+MediaOrganizer.exe --cli tv
+MediaOrganizer.exe --cli movies
+MediaOrganizer.exe --cli review
+MediaOrganizer.exe --cli quarantine
+MediaOrganizer.exe --cli apply      # executes data\decisions.json
+MediaOrganizer.exe --cli plex       # report only, see below
+```
+
+Options: `--dry-run` forces plan-only for one run, `--apply` overrides a
+`dry_run: true` config, `--refresh` re-probes rows the scan already knows,
+`--debug` makes the logging verbose.
+
+## 8. Optional: a library that is already organized
+
+If part of your collection is already curated - the folders a Plex server
+serves, say - add those roots under Settings as **Plex drives (;)**. The scan
+records which rows came from them, every organizing job leaves those files
+alone, and **Plex → Compare with Plex** pairs each of your unorganized files
+with the curated copy of the same title and says which one is the better copy -
+encode, resolution, audio and subtitle tracks. That job is a report only; it
+never moves anything. Expect the scan of a large curated library to be the
+expensive part (57,987 files took 155 minutes here). The comparison over them
+took 2.3 minutes the first time and 10 seconds on every run afterwards, because
+the scan had already recorded everything the comparison reads.
+
+## If something looks wrong
+
+| symptom | cause |
+|---|---|
+| every file is called unusable, or the scan is oddly fast | ffprobe is not on `PATH` |
+| the window opens when you meant to run a job | `--cli` has to be the first argument |
+| `TheTVDB login failed` | key or PIN missing: environment or `config_local.json`, not `config.json` |
+| a drive is silently empty | the `source_drives` entry must exist; check the spelling |
+| many files land in the review queue | normal on a first run: fix the names, or add the LLM key, and scan again |
+| a job moved files you did not expect | read the log in `data\logs\` and the report in `data\reports\`, then switch dry run back on |
+
+For the details behind any of this: `docs/userGuide.md` (every switch),
+`docs/engineEvaluation.md` (measured behaviour on a real library),
+`specs/` (what the program is specified to do).

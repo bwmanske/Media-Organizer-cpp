@@ -35,7 +35,7 @@ a scriptable CLI.
 ## Build
 
 Requires Visual Studio (Community is fine) with the "Desktop
-development with C++" workload, and CMake ≥ 3.16.
+development with C++" workload, and CMake ≥ 3.21.
 
 ```
 cmake -S . -B build
@@ -48,6 +48,9 @@ Open `build/MediaOrganizer.sln` in Visual Studio to debug.
 Runtime requirement: `ffprobe.exe` (ffmpeg) on `PATH`.
 
 ## Quick start
+
+The full first-run walkthrough, including the GUI, is
+[`docs/quickStart.md`](docs/quickStart.md). The short version:
 
 1. Copy `config.example.json` → `config.json` next to
    `build\Debug\MediaOrganizer.exe` and edit your paths.
@@ -77,6 +80,7 @@ queue) lives next to the executable and is git-ignored.
 
 ## Documentation
 
+- `docs/quickStart.md` - fifteen minutes from checkout to a first plan
 - `docs/userGuide.md` — how to use it
 - `docs/implementation.md` — architecture and build internals
 - `docs/tests.md` — test suite
