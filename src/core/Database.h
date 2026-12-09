@@ -146,6 +146,21 @@ public:
                     const std::vector<std::pair<std::string, SqlValue>>& fields);
     bool updateFileStatus(long long id, const std::wstring& newStatus);
 
+    // Path identity. The path columns of every row, light enough to hold a whole
+    // library in memory, plus the two edits the re-key pass needs (see
+    // core/PathIdentity.h: one library addressed two ways must stay one row).
+    struct PathRow {
+        long long id = 0;
+        std::wstring path;
+        std::wstring root;
+        std::wstring status;
+        std::wstring hash;
+        long long size = 0;
+    };
+    std::vector<PathRow> allPathRows();
+    bool setFilePath(long long id, const std::wstring& path, const std::wstring& root);
+    bool deleteFileRow(long long id);
+
     // actions_log ---------------------------------------------------------------
     bool logAction(const std::wstring& script, const std::wstring& mode,
                    const std::wstring& action, const std::wstring& filePath,

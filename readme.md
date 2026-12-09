@@ -19,7 +19,10 @@ a scriptable CLI.
 - **Any folder, anywhere** - source and Plex roots may be local folders, mapped
   drives or shares on another machine (`\\server\share\Video`); files deeper than
   the platform's path limit are inventoried and organized like any other, and an
-  offline share is reported and skipped instead of failing the run.
+  offline share is reported and skipped instead of failing the run. A library has
+  one name - the share under its machine's name - so the same folder written by
+  address, by DNS-suffixed name or by a mapped drive letter is inventoried once
+  rather than as copies of itself (switchable under Settings → Advanced).
 - **Quarantine** - a switch per category: files ffprobe cannot read (each
   confirmed by a second probe), files whose names could never be worked out,
   and - off by default, with its own switches - files whose audio is in a

@@ -208,6 +208,7 @@ void MainWindow::buildToolbar() {
         chk(ID_ADV_TV_RETRY, L"Retry unmatched TV rows", &tvRetry_);
         chk(ID_ADV_REMOVE_EMPTY, L"Remove empty source dirs", &removeEmptyDirs_);
         chk(ID_ADV_PARTIAL_SEASONS, L"Organize partial seasons", &partialSeasons_);
+        chk(ID_ADV_NORMALIZE, L"Canonical share paths", &normalizePaths_);
         // Quarantine rules (the "quarantine" job).
         chk(ID_ADV_QUAR_UNUSABLE, L"Unusable files", &quarUnusable_);
         chk(ID_ADV_QUAR_UNRECOGNIZED, L"Unrecognized formats", &quarUnrecognized_);
@@ -795,6 +796,7 @@ void MainWindow::loadSettingsForm() {
     tvRetry_ = cfg.tvRetryUnmatched;
     removeEmptyDirs_ = cfg.removeEmptySourceDirs;
     partialSeasons_ = cfg.organizePartialSeasons;
+    normalizePaths_ = cfg.normalizePaths;
     quarUnusable_ = cfg.quarantineUnusable;
     quarUnrecognized_ = cfg.quarantineUnrecognized;
     quarNames_ = cfg.quarantineUnparseable;
@@ -877,6 +879,7 @@ void MainWindow::saveSettingsForm() {
     cfg.tvRetryUnmatched = tvRetry_;
     cfg.removeEmptySourceDirs = removeEmptyDirs_;
     cfg.organizePartialSeasons = partialSeasons_;
+    cfg.normalizePaths = normalizePaths_;
     cfg.quarantineUnusable = quarUnusable_;
     cfg.quarantineUnrecognized = quarUnrecognized_;
     cfg.quarantineUnparseable = quarNames_;

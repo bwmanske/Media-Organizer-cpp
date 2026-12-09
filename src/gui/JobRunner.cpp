@@ -1,6 +1,7 @@
 #include "gui/JobRunner.h"
 
 #include "core/Logger.h"
+#include "core/PathIdentity.h"
 
 namespace mo {
 
@@ -41,6 +42,9 @@ void JobRunner::run(const std::wstring& scriptName,
 
         JobContext ctx;
         ctx.cfg = cfg;
+        // Same as the CLI: roots are canonicalized and stored paths re-keyed to
+        // one spelling before the job looks at a path (core/PathIdentity.h).
+        applyPathIdentity(ctx.cfg, db_, logger);
         ctx.db = &db_;
         ctx.log = &logger;
         ctx.mode = cfg.dryRun ? runmode::DRY_RUN : runmode::APPLY;

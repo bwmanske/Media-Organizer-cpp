@@ -55,6 +55,7 @@ front ends share behavior exactly.
 | `NameParse` | rule-based release-name parser plus the TV series-name derivation used for metadata lookups (see deviations and *Series-name derivation* below) |
 | `TextMatch` | title normalization/similarity used by TMDB matching and duplicate title grouping |
 | `PathSafety` | illegal-character sanitizing, template rendering, length shortening, long-path (`\\?\`) prefixing |
+| `PathIdentity` | one canonical spelling per library path: host lower-cased, DNS suffix dropped, address resolved to a name, mapped letter expanded to its share, duplicate roots dropped, stored rows re-keyed (see *One spelling per library* below) |
 | `FileOps` | safe move/copy with collision suffixes, quarantine, empty-dir removal |
 | `Reports` | per-run CSV + JSON plan reports under `data/reports/` |
 | `Jobs` | the seven jobs ported from Python, and their plan tables |
@@ -250,7 +251,57 @@ Two related processes do *not* see this limit and one case still does not work:
   requires the prefix the iterator does not add; no folder in the reference
   library reaches that depth (deepest 144).
 
+### One spelling per library (identity)
+
+An inventory row is found again by `SELECT id FROM media_files WHERE file_path = ?`,
+so the row *is* its path string, and one library can be spelled at least four ways:
+mapped letter, `\\host\share`, `\\address\share`, `\\host.dns-suffix\share`, in any
+mixture of cases. Two spellings produce two rows, and the duplicates job then wants
+to quarantine a file against itself (measured in 0.5.2: 12 rows and six planned
+moves for six files). Neither of the two names a user might pick is durable here -
+letters are per-machine and run out, addresses are handed out by DHCP - so the
+engine canonicalizes instead of asking the user to be consistent:
+
+- `canonicalPath()` (`PathIdentity.cpp`) reduces the `\\?\` / `\\?\UNC\` prefix,
+  collapses separators, lower-cases the host only, strips a DNS suffix of the local
+  machine, and replaces a numeric host with the name it resolves to. A local volume
+  is left alone: a bare letter is meaningful on one machine, and each machine keeps
+  its own database next to the exe.
+- `remoteRootAsUnc()` expands a remote root written as a letter. `WNetGetConnectionW`
+  wants the device as `Z:`, **not** `Z:\` - with the backslash it returns nothing,
+  which is how the first version quietly did nothing at all. The unit test that
+  walks every remote letter on the machine is what caught it.
+- `canonicalizeRoots()` rewrites `source_drives` / `plex_drives` in memory (the
+  config file is never rewritten behind the user), drops a root that names a folder
+  an earlier root already names, and resolves a root that is listed as both source
+  and Plex in favour of Plex - provenance is sticky in that direction everywhere
+  else.
+- `rekeyStoredPaths()` rewrites each row to the spelling the scan will produce now:
+  the configured root is the prefix (below it, the folders came from a directory
+  listing and already carry the server's case), and a row under no configured root
+  keeps its stored root rather than having one inferred from its parent folder.
+  Rows that collapse onto one file are merged in favour of the row holding more
+  state - `MOVED`/`PLANNED` before `PARSED` before a row with a hash - and every
+  deletion names both paths in the log. No other table references a media row, and
+  `actions_log.file_path` is history, so it is deliberately left as written.
+- Both run from `applyPathIdentity()`, called once in `src/main.cpp` (CLI) and
+  `JobRunner::run` (GUI) after the database is open and before any job touches a
+  path. It reads the roots and rows of a whole library (67,588 rows: ~0.2 s), which
+  is why the re-key is a single `BEGIN`/`COMMIT` and why a no-op pass is cheap.
+- Needs `ws2_32` (`getnameinfo`), `iphlpapi` (`GetAdaptersAddresses`, for the DNS
+  suffix each adapter was handed) and `mpr` (`WNetGetConnection`); `mo_core` links
+  them. `getnameinfo` is the ANSI entry point here because the target does not
+  define `UNICODE`, like the rest of the explicit-`W` calls in this codebase.
+- `PathIdentity` carries injectable resolvers (`hostResolver`,
+  `mappedRootResolver`) and the local DNS suffixes, so the rules are unit-testable
+  with no network and no particular machine.
+
+The switch is `normalize_paths` (default on, shown as **Canonical share paths** in
+Settings > Advanced). Off, both passes return immediately and the log says so, which
+restores the 0.5.2 behaviour exactly.
+
 ### WinHTTP gotcha
+
 
 `WinHttpQueryHeaders` takes its buffer size *by value* on input. Passing
 `0` makes the status-code query fail, and because `HttpResponse::ok()`

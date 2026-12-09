@@ -36,6 +36,7 @@ void tests_util();
 void tests_textmatch();
 void tests_nameparse();
 void tests_path();
+void tests_identity();
 void tests_hash();
 void tests_db();
 void tests_fileops();

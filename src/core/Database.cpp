@@ -562,4 +562,34 @@ std::vector<std::pair<std::wstring, long long>> Database::summaryByTypeAndStatus
     return out;
 }
 
+std::vector<Database::PathRow> Database::allPathRows() {
+    std::vector<PathRow> out;
+    StmtGuard g;
+    if (!prepare("SELECT id, file_path, drive_root, status, quick_hash, file_size"
+                 " FROM media_files ORDER BY id", &g.stmt, nullptr))
+        return out;
+    while (sqlite3_step(g.stmt) == SQLITE_ROW) {
+        PathRow r;
+        r.id = sqlite3_column_int64(g.stmt, 0);
+        r.path = colText(g.stmt, 1);
+        r.root = colText(g.stmt, 2);
+        r.status = colText(g.stmt, 3);
+        r.hash = colText(g.stmt, 4);
+        r.size = sqlite3_column_int64(g.stmt, 5);
+        out.push_back(std::move(r));
+    }
+    return out;
+}
+
+bool Database::setFilePath(long long id, const std::wstring& path,
+                           const std::wstring& root) {
+    return run("UPDATE media_files SET file_path=?, drive_root=?, updated_at=? WHERE id=?",
+               { SqlValue::of(path), SqlValue::of(root),
+                 SqlValue::of(wideFromUtf8(nowIso())), SqlValue::of(id) }, nullptr);
+}
+
+bool Database::deleteFileRow(long long id) {
+    return run("DELETE FROM media_files WHERE id=?", { SqlValue::of(id) }, nullptr);
+}
+
 } // namespace mo

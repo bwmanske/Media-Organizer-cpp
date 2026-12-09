@@ -852,6 +852,47 @@ share\…` - prefixing a UNC path with plain `\\?\` is rejected with error 123.
 The library on that machine was **not** added to the live configuration; all of
 this ran in a scratch workspace against its own database.
 
+## One spelling per library (v0.6.0)
+
+The advice that section ended with - pick one form and stay with it - cannot be
+followed on this LAN. There are more drives than letters, the letters that do
+exist name different volumes on different machines, and DHCP hands the addresses
+out again. Since the row key is an exact string match on the path, every spelling
+difference invents a second copy of a file. Measured with the 0.5.2 exe, listing
+one 6-file folder on the Plex machine as two source roots:
+
+| one folder, two roots | 0.5.2 | 0.6.0 |
+|---|---|---|
+| rows written | 12 | 6 |
+| `duplicates` (dry run) | 6 `[PLAN] … quarantine 1` lines - six files it wanted to move were duplicates *of themselves* | no plan lines |
+| roots crawled | twice | once, with the duplicate named in a warning |
+
+What the LAN offers as a durable name, measured:
+
+| lookup | answer |
+|---|---|
+| `bmanske-plex-pc`, `BMANSKE-PLEX-PC`, `bmanske-plex-pc.lan`, `192.168.1.3` | all resolve to `192.168.1.3` |
+| reverse of `192.168.1.3` | `BMANSKE-PLEX-PC.lan` |
+| one share, four spellings (IP, name, FQDN, mixed case) | identical listings, identical probe file: size 4060513657, mtime 1535439935 |
+| this machine's DNS suffix | `lan` (so `server.lan` and `server` are one host) |
+| `Z:`, `V:`, `W:`, `Y:` | `\\dale\Work`, `\\goofy\games`, `\\chip\Work`, `\\goofy\work` - remote letters, each resolving to its share |
+| local `K:\` vs the `Plex-K` share | different volumes entirely: `$RECYCLE.BIN`, `Autorun.inf`, `Darkwing Duck` against three animation folders |
+
+Migration against real data, on copies only:
+
+| inventory | re-key result |
+|---|---|
+| the 67,588-row live library, copied, all roots local letters | **0 re-written, 0 removed**; a digest over `file_path`, `drive_root`, `quick_hash`, `video_codec`, `audio_tracks`, `sub_tracks`, `status` is byte-identical before and after (`e8cc57aa453ab64d`) |
+| the 4,009-row share library of the previous section, stored under `\\192.168.1.3\…` | **4,009 re-written** to `\\bmanske-plex-pc\Plex-K\Overflow`, 0 removed, and the scan that follows takes `0 processed, 342 re-parsed, 3667 skipped (unchanged)` in seconds: hashes, codecs and track lists unchanged, so the re-key cost nothing but a path rewrite |
+
+A mapped-letter root is expanded before anything is crawled: with roots
+`Z:\mo-does-not-exist`, `V:\Video\nope` and `Y:\mo-does-not-exist`, the log reads
+`[PATH] source root written canonically: Z:\mo-does-not-exist ->
+\\dale\Work\mo-does-not-exist (mapped drive resolved)` and then the ordinary
+`[SCAN] Path not found, skipping:` warning for each. The first implementation
+asked `WNetGetConnectionW` for `Z:\` instead of `Z:` and silently got nothing
+back; the unit test that walks every remote letter on the machine caught it.
+
 ## How to re-run this evaluation
 
 See the "Real-library dry run" section of `docs/tests.md` (process

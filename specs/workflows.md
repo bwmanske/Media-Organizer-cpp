@@ -12,6 +12,14 @@ Cancellation stops at the next file boundary.
 
 ## scan (inventory)
 
+0. Before any root is crawled, the roots are canonicalized and the stored rows are
+   re-keyed to match (`normalize_paths`, configuration §5, overview NFR2c): a remote
+   root written as a mapped drive letter becomes the share it points at, a numeric
+   host becomes the name it resolves to, the host is lower-cased and its local DNS
+   suffix dropped, a root naming a folder an earlier root already names is dropped,
+   and a folder listed as both source and Plex is read as Plex. Stored paths are
+   rewritten to that spelling, and rows that turn out to name one file twice are
+   merged in favour of the row holding more state, each deletion logged.
 1. For each `source_drives` root, then each `plex_drives` root: recursive walk;
    consider files whose extension ∈ video ∪ unrecognized media extensions. A root
    that cannot be reached — missing path, offline machine, wrong share name — is

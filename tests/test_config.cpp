@@ -14,6 +14,7 @@ static void t_defaults_and_finalize() {
     ConfigManager mgr(L"C:\\unused-root");
     Config cfg = mgr.load();
     CHECK(cfg.dryRun);                       // safe default
+    CHECK(cfg.normalizePaths);               // one spelling per library path
     CHECK(cfg.removeEmptySourceDirs);
     CHECK(cfg.videoExtensions.count(L".mkv"));
     CHECK(cfg.junkExtensions.count(L".tmp"));
@@ -49,6 +50,7 @@ static void t_roundtrip() {
     cfg.matchRawTitleFirst = true;
     cfg.matchFolderLevels = 3;
     cfg.matchFolderSeries = false;
+    cfg.normalizePaths = false;         // settings > advanced: paths kept verbatim
     CHECK(mgr.save(cfg));
 
     const Config back = mgr.load();
@@ -63,6 +65,7 @@ static void t_roundtrip() {
     CHECK(back.matchRawTitleFirst);
     CHECK(back.matchFolderLevels == 3);
     CHECK(!back.matchFolderSeries);
+    CHECK(!back.normalizePaths);
     CHECK_W(back.dbPath, tmp.wstring() + L"\\data\\media_inventory.db");
 
     // Secrets file is separate and gitignored.

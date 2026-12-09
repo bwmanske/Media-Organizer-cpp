@@ -199,6 +199,7 @@ Config ConfigManager::load(std::wstring* errorOut) const {
         cfg.maxNameLength            = static_cast<int>(getNum(j, "max_name_length", cfg.maxNameLength));
         cfg.maxPathLength            = static_cast<int>(getNum(j, "max_path_length", cfg.maxPathLength));
         cfg.nameShortenKeepExtension = getBool(j, "name_shorten_keep_extension", cfg.nameShortenKeepExtension);
+    cfg.normalizePaths           = getBool(j, "normalize_paths", cfg.normalizePaths);
 
         cfg.quarantineReasons = getStrArray(j, "quarantine_reasons", cfg.quarantineReasons);
 
@@ -314,6 +315,7 @@ bool ConfigManager::save(const Config& cfg, std::wstring* errorOut) const {
     j["max_name_length"]            = cfg.maxNameLength;
     j["max_path_length"]            = cfg.maxPathLength;
     j["name_shorten_keep_extension"]= cfg.nameShortenKeepExtension;
+    j["normalize_paths"]            = cfg.normalizePaths;
 
     j["quarantine_reasons"]     = toJsonArray(cfg.quarantineReasons);
     j["tv_season_dir_template"] = wideToJson(cfg.tvSeasonDirTemplate);

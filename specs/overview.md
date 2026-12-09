@@ -66,6 +66,15 @@ real change.
   required from 260 up, and for a share it must be the `\\?\UNC\host\share` form.
 - NFR2b - A source or Plex root may live on another machine (mapped drive or UNC
   share); an unreachable root is reported and skipped rather than fatal.
+- NFR2c - One library must have one identity in the inventory. A row is found again
+  by its path, so the same folder addressed by machine name, by its DNS-suffixed
+  name, by numeric address, or by a drive letter that stands for the share must
+  produce one set of rows - two spellings mean two rows and the duplicate job then
+  moves a file against itself. The durable name is the share under the machine's
+  name: drive letters belong to one machine (and a LAN has more drives than
+  letters), and addresses are reassigned. Re-keying an inventory written under two
+  spellings keeps the row holding more state. Controlled by `normalize_paths`
+  (default on).
 - NFR3 — Jobs must be cancellable at file boundaries without leaving
   half-moved files.
 - NFR4 — Never overwrite an existing destination; disambiguate with a

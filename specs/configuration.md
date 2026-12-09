@@ -18,7 +18,7 @@ paths; trailing separators on roots are trimmed.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `source_drives` | string[] | — | roots to crawl (also used by cleanup/duplicates). A root may be a local folder, a mapped drive letter or a network share (`\\server\share\folder`); rows are keyed by the path as written, so one library should be addressed the same way everywhere |
+| `source_drives` | string[] | — | roots to crawl (also used by cleanup/duplicates). A root may be a local folder, a mapped drive letter or a network share (`\\server\share\folder`); with `normalize_paths` on, each root is canonicalized before it is crawled - a mapped letter becomes the share it points at, an address becomes the name it resolves to, the host is lower-cased and its local DNS suffix dropped - and roots that name one folder are crawled once |
 | `plex_drives` | string[] | — | roots of the **already curated** library (the folders a Plex server serves). Scanned into the same inventory, but marked `source_kind='plex'` and left out of the organizing jobs |
 | `tv_destination_root` | string | — | destination for organized TV |
 | `movie_destination_root` | string | — | destination for organized movies |
@@ -65,6 +65,7 @@ Derived anchors (not configurable): `<root>/data/` holds
 | `max_name_length` | 255 | max single component length before shortening |
 | `max_path_length` | 260 | max full path length before shortening; long-path escape kicks in at `min(260, max_path_length)` |
 | `name_shorten_keep_extension` | `true` | truncation preserves the extension |
+| `normalize_paths` | `true` | one canonical spelling per library path: roots are canonicalized as above, and stored rows are re-keyed to the spelling the scan produces, merging rows that turn out to name one file twice. Off, every path is used exactly as written |
 
 ## 6. Quarantine vocabulary
 

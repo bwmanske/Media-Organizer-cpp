@@ -40,7 +40,7 @@ private:
         // Settings > Advanced (the "advanced" block of config.json)
         ID_ADV_SPLIT_TITLES, ID_ADV_FOLDER_SERIES, ID_ADV_RAW_FIRST,
         ID_ADV_DUPES_SERIES, ID_ADV_FOLDER_SEASONS, ID_ADV_LOOSE_DIRS, ID_ADV_TV_RETRY, ID_ADV_REMOVE_EMPTY,
-        ID_ADV_PARTIAL_SEASONS,
+        ID_ADV_PARTIAL_SEASONS, ID_ADV_NORMALIZE,
         // Settings > Advanced, quarantine rules
         ID_ADV_QUAR_UNUSABLE, ID_ADV_QUAR_UNRECOGNIZED, ID_ADV_QUAR_NAMES,
         ID_ADV_QUAR_LOWCONF, ID_ADV_QUAR_VERIFY,
@@ -113,6 +113,7 @@ private:
     bool tvRetry_ = false;
     bool removeEmptyDirs_ = true;
     bool partialSeasons_ = false;
+    bool normalizePaths_ = true;   // one canonical spelling per library path
     // Settings > Advanced: the quarantine job's rules
     bool quarUnusable_ = true;      // ffprobe could not read the file
     bool quarUnrecognized_ = false; // exotic containers, if ffprobe also fails

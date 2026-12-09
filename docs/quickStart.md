@@ -47,6 +47,14 @@ The same settings are in the GUI's **Settings** tab, under the labels
 button next to the drives field lets you tick them from a list instead of
 typing.
 
+A source folder may live on another computer. Write it by machine name -
+`\\Media-PC\Video\Inbox` - rather than by drive letter or IP address: letters
+belong to one machine and addresses get reassigned, while the name does not
+change. Whatever you type, the tool stores and compares one canonical spelling
+(0.6.0), so the same library cannot be inventoried twice; **Settings > Advanced >
+Canonical share paths** switches that off. See *A drive on another computer* in
+the user guide.
+
 Keys go in environment variables (`TVDB_API_KEY`, `TVDB_PIN`, `TMDB_API_KEY`,
 `OPENROUTER_API_KEY`) or in a git-ignored `config_local.json` beside the exe.
 The GUI deliberately never writes a key into `config.json`.

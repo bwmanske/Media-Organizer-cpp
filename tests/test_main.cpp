@@ -19,6 +19,7 @@ int main() {
     tests_textmatch();
     tests_nameparse();
     tests_path();
+    tests_identity();
     tests_hash();
     tests_db();
     tests_fileops();

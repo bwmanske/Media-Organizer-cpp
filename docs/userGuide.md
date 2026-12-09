@@ -48,14 +48,30 @@ dialog accepts both: type the path in the edit box and press **Add**, or use
 scans, ffprobe and the hash pass all work over the network unchanged; measured,
 scanning a share costs about 0.19 s per file against 0.14 s on a local disk.
 
-Two things to keep in mind:
+Write a share as `\\<machine name>\<share>\<folder>`, which is what the program
+stores it as anyway:
 
-- **Be consistent about the form.** The inventory keys rows by path, so the same
-  library addressed once as `\\server\Share\Video` and once as `Z:\Video` is two
-  sets of rows, and the jobs will treat them as unrelated copies. Pick one form.
-- **An offline drive is not an error.** A root that cannot be reached logs one
-  `[SCAN] Path not found, skipping: …` warning and the rest of the scan carries
-  on, so a sleeping machine costs a few seconds rather than breaking the run.
+- The machine *name* is the part that stays the same. Addresses on a DHCP LAN are
+  handed out again, so `\\192.168.1.3\Plex-K\Overflow` is a temporary name for the
+  same library. A name is looked up each run, and a name that no longer resolves
+  logs one warning rather than losing the library.
+- A drive letter is a name only on the machine that has it, and a LAN with more
+  drives than letters cannot be mapped at all, so a root written with a letter is
+  resolved to the share it points at (`Z:\Video` on a machine where `Z:` is
+  `\\dale\Work` becomes `\\dale\Work\Video`).
+- Since 0.6.0 the spelling is *canonicalized* (Settings > Advanced, **Canonical
+  share paths**, `normalize_paths`): the machine name is lower-cased, a DNS suffix
+  is dropped (`\\server.lan\Share` is `\\server\Share`), an address is replaced by
+  the name it resolves to, and a mapped letter is expanded. Two spellings of one
+  library then mean one set of rows, and existing rows are re-keyed in place,
+  keeping their parse, hash and probe detail. Switched off, paths are used exactly
+  as written.
+- Two roots that name the same folder are crawled once, with a warning naming the
+  duplicate; a folder listed as both a source and a Plex drive is read as curated.
+
+**An offline drive is not an error.** A root that cannot be reached logs one
+`[SCAN] Path not found, skipping: …` warning and the rest of the scan carries on,
+so a sleeping machine costs a few seconds rather than breaking the run.
 
 ## Using the GUI
 
@@ -113,6 +129,7 @@ plain checkbox.
 | Retry unmatched TV rows | `tv_retry_unmatched` | off | the TV job normally looks up a name once and never again, so this puts its own failures (`No metadata match`, `Ambiguous metadata match`) back in play after a parser change |
 | Remove empty source dirs | `remove_empty_source_dirs` | on | prune source folders emptied by a move |
 | Organize partial seasons | `organize_partial_seasons` | off | plan a season even when episodes are missing |
+| Canonical share paths | `normalize_paths` | on | one spelling per library: the machine name of a share is lower-cased, its DNS suffix dropped, an address replaced by the name it resolves to and a mapped drive letter expanded to the share it points at; roots that name one folder are crawled once and stored rows are re-keyed to the current spelling (see *A drive on another computer*) |
 | Unusable files | `quarantine_unusable` | on | quarantine files ffprobe could not read |
 | Unrecognized formats | `quarantine_unrecognized` | off | also quarantine `.vob`/`.rmvb`-style containers (usually ffprobe reads them fine) |
 | Unparseable names | `quarantine_unparseable_names` | on | quarantine files whose name never produced a title |
@@ -191,6 +208,10 @@ accepted at the top level, see `config.example.json`):
   "language_no_dialogue_titles": []
 }
 ```
+
+One switch shown above is not in that block: **Canonical share paths** is
+`normalize_paths`, at the top level of `config.json` beside `max_path_length`,
+because it is about paths rather than about matching names.
 
 Up to four different names are tried per series; the log shows which one
 TVDB accepted, e.g.
@@ -440,5 +461,12 @@ Everything lands under `data\` next to the exe:
 - **Very long paths** — the tool auto-prefixes `\\?\` when a path exceeds
   the limit; set `max_path_length` higher (e.g. 1024) if your
   destinations allow it.
-- **Wrong title guesses** — add the file to the review workflow:
+- **Wrong title guesses** - add the file to the review workflow:
   run Review, fix the source name, rescan that file with `--refresh`.
+- **`[PATH]` lines in the log** - the run found a library written more than one
+  way. `A source root names a folder that is already crawled` means two roots point
+  at one folder, and only the first is crawled; `One file was inventoried under two
+  spellings` means an older row was describing the same file as another one, and the
+  row with less state was deleted; `Inventory keyed to one spelling: N row(s)
+  re-written` is the one-time re-keying of stored paths to the way they are crawled
+  now. All of it stops if **Canonical share paths** is switched off.

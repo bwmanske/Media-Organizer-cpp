@@ -192,6 +192,10 @@ struct Config {
     int maxNameLength = 255;
     int maxPathLength = 260;
     bool nameShortenKeepExtension = true;
+    // One spelling per library: stored and compared paths are canonicalized, so
+    // \\server.lan\Share\, \\server\share\ and an IP spelling all describe one
+    // file. See core/PathIdentity.h.
+    bool normalizePaths = true;
 
     // --- 8. Quarantine reasons ------------------------------------------------
     std::vector<std::wstring> quarantineReasons = {

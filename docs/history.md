@@ -1,6 +1,79 @@
 # Version History
 
+## 0.6.0 - 2026-12-09 (one name per library)
+
+The 0.5.2 note about shares ended with advice that does not survive a real LAN:
+"be consistent about the form - pick one". On this network that is not possible.
+There are more drives than drive letters (and `K:` here is a local disk, not the
+`Plex-K` share it is named after), and addresses are handed out by DHCP, so an IP
+in a config is a name with an expiry date. The inventory keys a row by an exact
+string match on its path (`db.getFiles("file_path = ?", …)`), so *any* difference
+in spelling means a second row - and then the duplicates job moves a file onto
+itself.
+
+Measured first, on a 6-file folder on the Plex machine listed as two source roots:
+
+| roots pointing at one folder | 0.5.2 | 0.6.0 |
+|---|---|---|
+| inventory rows | 12 | 6 |
+| `duplicates` plan | quarantine 6 files | nothing to do |
+| the spellings tried | `\\192.168.1.3\Plex-K\…`, `\\BMANSKE-PLEX-PC\PLEX-K\…` | one crawl, one row set |
+
+What the LAN actually offers, also measured: `bmanske-plex-pc`, `BMANSKE-PLEX-PC`,
+`bmanske-plex-pc.lan` and `192.168.1.3` all resolve to one address, and
+`192.168.1.3` resolves back to `BMANSKE-PLEX-PC.lan`. Four spellings of one share
+returned identical listings, sizes and mtimes. So the durable name is
+`\\<machine name>\<share>\<folder>` - and the share names in this library
+(`Plex-K`, `Plex-J`, `Daisy-G`, `Donald-F`) already say which drive of that
+machine they are, which is what a drive letter was supposed to say.
+
+New module `core/PathIdentity.{h,cpp}`, run once by the CLI and the GUI after the
+config and database are open and before any job looks at a path:
+
+- **Roots are canonicalized.** The machine name is lower-cased (DNS is
+  case-insensitive), a DNS suffix handed out by the LAN is dropped (the suffixes
+  come from this machine's own adapters, via `GetAdaptersAddresses`), a numeric
+  host is replaced by the name it resolves to (`getnameinfo`, one lookup per
+  address per run), and the `\\?\` / `\\?\UNC\` prefix from `apiPath()` is removed
+  because it is a calling convention, not part of a name. Share and folder case is
+  **kept**: SMB and NTFS are case-insensitive but case-preserving, and people read
+  these paths in the plan tables. A local volume (`C:\…`) is only tidied - a letter
+  means something on exactly one machine, and each machine keeps its own database.
+- **A remote root written as a mapped letter is expanded** to the share it points
+  at (`GetDriveType` + `WNetGetConnection`), so a library is stored under the
+  server's name, not under a letter one machine happens to have. On this machine
+  `Z:\` → `\\dale\Work`, `V:\` → `\\goofy\games`, `W:\` → `\\chip\Work`,
+  `Y:\` → `\\goofy\work`. The API wants the device as `Z:`, not `Z:\`: passing the
+  trailing backslash returns nothing, which is what the first version did until a
+  test caught it.
+- **Roots that name one folder are crawled once**, with a warning naming the
+  duplicate, and a folder listed as both a source and a Plex drive is read as
+  curated - the same way provenance is sticky everywhere else.
+- **Stored rows are re-keyed in place.** Each row is rewritten to the spelling the
+  scan would use now: the part under a configured root is replaced by that root,
+  because everything below it came from a directory listing and already carries the
+  server's own spelling. A row under no configured root keeps its own root rather
+  than having one guessed from its parent folder. Where one file turns out to be
+  spelled two ways, the row holding more state survives (moved/planned first, then
+  a parse, then a hash), the other is deleted, and both paths are logged.
+- **A switch**: **Canonical share paths** in Settings > Advanced
+  (`normalize_paths`, default on). Off, every path is used exactly as written, and
+  the hazard table above reads 12 rows again.
+
+Migration checked against real data, on copies only:
+
+- the 67,588-row live inventory, copied, roots all local letters: **0 rows
+  re-written, 0 removed**, and a digest over path, root, hash, codec, track lists
+  and status is identical before and after (`e8cc57aa453ab64d`). The pass costs
+  nothing when nothing needs fixing.
+- the 4,009-row share library scanned in 0.5.2 under `\\192.168.1.3\Plex-K\Overflow`:
+  **4,009 rows re-written** to `\\bmanske-plex-pc\Plex-K\Overflow`, 0 removed, no
+  re-probe - the scan that follows logged `0 processed, 342 re-parsed, 3667
+  skipped (unchanged)` in seconds, and the digest shows hashes, codecs and track
+  lists untouched.
+
 ## 0.5.2 - 2026-12-09 (a library on another computer, and the 260th character)
+
 
 Checking that a source drive can be a share on another machine turned up the
 off-by-one that 0.5.1 had left behind. Scanning `\\192.168.1.3\Plex-K\Overflow`

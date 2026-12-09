@@ -35,6 +35,8 @@
   "max_name_length": 255,
   "max_path_length": 260,
   "name_shorten_keep_extension": true,
+  "normalize_paths": true,
+  "_normalize_paths_comment": "One canonical spelling per library. A root on another machine is stored as the share under the machine's name: a mapped drive letter is expanded to the share it points at, a numeric address is replaced by the name it resolves to, the host is lower-cased and its local DNS suffix dropped. Two spellings of one folder then mean one set of inventory rows instead of a file that looks like a duplicate of itself, and rows written under an older spelling are re-keyed in place, keeping their parse, hash and probe detail. Off, paths are used exactly as written. Write share roots as \\\\machine-name\\share\\folder: letters belong to one machine and addresses get reassigned.",
 
   "quarantine_reasons": ["Duplicate", "File Corrupt", "ffprobe error", "Not a recognized file format", "Unnecessary file", "Unresolved", "Name too long", "Wrong language"],
 

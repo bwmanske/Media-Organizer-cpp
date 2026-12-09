@@ -30,7 +30,7 @@ GDI+; any toolkit (Qt, wxWidgets, SwiftUI, web) can satisfy them.
   titles, folder series, raw title first, duplicates key, season
   folders, loose season folder names, retry unmatched TV rows, remove
   empty source dirs, organize
-  partial seasons), *Quarantine rules* (unusable files, unrecognized formats, unparseable
+  partial seasons, canonical share paths), *Quarantine rules* (unusable files, unrecognized formats, unparseable
   names, low-confidence parses, re-probe before moving, then the audio
   language rule under its own sub-caption: wrong audio language,
   preferred subs count, no audio language tag, untagged subs = none,

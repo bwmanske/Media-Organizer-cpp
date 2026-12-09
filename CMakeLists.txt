@@ -5,7 +5,7 @@
 # -----------------------------------------------------------------------------
 cmake_minimum_required(VERSION 3.21)
 project(MediaOrganizer
-        VERSION 0.5.2
+        VERSION 0.6.0
         DESCRIPTION "Windows media library organizer (Win32 + GDI+ GUI)"
         LANGUAGES C CXX)
 
@@ -50,6 +50,7 @@ add_library(mo_core STATIC
     src/core/Logger.cpp
     src/core/Database.cpp
     src/core/PathSafety.cpp
+    src/core/PathIdentity.cpp
     src/core/TextMatch.cpp
     src/core/Hashing.cpp
     src/core/Ffprobe.cpp
@@ -76,7 +77,9 @@ set_source_files_properties(${SQLITE3_SOURCES} PROPERTIES
 if(MSVC)
     set_source_files_properties(${SQLITE3_SOURCES} PROPERTIES COMPILE_OPTIONS "/wd4018;/wd4244;/wd4267;/wd4334;/wd4100;/wd4189;/wd4701")
 endif()
-target_link_libraries(mo_core PUBLIC winhttp ole32 shell32 advapi32)
+# PathIdentity asks the OS for a mapped drive's share (mpr), a numeric host's
+# name (ws2_32) and this machine's DNS suffixes (iphlpapi).
+target_link_libraries(mo_core PUBLIC winhttp ole32 shell32 advapi32 ws2_32 iphlpapi mpr)
 
 # -----------------------------------------------------------------------------
 # GUI application (Win32 + GDI+). Console-attached CLI mode via --cli.
@@ -107,6 +110,7 @@ add_executable(mo_tests
     tests/test_textmatch.cpp
     tests/test_nameparse.cpp
     tests/test_path.cpp
+    tests/test_identity.cpp
     tests/test_hash.cpp
     tests/test_db.cpp
     tests/test_fileops.cpp

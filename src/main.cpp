@@ -23,6 +23,7 @@
 #include "core/Database.h"
 #include "core/Jobs.h"
 #include "core/Logger.h"
+#include "core/PathIdentity.h"
 #include "core/PlexCompare.h"
 #include "core/Quarantine.h"
 #include "gui/MainWindow.h"
@@ -154,6 +155,10 @@ static int runCli(int argc, wchar_t** argv) {
 
     JobContext ctx;
     ctx.cfg = cfg;
+    // One spelling per library before anything reads or writes a path: a share
+    // named by IP, by server name or by a mapped letter is one library, and the
+    // inventory keeps one row per file (see core/PathIdentity.h).
+    applyPathIdentity(ctx.cfg, db, logger);
     ctx.db = &db;
     ctx.log = &logger;
     ctx.mode = cfg.dryRun ? runmode::DRY_RUN : runmode::APPLY;
