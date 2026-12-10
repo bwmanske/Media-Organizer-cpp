@@ -228,15 +228,26 @@ static void t_probe_verdicts() {
     ProbeResult ok;
     ok.ok = true;
     CHECK(classifyProbeFailure(ok) == ProbeVerdict::Usable);
-    // A tool that could not run says nothing about the file.
+    // A tool that could not run says nothing about the file: the whole job stops.
     CHECK(classifyProbeFailure(probeFail(L"ffprobe not found on PATH")) == ProbeVerdict::ToolUnavailable);
     CHECK(classifyProbeFailure(probeFail(L"CreatePipe failed")) == ProbeVerdict::ToolUnavailable);
     CHECK(classifyProbeFailure(probeFail(L"ffprobe launch failed (error 2)")) == ProbeVerdict::ToolUnavailable);
-    CHECK(classifyProbeFailure(probeFail(L"ffprobe timed out after 180s")) == ProbeVerdict::ToolUnavailable);
+    // A probe that ran out of time is a property of the one file - a read that
+    // never returns - not of the tool. It used to be classed with the failures
+    // above, which let a single unreadable file abandon an entire quarantine run
+    // (and the same file stopped it at the same candidate every time, because
+    // candidates are sorted by path). Now: leave that file alone, carry on.
+    CHECK(classifyProbeFailure(probeFail(L"ffprobe timed out after 180s")) == ProbeVerdict::Unverified);
+    CHECK(classifyProbeFailure(probeFail(L"ffprobe timed out after 20s")) == ProbeVerdict::Unverified);
+    // The same when ffprobe exited but its output could not be read off the pipe.
+    CHECK(classifyProbeFailure(probeFail(L"ffprobe produced no readable output (pipe read stalled)"))
+              == ProbeVerdict::Unverified);
     // A file the demuxer rejected is a file problem.
     CHECK(classifyProbeFailure(probeFail(L"EBML header parsing failed")) == ProbeVerdict::Unusable);
     CHECK(classifyProbeFailure(probeFail(L"Invalid data found when processing input")) == ProbeVerdict::Unusable);
     CHECK(classifyProbeFailure(probeFail(L"no video stream or zero duration (file corrupt?)")) == ProbeVerdict::Unusable);
+    CHECK(classifyProbeFailure(probeFail(L"ffprobe produced no parseable output (corrupt file?)"))
+              == ProbeVerdict::Unusable);
 }
 
 // --- language tags -----------------------------------------------------------

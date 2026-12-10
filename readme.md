@@ -30,7 +30,9 @@ a scriptable CLI.
   address, by DNS-suffixed name or by a mapped drive letter is inventoried once
   rather than as copies of itself (switchable under Settings → Advanced).
 - **Quarantine** - a switch per category: files ffprobe cannot read (each
-  confirmed by a second probe), files whose names could never be worked out,
+  confirmed by a second probe; a file whose read never comes back is named in
+  the log and left where it is, instead of taking the whole run down with it),
+  files whose names could never be worked out,
   and - off by default, with its own switches - files whose audio is in a
   language outside your `preferred_languages` with no subtitle to fall back on,
   silent and no-dialogue titles excepted. All of it moves to reason folders under
@@ -115,7 +117,7 @@ scratch run. None of it is in git.
 - `docs/tests.md` — test suite
 - `docs/engineEvaluation.md` - measured behaviour on a real library (9,601
   unorganized files plus a 57,987-file curated Plex library, dry runs)
-- `docs/history.md` - version history (current: **0.12.0**)
+- `docs/history.md` - version history (current: **0.13.0**)
 - `specs/` — platform-independent specifications (porting target)
 
 ## Repository layout

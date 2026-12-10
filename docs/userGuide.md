@@ -246,6 +246,7 @@ plain checkbox.
 | Unparseable names | `quarantine_unparseable_names` | on | quarantine files whose name never produced a title |
 | Low-confidence parses | `quarantine_low_confidence` | on | quarantine files whose title is only a weak guess |
 | Re-probe before moving | `verify_probe` | on | run ffprobe a second time; only move a file that fails again |
+| Probe timeout (s) | `probe_timeout_seconds` | 180 | how long one ffprobe may take. A file whose read never comes back - a damaged file, or a share that answers for the listing but stalls on the contents - is named in the log and **left where it is**: it is not moved, and it does not stop the rest of the run |
 | Max share moved % | `quarantine_max_share_percent` | 25 | refuse an apply run that would move more than this share of the library (0 = no limit) |
 | Wrong audio language | `quarantine_wrong_audio_language` | off | quarantine files with no preferred-language audio **and** no preferred-language subtitles |
 | Preferred subs count | `language_accept_preferred_subs` | on | a subtitle track in a preferred language makes the file watchable |
@@ -306,6 +307,7 @@ accepted at the top level, see `config.example.json`):
   "quarantine_unparseable_names": true,
   "quarantine_low_confidence": true,
   "verify_probe": true,
+  "probe_timeout_seconds": 180,
   "quarantine_max_share_percent": 25,
 
   "quarantine_wrong_audio_language": false,
@@ -353,9 +355,20 @@ stop cluttering the other plans:
   Each one is probed **again** before it moves: only a file that fails a
   second time is quarantined, and a file that now reads fine keeps its
   place and gets its inventory row refreshed. A probe failure that looks
-  like a *tool* problem (ffprobe not on `PATH`, a launch/pipe error, a
-  timeout) stops the run instead - ffprobe never really looked at those
-  files.
+  like a *tool* problem (ffprobe not on `PATH`, a launch or pipe error)
+  stops the run instead - ffprobe never really looked at those files.
+  A probe that simply **runs out of time** is neither: it is the one file
+  that cannot be read - a damaged file, or a share that answers for the
+  directory listing and then stalls on the contents. That file is named in
+  the log and **left exactly where it is**, counted in the run's summary as
+  *could not be read*, and the other candidates are planned normally. How
+  long a probe is allowed is the **Probe timeout (s)** field; one unreadable
+  file no longer stops the whole job, and it no longer takes the run down at
+  the same candidate every time either (candidates are listed in path order,
+  so the same file came round in the same place every run). The 180 s default
+  is deliberate: a file that is merely *slow* still gets a real verdict - one
+  measured probe took 170 s to report a corrupt file - while a shorter timeout
+  turns that same file into one that is simply left alone.
 * **ambiguous** - the file may play perfectly; its *name* just never
   produced a title (`Unparseable filename`, `Low-confidence parse`).
   These land in `...\Unresolved\` where you can look at them in one place.
@@ -572,6 +585,12 @@ the tab shows after one is that run's **report** - the same rows as the CSV and 
 staged nothing, and telling you the switch to turn off to get them here as rows you can
 withdraw and release one at a time. Plans an apply run already staged are untouched by
 the switch: they stay listed, and **Dry run** is what disables the release buttons.
+
+**A run that stopped with an error is described as an error.** The band then reads
+*"The last run stopped with an error: it staged nothing."* with the failure itself
+underneath - not advice to switch **Dry run** off, which would only send you back to
+the button that just failed. If the run got as far as deciding some changes before it
+stopped, the grid still lists what it had decided, and the band says so.
 
 A plan of four thousand rows is only reviewable if you can move through it, so the
 grid sorts on a click of its header: **file** walks the plan in path order, **to**

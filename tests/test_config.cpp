@@ -179,12 +179,13 @@ static void t_advanced_section() {
         CHECK(!def.quarantineUnrecognized);
         CHECK(def.verifyProbeBeforeQuarantine);
         CHECK(def.quarantineMaxSharePercent == 25);
+        CHECK(def.probeTimeoutSeconds == 180);
 
         std::ofstream(tmp / "config.json", std::ios::binary)
             << R"({ "advanced": { "quarantine_unusable": false,)"
                R"( "quarantine_unrecognized": true, "quarantine_unparseable_names": false,)"
                R"( "quarantine_low_confidence": false, "verify_probe": false,)"
-               R"( "quarantine_max_share_percent": 150 } })";
+               R"( "quarantine_max_share_percent": 150, "probe_timeout_seconds": 45 } })";
         const Config on = ConfigManager(tmp.wstring()).load();
         CHECK(!on.quarantineUnusable);
         CHECK(on.quarantineUnrecognized);
@@ -192,21 +193,33 @@ static void t_advanced_section() {
         CHECK(!on.quarantineLowConfidence);
         CHECK(!on.verifyProbeBeforeQuarantine);
         CHECK(on.quarantineMaxSharePercent == 100);
+        CHECK(on.probeTimeoutSeconds == 45);
 
         std::ofstream(tmp / "config.json", std::ios::binary)
             << R"({ "advanced": { "quarantine_max_share_percent": -5 } })";
         CHECK(ConfigManager(tmp.wstring()).load().quarantineMaxSharePercent == 0);
+
+        // The probe timeout has a floor: with no time allowed, every file on a slow
+        // share would come back unreadable.
+        std::ofstream(tmp / "config.json", std::ios::binary)
+            << R"({ "advanced": { "probe_timeout_seconds": 0 } })";
+        CHECK(ConfigManager(tmp.wstring()).load().probeTimeoutSeconds == 5);
+        std::ofstream(tmp / "config.json", std::ios::binary)
+            << R"({ "advanced": { "probe_timeout_seconds": 999999 } })";
+        CHECK(ConfigManager(tmp.wstring()).load().probeTimeoutSeconds == 3600);
 
         // And they survive a save/load round trip.
         Config cfg;
         cfg.quarantineUnrecognized = true;
         cfg.quarantineUnparseable = false;
         cfg.quarantineMaxSharePercent = 10;
+        cfg.probeTimeoutSeconds = 30;
         CHECK(ConfigManager(tmp.wstring()).save(cfg));
         const Config back = ConfigManager(tmp.wstring()).load();
         CHECK(back.quarantineUnrecognized);
         CHECK(!back.quarantineUnparseable);
         CHECK(back.quarantineMaxSharePercent == 10);
+        CHECK(back.probeTimeoutSeconds == 30);
     }
     {
         // The language rule: off by default, every sub-switch on by default.

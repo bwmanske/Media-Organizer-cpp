@@ -48,7 +48,7 @@ front ends share behavior exactly.
 | `common` | UTF-8 ↔ UTF-16 conversion, exe directory, timestamp stamps, natural (numeric-aware) text compare for the grid's column sort |
 | `Config` | `config.json` + `config_local.json` load/save; env-var secrets; the home folder (default, override, first-run copy) and every derived path |
 | `Database` | SQLite wrapper, schema, upserts, caches, actions log |
-| `Ffprobe` | `ffprobe -print_format json` subprocess + stream parsing; stdout is drained on a helper thread while the process is awaited, because a multi-stream probe JSON (30-100 KB) overflows the default pipe buffer and would otherwise deadlock until the timeout |
+| `Ffprobe` | `ffprobe -print_format json` subprocess + stream parsing; stdout is drained on a helper thread while the process is awaited, because a multi-stream probe JSON (30-100 KB) overflows the default pipe buffer and would otherwise deadlock until the timeout. The probe is bounded by `advanced.probe_timeout_seconds` (Settings > Advanced), and giving up on it is allowed to *finish*: the process is killed, the reader's pending read is cancelled, and the reader owns its own handle and string so the job thread never waits on a file that cannot be read |
 | `Hashing` | SHA-256 over files (hand-written, no OpenSSL) |
 | `Http` | minimal WinHTTP GET/POST with header/auth support |
 | `TvdbClient` / `TmdbClient` | TVDB v4 login/series/episode, TMDB search; both cache responses in SQLite |
@@ -168,10 +168,15 @@ the reference library are untouched by every later run.
   whatever language it is in) and the result is sorted by path, so two runs
   produce the same plan.
 - `classifyProbeFailure(probe)` - `ProbeVerdict::Usable` / `Unusable` /
-  `ToolUnavailable`. Only a *file* failure may justify a move: `ffprobe not
-  found on PATH`, `CreatePipe failed`, `ffprobe launch failed` and
-  `ffprobe timed out after Ns` are tool problems, so one of them aborts the
-  whole run instead of quarantining thousands of healthy files.
+  `Unverified` / `ToolUnavailable`. Only a *file* failure may justify a move:
+  `ffprobe not found on PATH`, `CreatePipe failed` and `ffprobe launch failed`
+  are tool problems, so one of them aborts the whole run instead of quarantining
+  thousands of healthy files. A probe that ran out of time - or whose output
+  could not be read off the pipe - is `Unverified`: it proves nothing about the
+  file, so the file is left where it is, named in the log, counted in the
+  summary, and the run goes on. Treating a timeout as a tool failure let one
+  unreadable file abort an entire quarantine run, at the same candidate every
+  time, because the candidate list is sorted by path.
 - `classifyLanguages(row, cfg)` - `LanguageVerdict::Usable` / `Unusable` /
   `Unknown`, reading only the `audio_langs` / `sub_langs` columns the scan
   wrote (no probing, so a whole-library decision is one query). `Unknown` is
@@ -200,7 +205,9 @@ the reference library are untouched by every later run.
 `verify_probe` is off: a file that probes cleanly now is left in place and,
 in apply mode, its inventory row is rewritten from the fresh probe
 (`restoreRescuedRow`), which is what turns a scan that ran without ffprobe
-into correct data rather than a wrong move. Everything else moves through
+into correct data rather than a wrong move. A candidate whose probe runs out of
+time is left alone, named in the log and counted (`not verified in time, left
+alone`), because the probe proved nothing either way. Everything else moves through
 `FileOps::moveToQuarantine` (`<quarantine_dir>\<TV|Movies|Other>\<reason>\`),
 gets status `QUARANTINED`, keeps its reason, and loses `review_reason` so it
 leaves the review queue. `probeContextJson` was un-static'd in `Jobs.cpp`
@@ -532,8 +539,11 @@ second area to the right of the path/key fields, and drops below them when
 the client is narrower than 820 px or the fields would be squeezed under
 220 px. Inside that area `advColumn(id)` splits the switches into two
 captioned columns - *TV series names* and *Quarantine rules* - each with
-its own numeric field (`folder_levels`, `quarantine_max_share_percent`)
-underneath; when the window is too narrow for both columns the block
+its numeric fields underneath (the left column takes `match_folder_levels`,
+the right one `quarantine_max_share_percent`, `language_silent_year_before`
+and `probe_timeout_seconds`; the two Plex target heights go in the Plex
+column when that block splits); when the window is too narrow for both
+columns the block
 collapses back to one stacked column. Width comes from `advLabelWidth()`,
 which measures the checkbox labels with the same 12 px Segoe UI the
 widgets draw with - a fixed 8 px-per-character estimate clipped

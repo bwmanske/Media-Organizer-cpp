@@ -294,11 +294,18 @@ bool shareCapExceeded(long long moving, long long totalRows, int maxSharePercent
 
 ProbeVerdict classifyProbeFailure(const ProbeResult& probe) {
     if (probe.ok) return ProbeVerdict::Usable;
-    // Tool-side failures: ffprobe could not run at all, or the read never
-    // completed. Neither says anything about the file.
-    static const std::vector<std::wstring> toolFailures = {
-        L"not found", L"CreatePipe", L"launch failed", L"timed out" };
     const std::wstring err = toLowerAscii(probe.error);
+    // ffprobe was there and started, but this one file never answered: the probe
+    // ran out of time, or the read of ffprobe's own output stalled. That is a
+    // property of the file (or of the link to it), not of the tool: treating it as
+    // a broken tool abandoned an entire quarantine run over one unreadable file.
+    if (err.find(L"timed out") != std::wstring::npos ||
+        err.find(L"stalled") != std::wstring::npos)
+        return ProbeVerdict::Unverified;
+    // Tool-side failures: ffprobe could not run at all. Nothing can be decided
+    // without it, so these still stop the job.
+    static const std::vector<std::wstring> toolFailures = {
+        L"not found", L"CreatePipe", L"launch failed" };
     for (const auto& needle : toolFailures)
         if (err.find(toLowerAscii(needle)) != std::wstring::npos)
             return ProbeVerdict::ToolUnavailable;
@@ -468,7 +475,7 @@ JobOutcome jobQuarantine(JobContext& ctx) {
     std::vector<QuarantineCandidate> targets;
     std::map<long long, MediaFile> rowById;
     for (const auto& r : rows) rowById[r.id] = r;
-    int rescued = 0, missing = 0;
+    int rescued = 0, missing = 0, unverified = 0;
 
     long long candidateNo = 0;
     const long long candidatesTotal = static_cast<long long>(candidates.size());
@@ -482,13 +489,26 @@ JobOutcome jobQuarantine(JobContext& ctx) {
             continue;
         }
         if (c.verify) {
-            const ProbeResult probe = ffprobeInspect(c.filePath);
+            const ProbeResult probe = ffprobeInspect(c.filePath, cfg.probeTimeoutSeconds);
             const ProbeVerdict verdict = classifyProbeFailure(probe);
             if (verdict == ProbeVerdict::ToolUnavailable) {
                 const std::wstring msg = L"ffprobe could not run (" + probe.error +
-                                         L") - nothing was quarantined.";
+                                         L", on " + c.filePath + L") - nothing was quarantined.";
                 log.error(L"[QUARANTINE] " + msg);
                 return { false, msg };
+            }
+            if (verdict == ProbeVerdict::Unverified) {
+                // The file could not be read inside the timeout. Nothing has been
+                // learned about it, so it is not moved and the run goes on: one
+                // unreadable file used to take the whole quarantine down with it,
+                // at the same candidate every time, because candidates are sorted
+                // by path. Naming the path is the point - without it the only clue
+                // was how far the progress bar had got.
+                ++unverified;
+                log.warning(L"[QUARANTINE] not verified in " +
+                            std::to_wstring(cfg.probeTimeoutSeconds) + L"s, left alone: " +
+                            c.filePath + L" (" + probe.error + L")");
+                continue;
             }
             const long long size = fileSizeOf(c.filePath).value_or(c.fileSize);
             if (verdict == ProbeVerdict::Usable && size >= cfg.minValidFileSize) {
@@ -522,10 +542,20 @@ JobOutcome jobQuarantine(JobContext& ctx) {
                  L" -> quarantine/" + quarantineDirFor(c.mediaType, c.quarantineReason));
     }
 
+    // The files that could not be read are said out loud, in the summary as well as
+    // the log: they are left exactly where they are, which is otherwise invisible.
+    const std::wstring unverifiedNote = unverified
+        ? L" " + std::to_wstring(unverified) + L" file(s) could not be read within " +
+          std::to_wstring(cfg.probeTimeoutSeconds) + L"s and were left alone."
+        : std::wstring();
+
     if (ctx.plan.rows.empty()) {
         ctx.stats.emplace_back(L"verified usable, kept", rescued);
+        ctx.stats.emplace_back(L"not verified in time, left alone",
+                               static_cast<long long>(unverified));
         ctx.summary = L"Quarantine: " + std::to_wstring(rescued) +
-                      L" row(s) probed fine on the second try, nothing to move.";
+                      L" row(s) probed fine on the second try, nothing to move." +
+                      unverifiedNote;
         log.info(ctx.summary);
         return { true, ctx.summary };
     }
@@ -556,11 +586,12 @@ JobOutcome jobQuarantine(JobContext& ctx) {
     ctx.stats.emplace_back(L"candidates", static_cast<long long>(candidates.size()));
     ctx.stats.emplace_back(L"probed usable, kept", rescued);
     ctx.stats.emplace_back(L"missing, skipped", missing);
+    ctx.stats.emplace_back(L"not verified in time, left alone", static_cast<long long>(unverified));
     ctx.stats.emplace_back(L"to quarantine", static_cast<long long>(targets.size()));
 
     if (ctx.mode != runmode::APPLY) {
         ctx.summary = L"DRY RUN: " + std::to_wstring(targets.size()) +
-                      L" file(s) would be quarantined, nothing was moved.";
+                      L" file(s) would be quarantined, nothing was moved." + unverifiedNote;
         log.info(ctx.summary);
         return { true, ctx.summary };
     }
@@ -601,7 +632,7 @@ JobOutcome jobQuarantine(JobContext& ctx) {
 
     ctx.summary = L"Planned: " + std::to_wstring(kept) +
                   L" file(s) staged for review, nothing moved yet; " +
-                  std::to_wstring(rescued) + L" rescued by re-probe.";
+                  std::to_wstring(rescued) + L" rescued by re-probe." + unverifiedNote;
     releasePlanWithoutReview(ctx, script);
     log.info(ctx.summary);
     return { true, ctx.summary };

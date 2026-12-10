@@ -165,6 +165,9 @@ Config ConfigManager::load(std::wstring* errorOut) const {
             cfg.quarantineUnparseable  = getBool(adv, "quarantine_unparseable_names", cfg.quarantineUnparseable);
             cfg.quarantineLowConfidence = getBool(adv, "quarantine_low_confidence", cfg.quarantineLowConfidence);
             cfg.verifyProbeBeforeQuarantine = getBool(adv, "verify_probe", cfg.verifyProbeBeforeQuarantine);
+            const double probeSec = getNum(adv, "probe_timeout_seconds",
+                                           static_cast<double>(cfg.probeTimeoutSeconds));
+            cfg.probeTimeoutSeconds = static_cast<int>(std::clamp(probeSec, 5.0, 3600.0));
             const double share = getNum(adv, "quarantine_max_share_percent",
                                         static_cast<double>(cfg.quarantineMaxSharePercent));
             cfg.quarantineMaxSharePercent = static_cast<int>(std::clamp(share, 0.0, 100.0));
@@ -329,6 +332,7 @@ bool ConfigManager::save(const Config& cfg, std::wstring* errorOut) const {
         { "quarantine_unparseable_names", cfg.quarantineUnparseable },
         { "quarantine_low_confidence", cfg.quarantineLowConfidence },
         { "verify_probe",         cfg.verifyProbeBeforeQuarantine },
+        { "probe_timeout_seconds", cfg.probeTimeoutSeconds },
         { "quarantine_max_share_percent", cfg.quarantineMaxSharePercent },
         { "quarantine_wrong_audio_language", cfg.quarantineWrongAudioLanguage },
         { "language_accept_preferred_subs", cfg.languageAcceptPreferredSubs },

@@ -219,11 +219,13 @@ Exclusions and invariants:
   problem outranks a name problem, which outranks the language question - the
   earlier ones are what block filing the file. Output order is by path, so a
   plan is reproducible.
-* Unusable candidates are re-probed (unless verification is switched off)
-  and only move when the probe fails again **for a file reason**; a tool
-  failure (ffprobe missing, launch/pipe error, timeout) aborts the run. A
-  file that probes cleanly stays put, and in apply mode its row is updated
-  from the fresh probe.
+* Unusable candidates are re-probed (unless verification is switched off),
+  each probe allowed `probe_timeout_seconds`, and only move when the probe
+  fails again **for a file reason**. A tool failure (ffprobe missing, launch or
+  pipe error) aborts the run; a probe that runs out of time, or whose output
+  never arrives, proves nothing, so that one file is named in the log, counted
+  and left where it is while the run continues. A file that probes cleanly
+  stays put, and in apply mode its row is updated from the fresh probe.
 * Apply mode refuses the whole run when the plan exceeds
   `quarantine_max_share_percent` of the inventory row count; a dry run is
   never refused.

@@ -181,6 +181,9 @@ private:
     std::wstring lastJobMessage_;
     std::wstring lastJobScript_;
     bool lastJobDryRun_ = false;   // the mode that last run actually used
+    // Whether that run finished. The plan band's advice line depends on it: "switch
+    // Dry run off and run it again" is wrong after a run that errored out.
+    bool lastJobOk_ = true;
 
     PlanTable plans_[TAB_COUNT]; // last plan table per tab (grid source)
 
@@ -258,22 +261,26 @@ private:
     gp::Rect cancelRect_{0, 0, 0, 0};
 
     // settings form
-    static const int kFieldCount = 20;
+    static const int kFieldCount = 21;
     static const int kFieldSourceDrives = 0;   // the two drive lists each get a
     static const int kFieldPlexDrives = 16;    //   pencil button beside their row
     static const int kFieldNoDialogueTitles = 12; // the no-dialogue title list
     static const int kFieldDataDir = 19;       // where the database and logs live
-    // The five Advanced numbers live in the Advanced columns, not beside their
-    // own labels, and stack in this order under the column they belong to.
-    static const int kNumFieldCount = 5;
+    // The six Advanced numbers live in the Advanced columns, not beside their own
+    // labels, and stack in this order under the column they belong to. They have no
+    // row of their own on the form: fieldRow() would put one past the last row, and
+    // the label loop and the edit layout both skip numeric fields instead.
+    static const int kNumFieldCount = 6;
     static const int* numericFields();  // folder levels, share %, silent year,
-                                        // Plex movie height, Plex TV height
+                                        // Plex movie height, Plex TV height,
+                                        // probe timeout
     static bool isNumericField(int field); // ... and whether an index is one
     static const int kFieldFolderLevels = 13;
     static const int kFieldQuarantineShare = 14;
     static const int kFieldSilentYear = 15;
     static const int kFieldMovieHeight = 17;
     static const int kFieldTvHeight = 18;
+    static const int kFieldProbeTimeout = 20;
 
     // Screen row of a field. The Plex drives list is the first thing on the
     // form - it says where the curated library is before anything says where

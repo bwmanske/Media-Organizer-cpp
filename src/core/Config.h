@@ -109,6 +109,12 @@ struct Config {
     // quarantined when ffprobe fails a second time. Guards against a scan that
     // ran while ffprobe was missing, a dead network share or a timeout.
     bool verifyProbeBeforeQuarantine = true;
+    // How long one ffprobe call may take, in seconds. A file whose read never
+    // returns - a damaged file, or a share that answers metadata but stalls on the
+    // contents - is left alone when this runs out; it is not quarantined and it
+    // does not stop the run. Applies to every probe the program makes: the scan's,
+    // the re-probe above, the Plex comparison.
+    int probeTimeoutSeconds = 180;
     int quarantineMaxSharePercent = 25;
 
     // --- 2d. The language rule (Settings tab > "Advanced") -------------------

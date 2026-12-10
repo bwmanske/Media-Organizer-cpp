@@ -1,5 +1,83 @@
 # Version History
 
+## 0.13.0 - 2026-12-10 (one unreadable file stopped the whole quarantine)
+
+- **Reported from the running app:** the *Quarantine Files* tab appeared to do
+  nothing - the dry run finished and nothing was quarantined. The job had run: it
+  selected **2,104 candidates from 13,621 rows**, and stopped on
+  candidate **1,940** with
+  `ffprobe could not run (ffprobe timed out after 180s) - nothing was quarantined.`
+  Nothing had been staged, no CSV or JSON was written, and the plan tab stayed
+  empty - which is why it looked like nothing had happened. The failure was
+  deterministic: candidates are sorted by path, so every run stopped at the same
+  file.
+- **The file, not the tool.** The candidate was
+  `\\bmanske-plex-pc\Plex-K\Overflow\Anime Series (unsorted)\...\My Hero Academia
+  S08E01-Toshinori Yagi Rising-Origin 1080p.mkv` (1.4 GB). Its directory listing,
+  size and timestamp answer instantly; a plain sequential read of the contents had
+  not returned a single byte after 300 s, and ffprobe stayed silent for 60 s even
+  when limited to the first 5 MB. Its own seek-based read sometimes answers - one
+  probe took **170 s** to report `no video stream or zero duration (file
+  corrupt?)`, just inside the limit - and sometimes never does, which is how the
+  reported run died at 180 s. So the file
+  is a real quarantine candidate, and it always was: what was wrong was that a
+  probe going past the limit stopped the *run*, and that the plan, the CSV and the
+  on-screen report were all thrown away with it.
+- **Timeouts are now per file, not per run.** `classifyProbeFailure` answers
+  `ProbeVerdict::Unverified` for a probe that ran out of time or whose output
+  could not be read off the pipe; only a *tool* failure (`ffprobe not found on
+  PATH`, `CreatePipe failed`, `ffprobe launch failed`) still aborts. The
+  candidate is left exactly where it is, named in the log
+  (`not verified in 20s, left alone: <path> (ffprobe timed out after 20s)`),
+  counted in the stats and in the summary
+  (`... 1 file(s) could not be read within 20s and were left alone.`), and the
+  remaining candidates are planned normally. A tool-side failure now names the
+  file it happened on as well.
+- **`advanced.probe_timeout_seconds`** (Settings > Advanced >
+  **Probe timeout (s)**, default **180**, clamped to 5..3600) replaces the
+  hard-coded 180 s at all three probe sites: the scan, the quarantine re-probe
+  and the Plex comparison. It is the sixth number in the Advanced columns.
+- **A stuck pipe reader could hang the timeout itself**, found while verifying:
+  after `TerminateProcess`, `std::thread::join()` waited forever, because a
+  process blocked in a read the kernel will not release is not reaped, so the
+  write end of the pipe stays open. The reader is now a Win32 thread that owns
+  its handle and its buffer: on timeout its pending `ReadFile` is cancelled with
+  `CancelSynchronousIo`, and if it still will not stop it is left to finish on
+  its own - one parked thread per unreadable file instead of one parked job.
+  A probe whose process exited but whose output never arrived reports
+  `ffprobe produced no readable output (pipe read stalled)`, which is
+  `Unverified` too.
+- **A failed run is no longer described as a dry run.** The plan band checked
+  whether a plan was staged, and an empty plan sent everyone to the same advice:
+  *"Run it in dry run to see what it would do."* / *"Switch "Dry run" off and run
+  it again."* - pointing at the button that had just failed. `PostedDone` carries
+  whether the run finished, and after a failure the band reads
+  *"The last run stopped with an error: it staged nothing."* with
+  *"Last run failed: <message>"* underneath. Rows a job had already decided
+  before failing are still listed, and the band says they came from a run that
+  stopped with an error.
+- **Verified in the app** with the timeout at 20 s: the same Quarantine dry run
+  over the same 2,104 candidates finished in 23 s -
+  `DRY RUN: 2103 file(s) would be quarantined, nothing was moved. 1 file(s)
+  could not be read within 20s and were left alone.`, the CSV and JSON written,
+  2,103 rows listed under the report band, the bar at
+  `Done - 100.0% - 2104 of 2104 complete`, and the one UNC file still on the
+  share and untouched.
+- **The default is still 180 s, and that turns out to matter.** With the
+  timeout back at 180 s the same probe *does* answer for that file: 170 s later,
+  `no video stream or zero duration (file corrupt?)`. That is a file verdict, so
+  the file is quarantined like any other corrupt one and the run plans all
+  2,104 rows and finishes
+  (`DRY RUN: 2104 file(s) would be quarantined, nothing was moved.`). The
+  timeout is a safety net, not a way to make probes fast: a short one is what
+  turns a slow-but-answerable file into an "unreadable" one, and the number is
+  now in Settings where that trade-off can be seen.
+- **Tests: 9,325 -> 9,333 checks, 0 failures** (Debug and Release).
+  `test_quarantine.cpp` expects `Unverified` for `ffprobe timed out after Ns`
+  and for a stalled pipe read, and still expects `ToolUnavailable` for the three
+  launch failures; `test_config.cpp` checks the `probe_timeout_seconds` default,
+  its 5..3600 clamp at both ends and its save/load round trip.
+
 ## 0.12.0 - 2026-12-09 (three things reported from the running app)
 
 - **A dry run's plan stays on screen.** An Organize Movies dry run over a couple of

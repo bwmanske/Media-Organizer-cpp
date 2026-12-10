@@ -180,6 +180,7 @@ here lets a job write in dry run.
 | `quarantine_unparseable_names` | `true` | move `NEEDS_REVIEW` rows whose review reason is `Unparseable filename` |
 | `quarantine_low_confidence` | `true` | same for `Low-confidence parse` |
 | `verify_probe` | `true` | re-run ffprobe on every unusable candidate first; move it only if the probe fails again, and repair the inventory row if it now succeeds |
+| `probe_timeout_seconds` | 180 | how long one ffprobe may run (clamped to 5..3600). A probe that runs out of time proves nothing, so that file is left alone and named in the log; it does not stop the run. Applies to every probe: the scan, this re-probe, and the Plex comparison |
 | `quarantine_max_share_percent` | 25 | refuse an **apply** run that would move more than this share of the inventory (clamped to 0..100; 0 disables the guard). Dry runs are never blocked |
 
 ### The language rule
@@ -233,8 +234,10 @@ Rules that cannot be switched:
   `movie_destination_root` or `tmp_work_dir` is skipped, so the job never
   re-processes its own output.
 * A probe failure that looks like a *tool* problem (`ffprobe not found on
-  PATH`, a launch/pipe failure, a timeout) aborts the job rather than moving
-  files ffprobe never really looked at.
+  PATH`, a launch or pipe failure) aborts the job rather than moving files
+  ffprobe never really looked at. A probe that runs out of time, or whose
+  output never arrives, says nothing about the file either: that file is named
+  in the log and left where it is, and the run continues.
 * Ambiguous moves get the quarantine reason `Unresolved`; unusable ones keep
   the reason the scan recorded (`File Corrupt`, `ffprobe error`, `Not a
   recognized file format`), which is also the sub-folder name under

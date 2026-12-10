@@ -62,9 +62,16 @@ extern const wchar_t* const kQuarantineReasonLanguage;
 std::vector<QuarantineCandidate> selectQuarantineCandidates(
     const std::vector<MediaFile>& rows, const Config& cfg);
 
-// Is a failed probe a property of the file, or of the tool / the share it
-// sits on? Only a file problem may justify a quarantine move.
-enum class ProbeVerdict { Usable, Unusable, ToolUnavailable };
+// Is a failed probe a property of the file, or of the tool that should have read
+// it? Only a file problem may justify a quarantine move.
+//
+// `Unverified` is the third case and the one that used to be fatal: the probe ran
+// and never came back. A file that cannot be read inside the timeout - a read that
+// stalls on a damaged file or a stuck share - says nothing about ffprobe, and it
+// says nothing about the file either, so the file is left exactly where it is
+// rather than being moved on the strength of a scan-time reason that could not be
+// confirmed, or taking the whole run down with it.
+enum class ProbeVerdict { Usable, Unusable, Unverified, ToolUnavailable };
 ProbeVerdict classifyProbeFailure(const ProbeResult& probe);
 
 // --- the language rule ----------------------------------------------------

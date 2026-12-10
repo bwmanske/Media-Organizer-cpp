@@ -4,8 +4,8 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <memory>
 #include <set>
-#include <thread>
 
 namespace mo {
 
@@ -260,6 +260,26 @@ static std::string readHandle(HANDLE h) {
     return out;
 }
 
+namespace {
+
+// The pipe reader runs as a Win32 thread rather than a std::thread so that a probe
+// which has to be killed can also have its pending read cancelled. It owns the
+// handle it reads and the string it fills, so it stays safe even if the probe gives
+// up on it and returns first.
+struct PipeReader {
+    HANDLE pipe;
+    std::shared_ptr<std::string> text;
+};
+
+DWORD WINAPI readPipeThread(LPVOID param) {
+    const std::unique_ptr<PipeReader> r(static_cast<PipeReader*>(param));
+    *r->text = readHandle(r->pipe);
+    CloseHandle(r->pipe);
+    return 0;
+}
+
+} // namespace
+
 ProbeResult ffprobeInspect(const std::wstring& path, int timeoutSeconds) {
     ProbeResult bad;
     const std::wstring exe = findOnPath(L"ffprobe");
@@ -312,27 +332,57 @@ ProbeResult ffprobeInspect(const std::wstring& path, int timeoutSeconds) {
     // file is routinely 30-100KB, far past the anonymous-pipe capacity, so
     // waiting for the process first would deadlock: ffprobe blocks writing,
     // we block waiting for ffprobe, and every probe burns the full timeout.
-    std::string stdoutText;
-    std::thread reader([&] { stdoutText = readHandle(readPipe); });
+    auto text = std::make_shared<std::string>();
+    auto* readerArg = new PipeReader{ readPipe, text };
+    HANDLE hReader = CreateThread(nullptr, 0, readPipeThread, readerArg, 0, nullptr);
+    if (!hReader) {
+        delete readerArg;
+        CloseHandle(readPipe);
+        CloseHandle(pi.hProcess);
+        CloseHandle(pi.hThread);
+        bad.error = L"ffprobe reader could not start";
+        return bad;
+    }
 
     const DWORD waitMs = static_cast<DWORD>(timeoutSeconds) * 1000u;
     const DWORD wait = WaitForSingleObject(pi.hProcess, waitMs);
     if (wait == WAIT_TIMEOUT) {
         TerminateProcess(pi.hProcess, 1);
         WaitForSingleObject(pi.hProcess, 2000);
-        reader.join(); // write end is gone now, so the reader sees EOF
-        CloseHandle(readPipe);
+        // Do not simply wait for the reader now that the process is killed: a
+        // process stuck in a read the kernel will not release - a damaged file, or
+        // a share that answers for the metadata and then stalls on the bytes - is
+        // not reaped, so its end of the pipe stays open and joining the reader
+        // hangs the job forever. That is the one thing this timeout exists to
+        // prevent. Cancel the pending read instead, and if the reader still will
+        // not stop, let it finish on its own: it owns its handle and its string, so
+        // nothing here dangles once it returns.
+        CancelSynchronousIo(hReader);
+        // Whether or not it stopped, the reader owns readPipe: it closes the handle
+        // when its read returns. Closing it here as well would pull it out from
+        // under a thread that may still be reading. A reader that never returns
+        // costs one parked thread per unreadable file, which is the price of not
+        // parking the whole job instead.
+        WaitForSingleObject(hReader, 3000);
+        CloseHandle(hReader);
         CloseHandle(pi.hProcess);
         CloseHandle(pi.hThread);
         bad.error = L"ffprobe timed out after " + std::to_wstring(timeoutSeconds) + L"s";
         return bad;
     }
-    reader.join();
-    CloseHandle(readPipe);
+    // The process has exited, so its end of the pipe is closed and the read
+    // returns; bounded anyway, because nothing in this function may wait forever.
+    const bool readerStopped = WaitForSingleObject(hReader, 5000) == WAIT_OBJECT_0;
+    CloseHandle(hReader);
     CloseHandle(pi.hProcess);
     CloseHandle(pi.hThread);
 
-    ProbeResult r = parseProbeJson(stdoutText);
+    ProbeResult r = readerStopped ? parseProbeJson(*text) : ProbeResult{};
+    if (!readerStopped) {
+        r.ok = false;
+        r.error = L"ffprobe produced no readable output (pipe read stalled)";
+        return r;
+    }
     if (!r.ok && r.error.find(L"parseable") != std::wstring::npos) {
         // An empty document usually means the file itself is unreadable rather
         // than that ffprobe is missing, so keep the original wording.

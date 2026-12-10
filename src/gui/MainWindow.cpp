@@ -81,7 +81,8 @@ const wchar_t* const* MainWindow::fieldLabels() {
         L"TVDB API key", L"TVDB PIN", L"TMDB API key", L"Max path length",
         L"Max name length", L"No-dialogue titles (;)", L"Series folder levels",
         L"Max share moved %", L"Silent year <", L"Plex drives (;)",
-        L"Movie height p", L"TV height p", L"Data folder (database, logs)"};
+        L"Movie height p", L"TV height p", L"Data folder (database, logs)",
+        L"Probe timeout (s)"};
     return labels;
 }
 
@@ -443,9 +444,8 @@ void MainWindow::onPaint() {
         if (tab_ == TAB_SETTINGS) {
             const wchar_t* const* labels = fieldLabels();
             for (int i = 0; i < kFieldCount; ++i) {
-                // The three Advanced numbers carry their own labels.
-                if (i == kFieldFolderLevels || i == kFieldQuarantineShare ||
-                    i == kFieldSilentYear) continue;
+                // The Advanced numbers carry their own labels, in their column.
+                if (isNumericField(i)) continue;
                 const int y = grid_.rc.Y + fieldRow(i) * formPitch_;
                 const gp::Rect lr(grid_.rc.X + 4, y, 220, 24);
                 drawText(g, lr, labels[i], *fUi, Theme::kText);
@@ -1082,6 +1082,11 @@ void MainWindow::drawPlanSummary(gp::Graphics& g, const gp::Font& ui, const gp::
     // job yet - run it in dry run" sent people back to the run they had just
     // watched finish, so after a dry run the box talks about that run instead.
     const bool dryRunHere = lastJobDryRun_ && lastJobScript_ == planScript(tab_);
+    // A run that stopped with an error is not a dry run that chose to stage nothing:
+    // it would have staged them and could not get that far. After a failure the box
+    // says so, instead of telling someone to switch "Dry run" off - which sends them
+    // back to the button that just failed.
+    const bool failedHere = !lastJobOk_ && lastJobScript_ == planScript(tab_);
     if (staged) {
         head << (dryRun_ ? L"DRY RUN - planned changes cannot be released yet: "
                          : L"Planned changes: ")
@@ -1090,8 +1095,13 @@ void MainWindow::drawPlanSummary(gp::Graphics& g, const gp::Font& ui, const gp::
         if (s.failed) head << L", " << std::to_wstring(s.failed) << L" failed";
         if (s.excluded) head << L", " << std::to_wstring(s.excluded) << L" excluded";
     } else if (report) {
-        head << L"Report from a dry run: this is what the job would have done, and"
-             L" nothing is staged to release.";
+        head << (failedHere
+                     ? L"Report from a run that stopped with an error: this far it got,"
+                       L" and nothing is staged to release."
+                     : L"Report from a dry run: this is what the job would have done, and"
+                       L" nothing is staged to release.");
+    } else if (failedHere) {
+        head << L"The last run stopped with an error: it staged nothing.";
     } else if (dryRunHere) {
         head << L"No plan is staged here: a dry run only reports what the job would do.";
     } else {
@@ -1112,7 +1122,11 @@ void MainWindow::drawPlanSummary(gp::Graphics& g, const gp::Font& ui, const gp::
     // places away from the box that stayed empty.
     if (!staged) {
         std::wostringstream note;
-        if (report || dryRunHere) {
+        if (failedHere) {
+            note << L"Last run failed: " << lastJobMessage_;
+            if (report)
+                note << L"  " << plans_[tab_].rows.size() << L" row(s) listed below.";
+        } else if (report || dryRunHere) {
             note << L"Last run: " << lastJobMessage_;
             if (report)
                 note << L"  " << plans_[tab_].rows.size() << L" row(s) listed below.";
@@ -1324,7 +1338,7 @@ void MainWindow::layoutSettingsForm() {
     // labels are painted on the window, and the log panel would paint over
     // anything drawn below it.
     const int plexCol = advColumns_ >= 3 ? 2 : 0;
-    const int numColRaw[kNumFieldCount] = { 0, 1, 1, plexCol, plexCol };
+    const int numColRaw[kNumFieldCount] = { 0, 1, 1, plexCol, plexCol, 1 };
     int rowsInCol[3] = { 0, 0, 0 };
     int captionRows[3] = { 0, 0, 0 };
     int numRows[3] = { 0, 0, 0 };
@@ -1382,7 +1396,7 @@ void MainWindow::layoutSettingsForm() {
 const int* MainWindow::numericFields() {
     static const int fields[kNumFieldCount] = {
         kFieldFolderLevels, kFieldQuarantineShare, kFieldSilentYear,
-        kFieldMovieHeight, kFieldTvHeight,
+        kFieldMovieHeight, kFieldTvHeight, kFieldProbeTimeout,
     };
     return fields;
 }
@@ -1482,6 +1496,7 @@ void MainWindow::loadSettingsForm() {
     set(kFieldSilentYear, std::to_wstring(cfg.languageSilentYearBefore));
     set(kFieldMovieHeight, std::to_wstring(cfg.plexMovieHeight));
     set(kFieldTvHeight, std::to_wstring(cfg.plexTvHeight));
+    set(kFieldProbeTimeout, std::to_wstring(cfg.probeTimeoutSeconds));
     set(kFieldDataDir, cfg.dataDir);
     std::wstring noDialogue;
     for (size_t i = 0; i < cfg.languageNoDialogueTitles.size(); ++i) {
@@ -1569,8 +1584,11 @@ void MainWindow::saveSettingsForm() {
             std::max(0, std::min(100, std::stoi(get(kFieldQuarantineShare))));
         cfg.languageSilentYearBefore =
             std::max(0, std::min(9999, std::stoi(get(kFieldSilentYear))));
+        cfg.probeTimeoutSeconds =
+            std::max(5, std::min(3600, std::stoi(get(kFieldProbeTimeout))));
     } catch (...) {
-        addLocalLog(3, L"Max path/name, folder levels, quarantine share and silent year must be numbers.");
+        addLocalLog(3, L"Max path/name, folder levels, quarantine share, silent year and "
+                       L"probe timeout must be numbers.");
         return;
     }
     cfg.dryRun = dryRun_;
@@ -2075,6 +2093,7 @@ void MainWindow::onAppDone(PostedDone* m) {
     lastJobScript_ = m->jobName;
     lastJobMessage_ = m->message.empty() ? (m->ok ? L"OK" : L"failed") : m->message;
     lastJobDryRun_ = m->dryRun;
+    lastJobOk_ = m->ok;
     addLocalLog(m->ok ? 1 : 3, L"[" + m->jobName + L"] " + lastJobMessage_);
     applyJobPlan(m->jobName);
     const bool ok = m->ok;   // read before `m` is deleted, not after

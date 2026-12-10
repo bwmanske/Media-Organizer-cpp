@@ -378,7 +378,7 @@ JobOutcome jobScanInventory(JobContext& ctx, bool refreshAll) {
                 return true;
             }
 
-            const ProbeResult meta = ffprobeInspect(fullPath);
+            const ProbeResult meta = ffprobeInspect(fullPath, cfg.probeTimeoutSeconds);
             const double score = calculateQualityScore(meta, cfg);
             if (detailMissing) ++backfilled;
 

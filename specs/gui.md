@@ -49,6 +49,9 @@ GDI+; any toolkit (Qt, wxWidgets, SwiftUI, web) can satisfy them.
     job's own outcome, the number of rows listed below, and the switch that turns them
     into rows that can be released. The mode the finished job ran in travels with its
     result, so the wording describes that run and not wherever **Dry run** sits now.
+    A run that ended in an error is described as one (*"The last run stopped with an
+    error: it staged nothing."* and the failure itself below it) rather than being
+    given dry-run advice; if it decided rows before failing, those are still listed.
   - *Toolbar*: the action buttons for the active tab plus a **Cancel**
     button that is only enabled during a job. All job buttons are
     disabled while a job runs. The review tabs add **Release Selected**
@@ -114,8 +117,9 @@ GDI+; any toolkit (Qt, wxWidgets, SwiftUI, web) can satisfy them.
   audio, preferred subtitle set, anime lookup). With only two columns the
   Plex switches split across them under their own captions; with one they
   stack. The columns also hold
-  their numeric fields (series folder levels; max share moved % and
-  silent year <; movie and TV target heights), and the no-dialogue title list is a semicolon field
+  their numeric fields (series folder levels; max share moved %, silent year <
+  and probe timeout (s); movie and TV target heights), and the no-dialogue title
+  list is a semicolon field
   in the left-hand form. The columns sit beside the path/key fields in
   a wide window and stack under them in a narrow one; nothing is
   clipped at the minimum size, and the block always ends above the log

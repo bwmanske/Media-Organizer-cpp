@@ -550,7 +550,7 @@ JobOutcome jobComparePlex(JobContext& ctx) {
         // makes the rules work on an inventory scanned before this version.
         for (CopyInfo* side : { &p.plex, &p.other }) {
             if (!side->hasDetail && cfg.plexCompareProbe) {
-                const ProbeResult probe = ffprobeInspect(side->path);
+                const ProbeResult probe = ffprobeInspect(side->path, cfg.probeTimeoutSeconds);
                 if (probe.ok) ++probed;
                 applyProbe(*side, probe);
             }
