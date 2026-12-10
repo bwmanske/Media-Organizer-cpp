@@ -17,6 +17,7 @@
 #include "core/PlexCompare.h"
 #include "core/PlanActions.h"
 #include "core/Quarantine.h"
+#include "core/TmdbClient.h"
 #include "core/TvdbClient.h"
 #include "gui/DrivesDialog.h"
 #include "gui/Theme.h"
@@ -200,6 +201,7 @@ void MainWindow::buildToolbar() {
         btn(ID_SAVE_SETTINGS, L"Save Settings", true);
         btn(ID_TEST_LLM, L"Test LLM");
         btn(ID_TEST_TVDB, L"Test TVDB");
+        btn(ID_TEST_TMDB, L"Test TMDB");
         break;
     }
     // The plan tabs review a staged proposal row by row: one row is released or
@@ -272,6 +274,7 @@ void MainWindow::setJobButtonsEnabled(bool enabled) {
                             b.id == ID_TV || b.id == ID_MOVIES || b.id == ID_REVIEW ||
                             b.id == ID_APPLY || b.id == ID_QUARANTINE || b.id == ID_PLEX ||
                             b.id == ID_TEST_LLM || b.id == ID_TEST_TVDB ||
+                            b.id == ID_TEST_TMDB ||
                             b.id == ID_SAVE_SETTINGS || b.id == ID_APPLY_ALL ||
                             b.id == ID_RELEASE_ONE || b.id == ID_EXCLUDE_ONE;
         if (jobBtn) b.enabled = enabled;
@@ -342,10 +345,22 @@ void MainWindow::layoutWidgets(RECT client) {
                              H - Theme::kProgressHeight - Theme::kLogGripHeight -
                                  gridTop - 6 - Theme::kMinGridHeight);
     logHeight_ = std::clamp(logHeight_, Theme::kMinLogHeight, logHeightMax_);
-    const int bottom = H - Theme::kProgressHeight - logHeight_;
+    // The Settings tab has no grid to keep legible: its form is painted straight on
+    // the window, top down, and the log panel paints over whatever falls below it.
+    // So there the log gives way to the form - it shows only as much of itself as
+    // the room under the last settings row allows, and the height the user set
+    // stays in force on the tabs that have room for it.
+    const SettingsSplit split = settingsSplit(H, gridTop, logHeight_);
+    const int shownLogH = tab_ == TAB_SETTINGS ? split.logHeight : logHeight_;
+    settingsLogCap_ = tab_ == TAB_SETTINGS ? split.logMax : 0;
+    const int bottom = H - Theme::kProgressHeight - shownLogH;
     grid_.rc = gp::Rect(client.left + 8, gridTop, W - 16,
                         std::max(Theme::kMinGridHeight,
                                  bottom - Theme::kLogGripHeight - (gridTop + 6)));
+    // Settings again: the rows step down by whatever pitch fits the room above the
+    // divider, so a window that is short for fifteen rows of settings still shows
+    // all of them instead of burying the last.
+    formPitch_ = tab_ == TAB_SETTINGS ? split.rowPitch : kFormPitch;
     // Widths come from what the user set for this tab, not from the last window's
     // fit: dragging a `file` column wide and then widening the window shows the
     // wide column again instead of keeping the shrunken one.
@@ -353,7 +368,7 @@ void MainWindow::layoutWidgets(RECT client) {
     grid_.fitToAvailableWidth();   // widths saved in a wider window must fit this one
     logGrip_ = gp::Rect(client.left + 8, bottom - Theme::kLogGripHeight, W - 16,
                         Theme::kLogGripHeight);
-    log_.rc = gp::Rect(client.left, bottom, W, logHeight_);
+    log_.rc = gp::Rect(client.left, bottom, W, shownLogH);
     progress_.rc = gp::Rect(8, H - Theme::kProgressHeight + 2,
                             W - 8 - 96 - 12, Theme::kProgressHeight - 4);
 }
@@ -431,7 +446,7 @@ void MainWindow::onPaint() {
                 // The three Advanced numbers carry their own labels.
                 if (i == kFieldFolderLevels || i == kFieldQuarantineShare ||
                     i == kFieldSilentYear) continue;
-                const int y = grid_.rc.Y + fieldRow(i) * 32;
+                const int y = grid_.rc.Y + fieldRow(i) * formPitch_;
                 const gp::Rect lr(grid_.rc.X + 4, y, 220, 24);
                 drawText(g, lr, labels[i], *fUi, Theme::kText);
             }
@@ -720,7 +735,7 @@ void MainWindow::refreshGrid() {
     for (const auto& c : p.columns)
         grid_.columns.push_back(Grid::Column{c, columnWidth(tab_, c)});
     grid_.setRows(p.rows);
-    if (!isPlanTab(tab_) && grid_.sortCol >= 0) {
+    if (grid_.sortCol >= 0 && (!isPlanTab(tab_) || planRows_[tab_].empty())) {
         // A report table has no index list behind it, so the rows sort here; a
         // plan table was already sorted in buildPlanTable, together with the
         // rows it maps back to.
@@ -773,7 +788,10 @@ void MainWindow::applyJobPlan(const std::wstring& script) {
     else if (script == L"apply_decisions") tab = TAB_APPLY;
     else if (script == L"quarantine") tab = TAB_QUARANTINE;
     else if (script == L"plex_compare") tab = TAB_PLEX;
-    if (tab >= 0 && !runner_->lastPlan.columns.empty()) plans_[tab] = runner_->lastPlan;
+    if (tab >= 0 && !runner_->lastPlan.columns.empty()) {
+        plans_[tab] = runner_->lastPlan;
+        reportScript_[tab] = script;
+    }
 }
 
 // ------------------------------------------------------- the plan review (0.8)
@@ -893,6 +911,8 @@ void MainWindow::reloadPlanRows() {
     }
     // Waiting first, then the ones that failed, then what you withdrew.
     for (int t = 0; t < TAB_COUNT; ++t) {
+        // Staged rows of its own: this tab no longer falls back to a report table.
+        if (!planRows_[t].empty()) reportScript_[t].clear();
         std::stable_sort(planRows_[t].begin(), planRows_[t].end(),
                          [](const PlanRow& a, const PlanRow& b) {
                              auto rank = [](const PlanRow& r) {
@@ -904,7 +924,20 @@ void MainWindow::reloadPlanRows() {
     }
 }
 
+// Is this plan tab showing a job's *report* rather than a staged plan? A dry run
+// reports what it would do and stages nothing, so the grid falls back to the table
+// that run produced - the changes it was proposing - and the summary strip has to
+// say which of the two is on screen.
+bool MainWindow::showsRunReport(int tab) const {
+    return isPlanTab(tab) && planRows_[tab].empty() &&
+           reportScript_[tab] == planScript(tab) && !plans_[tab].rows.empty();
+}
+
 void MainWindow::buildPlanTable(int tab) {
+    // A dry run staged nothing, so rebuilding this tab's table would replace the
+    // report the run just wrote with an empty one: the grid would go blank right
+    // after a job listed a couple of thousand changes. Keep the report instead.
+    if (showsRunReport(tab)) return;
     PlanTable t;
     t.columns = { L"action", L"file", L"to", L"why" };
     planVisible_[tab].clear();
@@ -1042,26 +1075,62 @@ void MainWindow::drawPlanSummary(gp::Graphics& g, const gp::Font& ui, const gp::
 
     // Line 1: how much is waiting, in which mode.
     std::wostringstream head;
-    if (s.pending + s.failed + s.excluded == 0)
-        head << (reviewPlan_ ? L"No planned changes for this job yet."
-                             : L"Nothing waiting: this job applies its plan at once.")
-             << (dryRun_ ? L" Run it in dry run to see what it would do."
-                         : (reviewPlan_ ? L" Run it to see what it would change."
-                                        : L" Switch \"Review plan before applying\" back on"
-                                          L" to review changes first."));
-    else {
+    const bool staged = s.pending + s.failed + s.excluded > 0;
+    const bool report = showsRunReport(tab_);
+    // A dry run reports what a job would do and stages nothing on purpose, so this
+    // box is empty after one by design. Saying only "no planned changes for this
+    // job yet - run it in dry run" sent people back to the run they had just
+    // watched finish, so after a dry run the box talks about that run instead.
+    const bool dryRunHere = lastJobDryRun_ && lastJobScript_ == planScript(tab_);
+    if (staged) {
         head << (dryRun_ ? L"DRY RUN - planned changes cannot be released yet: "
                          : L"Planned changes: ")
              << std::to_wstring(s.pending) << L" waiting";
         if (s.bytes > 0) head << L", " << planBytes(s.bytes);
         if (s.failed) head << L", " << std::to_wstring(s.failed) << L" failed";
         if (s.excluded) head << L", " << std::to_wstring(s.excluded) << L" excluded";
+    } else if (report) {
+        head << L"Report from a dry run: this is what the job would have done, and"
+             L" nothing is staged to release.";
+    } else if (dryRunHere) {
+        head << L"No plan is staged here: a dry run only reports what the job would do.";
+    } else {
+        head << (reviewPlan_ ? L"No planned changes for this job yet."
+                             : L"Nothing waiting: this job applies its plan at once.");
+        head << (dryRun_ ? L" Run it in dry run to see what it would do."
+                         : (reviewPlan_ ? L" Run it to see what it would change."
+                                        : L" Switch \"Review plan before applying\" back on"
+                                          L" to review changes first."));
     }
     drawText(g, gp::Rect(summaryRc_.X + pad, y, innerW, 18), head.str(), bold,
-             s.pending + s.failed + s.excluded == 0 ? Theme::kTextDim : Theme::kText);
+             staged ? Theme::kText : Theme::kTextDim);
     y += 22;
 
-    // Line 2: one chip per kind of change, with its count and size.
+    // Line 2 (only when there is no plan to review): what the last run of this job
+    // reported, and the switch that turns that report into a plan you can release
+    // row by row. Those numbers were visible only in the log and status line, two
+    // places away from the box that stayed empty.
+    if (!staged) {
+        std::wostringstream note;
+        if (report || dryRunHere) {
+            note << L"Last run: " << lastJobMessage_;
+            if (report)
+                note << L"  " << plans_[tab_].rows.size() << L" row(s) listed below.";
+            note << (reviewPlan_
+                         ? L"  Switch \"Dry run\" off and run it again to put those"
+                           L" changes here, one row at a time."
+                         : L"  Switch \"Dry run\" off and run it again to make them.");
+        } else if (!lastJobMessage_.empty() && lastJobScript_ == planScript(tab_)) {
+            note << L"Last run: " << lastJobMessage_;
+        }
+        if (!note.str().empty()) {
+            drawText(g, gp::Rect(summaryRc_.X + pad, y, innerW, 18), note.str(), ui,
+                     Theme::kTextDim);
+            y += 22;
+        }
+    }
+
+    // Line 3: one chip per kind of change, with its count and size.
     int x = summaryRc_.X + pad;
     for (const auto& kv : s.actions) {
         std::wostringstream chip;
@@ -1085,7 +1154,7 @@ void MainWindow::drawPlanSummary(gp::Graphics& g, const gp::Font& ui, const gp::
     }
     y += 26;
 
-    // Line 3: one bar, split by destination root - where all this is going.
+    // Line 4: one bar, split by destination root - where all this is going.
     if (!s.destinations.empty()) {
         long long total = 0;
         for (const auto& d : s.destinations) total += d.second;
@@ -1167,6 +1236,13 @@ void MainWindow::testIntegration(int id) {
             return JobOutcome{ok, ok ? L"TVDB login OK"
                                      : L"TVDB login failed: " + tvdb.lastError()};
         });
+    } else if (id == ID_TEST_TMDB) {
+        runJob(L"test_tmdb", [](JobContext& ctx) {
+            TmdbClient tmdb(ctx.cfg);
+            std::wstring detail;
+            const bool ok = tmdb.ping(&detail);
+            return JobOutcome{ok, ok ? detail : L"TMDB test failed: " + detail};
+        });
     }
 }
 
@@ -1211,7 +1287,7 @@ void MainWindow::layoutSettingsForm() {
     // occupy a row of their own).
     const int advY = sideBySide
                          ? grid_.rc.Y
-                         : grid_.rc.Y + (fieldRow(kFieldNoDialogueTitles) + 1) * 32 + 8;
+                         : grid_.rc.Y + (fieldRow(kFieldNoDialogueTitles) + 1) * formPitch_ + 8;
     advWidth_ = advW;
     advColumns_ = threeCols ? 3 : (twoCols ? 2 : 1);
     advCol2X_ = advColumns_ >= 2 ? advX + advW + gap : advX;
@@ -1227,15 +1303,16 @@ void MainWindow::layoutSettingsForm() {
         const bool withButton = (i == kFieldSourceDrives || i == kFieldPlexDrives ||
                                  i == kFieldDataDir);
         if (!withButton && isNumericField(i)) continue;
-        MoveWindow(edits_[i], editX, grid_.rc.Y + fieldRow(i) * 32,
-                   withButton ? drivesW : w, 26, TRUE);
+        MoveWindow(edits_[i], editX, grid_.rc.Y + fieldRow(i) * formPitch_,
+                   withButton ? drivesW : w, std::min(26, formPitch_ - 2), TRUE);
     }
     for (auto& b : buttons_) {
         const int field = b.id == ID_EDIT_PLEX_DRIVES ? kFieldPlexDrives
                         : b.id == ID_EDIT_DRIVES      ? kFieldSourceDrives
                         : b.id == ID_BROWSE_DATA      ? kFieldDataDir : -1;
         if (field < 0) continue;
-        b.rc = gp::Rect(editX + drivesW + 6, grid_.rc.Y + fieldRow(field) * 32 - 1, 30, 28);
+        b.rc = gp::Rect(editX + drivesW + 6, grid_.rc.Y + fieldRow(field) * formPitch_ - 1,
+                        30, std::min(28, formPitch_));
     }
 
     advOrigin_ = gp::Rect(advX, advY, 0, 0);
@@ -1693,7 +1770,9 @@ void MainWindow::onLButtonDown(POINT p) {
     if (overLogGrip(p)) {
         draggingLog_ = true;
         dragLogStartY_ = p.y;
-        dragLogStartHeight_ = logHeight_;
+        // The height the divider is *drawn* at, which on the Settings tab is less
+        // than the height the user set - that tab shows only what the form leaves.
+        dragLogStartHeight_ = log_.rc.Height;
         InvalidateRect(hwnd_, nullptr, FALSE);
         return;
     }
@@ -1802,7 +1881,16 @@ void MainWindow::onMouseMove(POINT p) {
     // Log pane height drag.
     if (draggingLog_) {
         const int want = dragLogStartHeight_ - (p.y - dragLogStartY_);
-        logHeight_ = std::clamp(want, Theme::kMinLogHeight, logHeightMax_);
+        // On the Settings tab the divider sits where the settings form leaves room,
+        // so that is the ceiling the drag answers to: a handle that looked stuck
+        // while it quietly set a height only the other tabs can show would be worse
+        // than a limit. A height already set on another tab is kept - the drag can
+        // hold it or give room back to the form, it cannot push it past what this
+        // tab shows.
+        int cap = logHeightMax_;
+        if (settingsLogCap_ > 0)
+            cap = std::min(logHeightMax_, std::max(settingsLogCap_, dragLogStartHeight_));
+        logHeight_ = std::clamp(want, Theme::kMinLogHeight, cap);
         mouse_ = p;
         InvalidateRect(hwnd_, nullptr, FALSE);
         return;
@@ -1958,6 +2046,7 @@ void MainWindow::onCommand(WPARAM wParam) {
         break;
     case ID_TEST_LLM:
     case ID_TEST_TVDB:
+    case ID_TEST_TMDB:
         testIntegration(static_cast<int>(wParam));
         break;
     default:
@@ -1985,6 +2074,7 @@ void MainWindow::onAppProgress(PostedProgress* m) {
 void MainWindow::onAppDone(PostedDone* m) {
     lastJobScript_ = m->jobName;
     lastJobMessage_ = m->message.empty() ? (m->ok ? L"OK" : L"failed") : m->message;
+    lastJobDryRun_ = m->dryRun;
     addLocalLog(m->ok ? 1 : 3, L"[" + m->jobName + L"] " + lastJobMessage_);
     applyJobPlan(m->jobName);
     const bool ok = m->ok;   // read before `m` is deleted, not after

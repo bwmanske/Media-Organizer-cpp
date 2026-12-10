@@ -1,5 +1,59 @@
 # Version History
 
+## 0.12.0 - 2026-12-09 (three things reported from the running app)
+
+- **A dry run's plan stays on screen.** An Organize Movies dry run over a couple of
+  thousand movie files reached `100.00%`, wrote its CSV and JSON, logged
+  `DRY RUN: 1874 move(s) planned.` - and the Movies tab still read *"No planned changes
+  for this job yet. Run it in dry run to see what it would do."*, with an empty grid
+  under it. Two things were wrong. A dry run stages nothing in `plan_actions` (by
+  design: the staged plan is what **Release Selected** and **Exclude Selected** act on,
+  and a preview row must never be releasable), so the summary band had nothing to count
+  - and then `onAppDone` reloaded the plan and `buildPlanTable` rebuilt the tab's table
+  from that empty plan, **throwing away the report table the job had just produced**. A
+  dry run's proposal was therefore visible only in a log file and two report files.
+  - `showsRunReport` now tells the two tables apart: a plan tab with no staged rows
+    keeps the run's own report, and `buildPlanTable` refuses to replace it. Clicking a
+    header sorts that table too.
+  - The band describes the run that happened instead of asking for one:
+    *"Report from a dry run: this is what the job would have done, and nothing is
+    staged to release."* / *"Last run: DRY RUN: 1874 move(s) planned. 1967 row(s)
+    listed below. Switch "Dry run" off and run it again to put those changes here, one
+    row at a time."* `PostedDone` carries the mode the job ran in, because the "Dry run"
+    switch may have moved since.
+  - Verified in the app: an Organize Movies dry run over 1,967 movie files left 1,967
+    rows in the Movies grid (title / year / status / files, each `MOVE` or `DUPLICATE`
+    with its path) under that band, with the bar reading
+    `Done - 100.00% - 1874 of 1874 complete`; a Duplicates dry run left 480 rows
+    (group / key / keep / keep_score / quarantine / quarantine_count / media_type);
+    and the TV tab's 4,046 staged rows still show their counts, chips, destination bars
+    and check boxes exactly as before.
+- **A "Test TMDB" button beside "Test TVDB"** on the Settings tab. The old
+  `TmdbClient::ok()` only says a key is *present*, which is not the same as the key
+  working, so `TmdbClient::ping()` now makes the cheapest authenticated call the API
+  has - the movie genre list, which the client caches anyway, so a passing test warms
+  the run that follows - and the button reports what came back:
+  `TMDB answered: 19 movie genre(s)`.
+- **The Settings form is no longer buried under the log pane** ("with the log window
+  holding more than 11 lines the settings controls and the text of the log window get
+  mixed together"). The form is painted straight on the window, one row under the next,
+  and the log panel paints over whatever falls below it: fifteen rows at the roomy 32 px
+  pitch need 480 px, and even the default 130 px log pane already covered the last two
+  rows. `settingsSplit()` (new `gui/SettingsLayout.h`) now splits that height in one
+  place - the log gives way first, down to where the last row sits at a 28 px pitch
+  (the edit boxes are 26 tall); only when that is not enough do the rows pack, and
+  never tighter than 28 px. The height the user set is not overwritten: the Settings
+  tab shows less of the log, the tabs that have room keep it. Dragging the divider up
+  on Settings leaves every row visible; the Movies tab still gets its 236 px. The
+  divider on that tab now answers to the room the form leaves, so the handle stops
+  where the pane stops growing rather than setting a height only the other tabs show.
+- **Tests: 3,702 -> 9,325 checks, 0 failures.** `tests/test_settings_layout.cpp` sweeps
+  window heights from 560 to 1600 px against every log height the divider can be dragged
+  to, and checks the invariant that failed - the last settings row stays above the log
+  panel - plus the two floors (the log's 60 px, the rows' 28 px), that the room the form
+  leaves is the same ceiling at any log height, and that a tall window keeps the roomy
+  pitch.
+
 ## 0.11.0 - 2026-12-09 (the progress bar says how far along the job is)
 
 Reported from the running app: the bar at the bottom almost never moved. It was driven

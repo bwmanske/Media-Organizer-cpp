@@ -278,6 +278,19 @@ carved out of the client area in `layoutWidgets`, and `drawPlanSummary` paints
 it. Chip widths are measured with a wide layout box (`MeasureString` against
 `(0,0)` reports the *tightest* box it can squeeze the text into, which wraps).
 
+A **dry run stages nothing** - `stageJobActions` returns before writing, because the
+staged plan is what **Release Selected** and **Exclude Selected** act on and a preview
+row must not be releasable - but the run still builds its report table (`ctx.plan`,
+the same rows as the CSV and JSON it writes), and that table is what the tab shows:
+`applyJobPlan` puts it in `plans_[tab]` and marks the tab with `reportScript_[tab]`,
+`showsRunReport` says when a plan tab is showing a report rather than a staged plan,
+and `buildPlanTable` then refuses to rebuild the table from the empty plan - which is
+what used to erase a couple of thousand proposal rows the moment the job finished. The
+band says which of the two is on screen, quoting the job's own outcome message, and
+`PostedDone` carries the mode the job ran in so the wording describes that run rather
+than wherever the **Dry run** switch sits now. A report table has no `planVisible_`
+behind it, so a header click sorts it directly.
+
 ### Long-path gotcha
 
 MSVC's `<filesystem>` and its stream opens refuse any path of 260 characters or
@@ -592,6 +605,19 @@ line with three marks in the middle so the handle is visible before it is grabbe
 and the `IDC_SIZENS` cursor in `WM_SETCURSOR`. `onMouseMove` moves the divider
 (dragging down shrinks the log), `onLButtonUp` writes the height out, and
 double-click calls `resetLogHeight` to go back to `Theme::kLogHeight`.
+
+The Settings tab has no grid to protect, and its form is painted straight onto the
+window, one row under the next - so a log pane dragged up simply covered the last
+rows, and the two sets of text read as one mixed block. `settingsSplit()`
+(`gui/SettingsLayout.h`) splits that height in one place, and `layoutWidgets` uses its
+two answers on that tab only: `logHeight` is what is left after the form has had room
+for `kFormRows` (15) rows at `kFormMinPitch` (28 px, the height of the edit boxes plus
+a gap), and `rowPitch` is what the rows get from the room that is then left, capped at
+`kFormPitch` (32 px). The log gives way first; only a window too short for both starts
+packing the rows, and neither floor is crossed. `logHeight_` itself is never rewritten
+by the tab: the Settings tab draws less of the log, the tabs that have room draw the
+height the user set. The split is a free function over plain integers so
+`tests/test_settings_layout.cpp` can sweep it.
 
 Widths that were saved in a wider window are re-fitted rather than trusted:
 `layoutWidgets` re-reads every column's width from `columnWidth()` (the width the

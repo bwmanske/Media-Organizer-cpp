@@ -42,7 +42,9 @@ constexpr int kLogGripHeight = 8;
 constexpr int kMinLogHeight = 60;
 constexpr int kMinGridHeight = 80;
 // The plan summary band on the Cleanup/Duplicates/TV/Movies/Quarantine tabs:
-// one line of counts, one line of action chips, one line of destination bars.
+// one line of counts, one line of action chips, one line of destination bars -
+// or, when nothing is staged, the counts line plus what the last run reported
+// (a dry run's report is never releasable, and saying so takes two lines).
 constexpr int kPlanSummaryHeight = 92;
 constexpr int kProgressHeight = 20;
 constexpr int kRowHeight = 22;

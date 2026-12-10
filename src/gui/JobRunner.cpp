@@ -20,6 +20,7 @@ bool JobRunner::start(const std::wstring& scriptName,
 void JobRunner::run(const std::wstring& scriptName,
                     const std::function<JobOutcome(JobContext&)>& fn) {
     JobOutcome outcome;
+    bool ranDry = false;
     try {
         const Config cfg = cfgMgr_.load();
         Logger logger(cfg.logDirectory, scriptName, /*alsoConsole=*/false);
@@ -48,6 +49,7 @@ void JobRunner::run(const std::wstring& scriptName,
         ctx.db = &db_;
         ctx.log = &logger;
         ctx.mode = cfg.dryRun ? runmode::DRY_RUN : runmode::APPLY;
+        ranDry = ctx.mode == runmode::DRY_RUN;
         std::atomic<bool> cancelLocal(false);
         ctx.cancel = cancelFlag_.get() ? cancelFlag_.get() : &cancelLocal;
         long long lastDone = -1, lastTotal = -1;
@@ -80,7 +82,7 @@ void JobRunner::run(const std::wstring& scriptName,
     }
 
     running_.store(false);
-    auto* done = new PostedDone{scriptName, outcome.ok, outcome.message};
+    auto* done = new PostedDone{scriptName, outcome.ok, outcome.message, ranDry};
     if (!PostMessageW(hwnd_, WM_APP_DONE, 0, reinterpret_cast<LPARAM>(done))) delete done;
 }
 

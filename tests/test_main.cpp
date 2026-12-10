@@ -32,6 +32,7 @@ int main() {
     tests_tvdb();
     tests_logview();
     tests_progress();
+    tests_settings_layout();
 
     std::printf("\n%d checks, %d failures\n", checkCount(), failureCount());
     return failureCount() == 0 ? 0 : 1;

@@ -13,6 +13,7 @@
 #include "core/Database.h"
 #include "core/Reports.h"
 #include "gui/JobRunner.h"
+#include "gui/SettingsLayout.h"   // the Settings form / log pane height split
 #include "gui/Widgets.h"
 
 namespace mo {
@@ -39,7 +40,7 @@ private:
     enum Id {
         ID_SCAN = 1, ID_CLEANUP, ID_DUPES, ID_TV, ID_MOVIES, ID_REVIEW,
         ID_APPLY, ID_OPEN_DATA, ID_REFRESH, ID_SAVE_SETTINGS, ID_TEST_LLM,
-        ID_TEST_TVDB, ID_CANCEL, ID_DRYRUN, ID_REFRESH_ALL, ID_LLMFALLBACK,
+        ID_TEST_TVDB, ID_TEST_TMDB, ID_CANCEL, ID_DRYRUN, ID_REFRESH_ALL, ID_LLMFALLBACK,
         ID_EDIT_DRIVES, ID_EDIT_PLEX_DRIVES, ID_BROWSE_DATA,
         ID_QUARANTINE, ID_PLEX,
         // The staged plan (0.8): release one action, withdraw one, apply all.
@@ -179,6 +180,7 @@ private:
     POINT mouse_{-1, -1};
     std::wstring lastJobMessage_;
     std::wstring lastJobScript_;
+    bool lastJobDryRun_ = false;   // the mode that last run actually used
 
     PlanTable plans_[TAB_COUNT]; // last plan table per tab (grid source)
 
@@ -199,6 +201,12 @@ private:
         bool failed = false;           // released once and failed
     };
     std::vector<PlanRow> planRows_[TAB_COUNT];
+    // Which job's *report* a plan tab is showing (see showsRunReport). A dry run
+    // writes a report and stages nothing, so the grid keeps the table that run
+    // produced instead of going blank; this says when the report, not a staged
+    // plan, is what is on screen. Cleared once the tab has staged rows of its own.
+    std::wstring reportScript_[TAB_COUNT];
+    bool showsRunReport(int tab) const;
     // Grid row -> index in planRows_[tab], so a click can find its action again.
     std::vector<int> planVisible_[TAB_COUNT];
     // The numbers behind the summary strip, refreshed with buildPlanTable.
@@ -233,6 +241,11 @@ private:
     // drags it, and it is kept in config.json (`log_height`).
     int logHeight_ = Theme::kLogHeight;
     int logHeightMax_ = 400;           // what this window can give the log
+    // On the Settings tab the form comes first, so the pane is drawn shorter than
+    // logHeight_ whenever the form needs the room: this is the most the form leaves
+    // it (0 off that tab), and the drag honours that so the handle cannot quietly
+    // set a height the tab in front of you cannot show.
+    int settingsLogCap_ = 0;
     gp::Rect logGrip_{0, 0, 0, 0};     // the draggable divider, above the log
     bool draggingLog_ = false;
     int dragLogStartY_ = 0;
@@ -272,6 +285,11 @@ private:
         if (field == kFieldDataDir) return 1;
         return field + 2;
     }
+    // The form's labels and edits step down from the top of the content area by
+    // formPitch_, which tightens when the window - or a tall log pane - leaves less
+    // than kFormPitch for them. settingsSplit() works that out; see
+    // gui/SettingsLayout.h.
+    int formPitch_ = kFormPitch;
     HWND edits_[kFieldCount] = {};
     static const wchar_t* const* fieldLabels();
     gp::Rect advOrigin_{0, 0, 0, 0}; // Advanced heading anchor (Settings tab)

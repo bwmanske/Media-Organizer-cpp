@@ -20,6 +20,27 @@ TmdbClient::TmdbClient(const Config& cfg)
     }
 }
 
+bool TmdbClient::ping(std::wstring* detail) {
+    if (!ok_) {
+        if (detail) *detail = lastError_;
+        return false;
+    }
+    // The genre list is the cheapest call the API has that needs the key, and the
+    // client already caches it, so a passing test warms the run that follows.
+    const bool ok = fetchGenres(false);
+    if (detail) {
+        if (ok)
+            *detail = L"TMDB answered: " + std::to_wstring(movieGenres_.size()) +
+                      L" movie genre(s)";
+        else if (lastError_.empty())
+            // A 200 with an unreadable body: say so rather than nothing at all.
+            *detail = L"TMDB answered, but the genre list came back empty.";
+        else
+            *detail = lastError_;
+    }
+    return ok;
+}
+
 TmdbMovieInfo TmdbClient::searchMovie(const std::wstring& title, std::optional<int> year) {
     const auto key = std::make_pair(title, year.value_or(0));
     auto cached = cache_.find(key);

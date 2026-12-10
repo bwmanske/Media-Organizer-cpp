@@ -163,7 +163,13 @@ drag it to give the log more or less room, and **double-click it** to go back to
 the default height. The grid takes whatever is left. The newest line sits at the
 bottom of the pane; rolling the wheel over the log looks back through older lines
 and stops at the oldest one that fits, so the bottom of the pane is never blank,
-and a new line brings it back to the bottom.
+and a new line brings it back to the bottom. On the **Settings** tab the form comes
+first: its rows are drawn on the window itself, so there the pane shows only as much of
+its height as is left under the last settings row - and if that is not enough room for
+fifteen rows, the rows pack closer together rather than disappearing under the log. The
+height you set is not rewritten: the tabs that have room show all of it, and on Settings
+the divider stops at the room the form leaves instead of setting a height that tab
+cannot show.
 
 **The progress bar says what it is counting.** While a job runs, the bar prints
 its own state in the middle - `10.20%  -  311 of 3048 complete` - with the phase
@@ -193,6 +199,13 @@ folder from the shell tree, **Move Up / Move Down** set scan order,
 **Remove Entry** deletes the selected line. Duplicates are ignored.
 **OK** rewrites the field (folders joined with `;`), **Cancel** discards;
 press **Save Settings** afterwards to persist.
+
+**Test LLM**, **Test TVDB** and **Test TMDB** sit beside **Save Settings**. Each one
+runs as a job - **Cancel** works on it and the other job buttons are disabled while it
+runs - and the answer appears in the status line and the log: the TVDB test attempts the
+login, the TMDB test asks the API for its genre list, because a key being filled in is
+not the same as a key that works (`TMDB answered: 19 movie genre(s)`), and a failure
+quotes what the service said instead of just saying "failed".
 
 The **Data folder (database, logs)** field below the drive lists has a `...`
 button instead of a pencil: it opens the same shell folder-tree picker, starting
@@ -552,6 +565,13 @@ change: what kind, the file it acts on, where it would go, and why. Above the
 grid a summary line counts what is waiting and how much data it is, a chip shows
 each kind of change, and a bar shows how many bytes would land in each
 destination folder.
+
+**A dry run stages no plan.** It changes nothing, so there is nothing to release: what
+the tab shows after one is that run's **report** - the same rows as the CSV and JSON in
+`data\reports` - with the band above the grid saying the run reported those changes and
+staged nothing, and telling you the switch to turn off to get them here as rows you can
+withdraw and release one at a time. Plans an apply run already staged are untouched by
+the switch: they stay listed, and **Dry run** is what disables the release buttons.
 
 A plan of four thousand rows is only reviewable if you can move through it, so the
 grid sorts on a click of its header: **file** walks the plan in path order, **to**

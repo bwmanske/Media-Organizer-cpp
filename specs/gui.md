@@ -41,6 +41,14 @@ GDI+; any toolkit (Qt, wxWidgets, SwiftUI, web) can satisfy them.
     waiting bytes split by destination root - the configured TV / Movies /
     Quarantine root the change lands in, so the size moving into each destination
     is visible at a glance.
+  - A **dry run stages no plan** - it reports what it would do and changes nothing -
+    so on those tabs the grid then keeps the **report the run produced** (its own
+    columns, the same rows as the CSV/JSON in `data\reports`) instead of going blank,
+    and the band says which of the two is on screen: *"Report from a dry run: this is
+    what the job would have done, and nothing is staged to release."*, followed by the
+    job's own outcome, the number of rows listed below, and the switch that turns them
+    into rows that can be released. The mode the finished job ran in travels with its
+    result, so the wording describes that run and not wherever **Dry run** sits now.
   - *Toolbar*: the action buttons for the active tab plus a **Cancel**
     button that is only enabled during a job. All job buttons are
     disabled while a job runs. The review tabs add **Release Selected**
@@ -66,6 +74,12 @@ GDI+; any toolkit (Qt, wxWidgets, SwiftUI, web) can satisfy them.
     (vertical resize cursor, highlighted while grabbed): dragging it sets the log
     pane's height, clamped between a minimum and what the window can spare, and
     double-clicking it restores the default. The height is kept in `config.json`.
+    On the **Settings** tab the form comes first: the pane draws only as much of that
+    height as is left under the last settings row, and the rows pack together - never
+    tighter than what an edit box needs - before the pane's own minimum is reached. The
+    height the user set is not rewritten: the tabs that have room draw all of it. On
+    that tab the divider stops at the room the form leaves, so the handle never sets a
+    height the tab in front of it cannot show.
     Scrolling the log with the wheel looks back through older lines and stops at the
     oldest one that can be shown, so the bottom of the panel is never blank; a new
     line jumps it back to the bottom.
@@ -79,6 +93,11 @@ GDI+; any toolkit (Qt, wxWidgets, SwiftUI, web) can satisfy them.
   logs are opened at startup). The four key fields (LLM, TVDB key, TVDB PIN, TMDB)
   are written only to `config_local.json` - never to `config.json` - and are
   filled from whatever the environment or that file already provides.
+- Settings tab, toolbar: **Test LLM**, **Test TVDB** and **Test TMDB** beside **Save
+  Settings**. Each runs as a job, so it cannot freeze the window and Cancel applies to
+  it, and each reports what the service answered rather than whether a key is merely
+  filled in: TVDB attempts its login, TMDB asks for the genre list it caches anyway
+  (`TMDB answered: 19 movie genre(s)`).
 - Settings tab, **Advanced** block: every behaviour switch is a checkbox
   there, grouped in up to three captioned columns - *Matching & general* (split
   titles, folder series, raw title first, duplicates key, season

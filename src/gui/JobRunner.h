@@ -27,6 +27,10 @@ struct PostedDone {
     std::wstring jobName;
     bool ok;
     std::wstring message;
+    // The mode the job actually ran in. The window cannot know it later: the
+    // "Dry run" switch may have been flipped while the job was running, and the
+    // plan summary has to say what that run did, not what the switch says now.
+    bool dryRun = false;
 };
 // A progress tick, straight from JobProgress: the counts as well as the fraction,
 // because the bar prints "x of y complete" rather than a bare percentage.
