@@ -603,6 +603,17 @@ Because the widths are re-read each pass, a narrow window only borrows them: wid
 the window and the 548 px column is back, and nothing written to `config.json`
 changes on a resize.
 
+`LogView` measures its rows from the **bottom** edge: `y` starts at `rc.Y +
+rc.Height` and each line is drawn in the band above it, so the newest entry sits
+flush against the bottom of the panel and exactly `visibleLines()` (`rc.Height /
+kLineHeight`) lines fit below the top border. Starting that loop one line-height
+higher - which is what it did - left a blank line under the newest entry and pushed
+the oldest one over the top of the panel, across the divider and into the grid. The
+same `visibleLines()` bounds the wheel scroll (`scrollBack <= lines.size() -
+visibleLines()`), so scrolling back can never empty the bottom of the panel, and a
+positive notch looks back through older lines, matching the grid's wheel above it
+(which is why the grid call passes `-notches` and the log call passes `notches`).
+
 The process is not DPI-aware (no manifest), so all coordinates are in
 96-dpi space; consequently fonts use `UnitPixel`, not `UnitPoint`, or
 text would scale by the real display DPI and overflow the layout.

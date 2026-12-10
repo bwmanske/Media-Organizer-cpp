@@ -160,7 +160,10 @@ another entry in them.
 **The log pane has a divider you can drag.** The line between the grid and the
 activity log is a handle - the cursor turns into the vertical resize arrow on it,
 drag it to give the log more or less room, and **double-click it** to go back to
-the default height. The grid takes whatever is left.
+the default height. The grid takes whatever is left. The newest line sits at the
+bottom of the pane; rolling the wheel over the log looks back through older lines
+and stops at the oldest one that fits, so the bottom of the pane is never blank,
+and a new line brings it back to the bottom.
 
 What you set up is kept. The sort and the column widths of every tab, and the
 height of the log, are written to `config.json` (`grid_views` and `log_height`) as

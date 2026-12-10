@@ -380,11 +380,22 @@ void LogView::draw(gp::Graphics& g, const gp::Font& mono) const {
     gp::Pen top(Theme::kGridline);
     g.DrawLine(&top, rc.X, rc.Y, rc.X + rc.Width, rc.Y);
 
-    const int lh = Theme::kRowHeight - 4;
-    const int visible = std::max(1, rc.Height / lh);
-    const int end = std::max(0, (int)lines.size() - scrollBack);
-    const int start = std::max(0, end - visible);
-    int y = rc.Y + rc.Height - lh;
+    const int lh = kLineHeight;
+    const int start = windowStart();
+    const int end = windowEnd();
+    // Newest at the bottom, measuring up from the panel's lower edge: `y` is the
+    // *bottom* of the line about to be drawn, so the newest line sits flush with
+    // that edge - nothing is wasted on a blank line under it - and never more than
+    // `visibleLines()` lines are drawn between the top border and that edge. The
+    // row loop used to start a line-height above the edge, which both left the
+    // bottom row empty and let the oldest line climb over the top of the panel and
+    // paint across the divider into the grid.
+    int y = rowBottom();
+    // Clip as well as count: the row math above is what keeps the text inside the
+    // pane, and the clip is what keeps a mistake in that math from writing over the
+    // grid instead.
+    gp::GraphicsState state = g.Save();
+    g.SetClip(rc);
     for (int i = end - 1; i >= start; --i, y -= lh) {
         gp::Color c = Theme::kText;
         if (lines[i].level == 2) c = Theme::kWarn;
@@ -393,6 +404,7 @@ void LogView::draw(gp::Graphics& g, const gp::Font& mono) const {
         const gp::Rect lr(rc.X + 6, y - lh, rc.Width - 12, lh);
         drawText(g, lr, fitText(g, lines[i].text, mono, (float)rc.Width - 12), mono, c);
     }
+    g.Restore(state);
 }
 
 // -------------------------------------------------------------- progress bar

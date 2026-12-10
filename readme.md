@@ -112,7 +112,7 @@ scratch run. None of it is in git.
 - `docs/tests.md` — test suite
 - `docs/engineEvaluation.md` - measured behaviour on a real library (9,601
   unorganized files plus a 57,987-file curated Plex library, dry runs)
-- `docs/history.md` - version history (current: **0.10.0**)
+- `docs/history.md` - version history (current: **0.10.1**)
 - `specs/` — platform-independent specifications (porting target)
 
 ## Repository layout

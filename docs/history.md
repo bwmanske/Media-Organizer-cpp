@@ -1,5 +1,50 @@
 # Version History
 
+## 0.10.1 - 2026-12-09 (the log keeps to its own half of the window)
+
+A reported bug from the running app: clicking a column header six times filled the
+log, and the oldest line was written **above the log panel** - across the divider and
+over the bottom of the grid - while a blank line sat unused at the panel's bottom
+edge.
+
+- **`LogView::draw` drew one row too high.** It started from `y = rc.Y + rc.Height
+  - lh` and drew each line at `y - lh`, so every line sat a row higher than the slot
+  it was measured against: the newest line left an empty band under it, and it drew
+  `rc.Height / lineHeight` rows - one more than the space that was actually left -
+  so the oldest line climbed over the panel's top border and painted across the
+  divider and the bottom of the grid. `y` is now the **bottom** of the row being
+  drawn and starts at `rc.Y + rc.Height`: the newest line is flush with the lower
+  edge, exactly `visibleLines()` rows fit under the top border, and a log with fewer
+  lines than that leaves its blank space at the **top**, which is where a log is
+  read from.
+- **The wheel scroll could empty the bottom of the pane.** The clamp on
+  `scrollBack` was `lines.size() - 1`, so scrolling back moved the text up until the
+  last rows of the panel were blank. It is now `lines.size() - visibleLines()`: the
+  bottom row on screen is always a line of text.
+- **The wheel was reversed over the log.** Wheel-up *decremented* the scroll-back
+  counter, which was already at zero - nothing happened - and wheel-down scrolled
+  into the past. Up now looks back through older lines, matching the grid above it.
+- `visibleLines()` and the row height (`kLineHeight`) moved into `LogView`, where the
+  draw pass and the scroll clamp share them; they had each worked out the row count
+  their own way, which is how they drifted apart.
+- **Verified in the running app** (pixel checks on screenshots): with the panel 129
+  px tall and a header clicked six times, seven lines now occupy the panel exactly -
+  first row from its top border, last row flush at its lower edge, and nothing above
+  the divider - and the same holds at the 60 px floor (three rows in 713..754 of a
+  panel spanning 701..760), with the tall 555 px panel keeping its blank space at the
+  top, and on the Settings tab, where the grid is hidden. Rolling up over the log
+  brings the startup lines back, rolling past them stops without blanking the bottom,
+  and rolling down returns to the newest line; the grid's own wheel is unchanged.
+- **Tests: 1,206 -> 3,674 checks, 0 failures.** The pane's drawing cannot be tested,
+  but the arithmetic behind it can, so the row window moved out of the draw loop and
+  into `LogView::windowStart` / `windowEnd` / `rowBottom`, which `draw` uses and
+  `tests/test_logview.cpp` checks: rows per pane height, which lines are on screen,
+  where the newest one sits, how far the wheel may go, and a sweep across every pane
+  height, line count and scroll position asserting that the rows never cross the
+  panel's top border and always reach its bottom edge. `LogView::draw` also clips to
+  the panel, so if that math is ever wrong again the text is cut off inside the pane
+  instead of painted over the grid.
+
 ## 0.10.0 - 2026-12-09 (the window keeps its shape: totals stay put, layouts come back, the log resizes)
 
 0.9 put the grid under the mouse. This release fixes what that left awkward: a

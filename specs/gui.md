@@ -50,12 +50,16 @@ GDI+; any toolkit (Qt, wxWidgets, SwiftUI, web) can satisfy them.
     only the plan), and **Show excluded** next to **Dry run** controls whether
     withdrawn rows are listed.
   - *Persistent bottom bar*: scrollable log view (level-colored, newest
-    at bottom, word-wrapped) and a progress bar (indeterminate when the
+    at the bottom edge of the panel, one line per entry, clipped to the panel's
+    width) and a progress bar (indeterminate when the
     job gives no percentage) plus a status line (counts, current mode,
     current tab). The divider between the grid and the log is a drag handle
     (vertical resize cursor, highlighted while grabbed): dragging it sets the log
     pane's height, clamped between a minimum and what the window can spare, and
     double-clicking it restores the default. The height is kept in `config.json`.
+    Scrolling the log with the wheel looks back through older lines and stops at the
+    oldest one that can be shown, so the bottom of the panel is never blank; a new
+    line jumps it back to the bottom.
 - A global **Dry run** checkbox in the toolbar area, persisted to
   `config.json` immediately on change.
 - Settings tab: form for the non-secret config keys (paths, flags,

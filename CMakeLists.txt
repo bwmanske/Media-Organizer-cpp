@@ -5,7 +5,7 @@
 # -----------------------------------------------------------------------------
 cmake_minimum_required(VERSION 3.21)
 project(MediaOrganizer
-        VERSION 0.10.0
+        VERSION 0.10.1
         DESCRIPTION "Windows media library organizer (Win32 + GDI+ GUI)"
         LANGUAGES C CXX)
 
@@ -102,7 +102,9 @@ target_include_directories(MediaOrganizer PRIVATE src)
 endif()
 
 # -----------------------------------------------------------------------------
-# Tests (CTest). Headless; exercises the core logic only.
+# Tests (CTest). Headless; exercises the core logic, plus the layout arithmetic
+# the custom widgets depend on (test_logview.cpp checks what the activity log
+# draws without drawing any of it).
 # -----------------------------------------------------------------------------
 enable_testing()
 add_executable(mo_tests
@@ -122,6 +124,7 @@ tests/test_plex.cpp
     tests/test_quarantine.cpp
     tests/test_plan.cpp
     tests/test_tvdb.cpp
+    tests/test_logview.cpp
 )
 target_link_libraries(mo_tests PRIVATE mo_core)
 target_include_directories(mo_tests PRIVATE src)

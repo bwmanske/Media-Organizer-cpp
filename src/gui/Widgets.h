@@ -139,13 +139,32 @@ struct LogView {
     int scrollBack = 0; // 0 = pinned to bottom
     gp::Rect rc{0, 0, 0, 0};
 
+    // One row of log text is this tall; both the draw pass and the scroll clamp
+    // need it, and they have to agree or a scroll can leave blank lines at the
+    // bottom of the panel.
+    static constexpr int kLineHeight = Theme::kRowHeight - 4;
+    int visibleLines() const {
+        return std::max(1, rc.Height / kLineHeight);
+    }
+    // Which lines are on screen, and where the newest one sits: [windowStart,
+    // windowEnd) drawn upward from rowBottom(). Exposed because the row count that
+    // the draw pass fits into the panel is the same count that has to bound the
+    // wheel scroll - the bug this guards is the two of them disagreeing, which let
+    // the text spill over the top of the panel and left a blank row at its bottom.
+    int windowEnd() const { return std::max(0, (int)lines.size() - scrollBack); }
+    int windowStart() const { return std::max(0, windowEnd() - visibleLines()); }
+    int rowBottom() const { return rc.Y + rc.Height; }
     void append(int level, const std::wstring& text) {
         lines.push_back(Line{level, text});
         if (lines.size() > 3000) lines.erase(lines.begin(), lines.begin() + 500);
         scrollBack = 0;
     }
     void scrollDelta(int notches) {
-        scrollBack = std::clamp(scrollBack - notches * 3, 0, (int)lines.size() - 1);
+        // Wheel up (a positive notch) looks further back through the log, and the
+        // oldest line that can be shown is the limit: scrolling past it would move
+        // the text up and leave the bottom of the panel empty.
+        const int maxBack = std::max(0, (int)lines.size() - visibleLines());
+        scrollBack = std::clamp(scrollBack + notches * 3, 0, maxBack);
     }
     void draw(gp::Graphics& g, const gp::Font& mono) const;
 };

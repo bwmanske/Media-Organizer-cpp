@@ -30,6 +30,7 @@ int main() {
     tests_quarantine();
     tests_plan();
     tests_tvdb();
+    tests_logview();
 
     std::printf("\n%d checks, %d failures\n", checkCount(), failureCount());
     return failureCount() == 0 ? 0 : 1;
