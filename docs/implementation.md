@@ -48,7 +48,7 @@ front ends share behavior exactly.
 | `common` | UTF-8 ↔ UTF-16 conversion, exe directory, timestamp stamps, natural (numeric-aware) text compare for the grid's column sort |
 | `Config` | `config.json` + `config_local.json` load/save; env-var secrets; the home folder (default, override, first-run copy) and every derived path |
 | `Database` | SQLite wrapper, schema, upserts, caches, actions log |
-| `Ffprobe` | `ffprobe -print_format json` subprocess + stream parsing; stdout is drained on a helper thread while the process is awaited, because a multi-stream probe JSON (30-100 KB) overflows the default pipe buffer and would otherwise deadlock until the timeout. The probe is bounded by `advanced.probe_timeout_seconds` (Settings > Advanced), and giving up on it is allowed to *finish*: the process is killed, the reader's pending read is cancelled, and the reader owns its own handle and string so the job thread never waits on a file that cannot be read |
+| `Ffprobe` | `ffprobe -print_format json` subprocess + stream parsing; stdout is drained on a helper thread while the process is awaited, because a multi-stream probe JSON (30-100 KB) overflows the default pipe buffer and would otherwise deadlock until the timeout. The probe is bounded by an allowance worked out from the file itself: `probeBudgetSeconds` divides the size taken from the directory listing by `advanced.probe_local_mb_per_second` or `probe_share_mb_per_second` - chosen by `pathOnShare`, which calls a UNC path, a `\\?\UNC\` path or a volume Windows reports as `DRIVE_REMOTE` (a mapped network drive) a share - adds `probe_margin_percent` and `probe_spinup_seconds`, floors at `probe_timeout_seconds` and caps at one day, all five in Settings > Advanced. Giving up on that allowance is allowed to *finish*: the process is killed, the reader's pending read is cancelled, and the reader owns its own handle and string so the job thread never waits on a file that cannot be read. The failure text quotes its own arithmetic (`ffprobe timed out after 93s (1470.3 MB read at 30 MB/s on a share, +25%)`) so a log line can be checked against the file it came from. Call sites pass the `Config` (`ffprobeInspect(path, cfg)`); `ffprobeInspectSeconds` stays for tests |
 | `Hashing` | SHA-256 over files (hand-written, no OpenSSL) |
 | `Http` | minimal WinHTTP GET/POST with header/auth support |
 | `TvdbClient` / `TmdbClient` | TVDB v4 login/series/episode, TMDB search; both cache responses in SQLite |
@@ -539,20 +539,29 @@ second area to the right of the path/key fields, and drops below them when
 the client is narrower than 820 px or the fields would be squeezed under
 220 px. Inside that area `advColumn(id)` splits the switches into two
 captioned columns - *TV series names* and *Quarantine rules* - each with
-its numeric fields underneath (the left column takes `match_folder_levels`,
-the right one `quarantine_max_share_percent`, `language_silent_year_before`
-and `probe_timeout_seconds`; the two Plex target heights go in the Plex
-column when that block splits); when the window is too narrow for both
-columns the block
-collapses back to one stacked column. Width comes from `advLabelWidth()`,
+its numeric fields underneath, stacked by `numericFields()` and
+`numericColumn(i, columns)`: the left column carries `match_folder_levels`
+with the five numbers the probe allowance is built from
+(`probe_timeout_seconds`, `probe_local_mb_per_second`,
+`probe_share_mb_per_second`, `probe_margin_percent`,
+`probe_spinup_seconds`), the next carries `quarantine_max_share_percent`
+and `language_silent_year_before`, and the two Plex target heights go in a
+third column when there is one and in the right column when there are two;
+at one column all ten stack in id order. `advColumnsFor` adds a column only
+when it really fits beside a still-usable form column, so the block
+collapses back to one stacked column when the window is too narrow. Width comes from `advLabelWidth()`,
 which measures the checkbox labels with the same 12 px Segoe UI the
 widgets draw with - a fixed 8 px-per-character estimate clipped
 `Split 'Show - Episode' titles` at the minimum window size. Because the
-form now has 14 field rows plus a 7-row Advanced column,
-`WM_GETMINMAXINFO` keeps the window at 1000x740: at that size the two
-Advanced columns do not both fit (so the block is one column) but nothing
-is clipped, and at the 1200x780 default both columns sit beside the
-fields. The same `advOrigin_`/`advCol2X_`/`advColumns_`/`advFieldY_`
+form has 14 field rows and the Advanced block wants three columns of five
+rows (~1000 px at that pitch),
+`WM_GETMINMAXINFO` keeps the window at 1000x740: that is the width where
+the path fields, all their numbers and the Plex column are still all
+visible, so those are never clipped. The Advanced block does not fit at
+that width - it collapses to one stacked column, and its tail scrolls
+rather than disappearing under the log; at the 1200x780 default the block
+is two columns beside the fields, and at ~1380 px it is three. The same
+`advOrigin_`/`advCol2X_`/`advColumns_`/`advFieldY_`
 anchors are used by the paint pass and the layout pass so they cannot
 drift apart.
 Widgets (`src/gui/Widgets.*`): tab strip, buttons, checkbox,
@@ -624,10 +633,30 @@ two answers on that tab only: `logHeight` is what is left after the form has had
 for `kFormRows` (15) rows at `kFormMinPitch` (28 px, the height of the edit boxes plus
 a gap), and `rowPitch` is what the rows get from the room that is then left, capped at
 `kFormPitch` (32 px). The log gives way first; only a window too short for both starts
-packing the rows, and neither floor is crossed. `logHeight_` itself is never rewritten
+packing the rows, and neither floor is crossed. The Advanced block is measured into
+the same split (`advHeightNeed` over the `AdvancedRows` the block is drawn from), so
+the log also leaves room for the columns of switches, and `advPitchFor` packs those
+rows down to `kAdvMinPitch` (18 px) before anything is given up on. `logHeight_`
+itself is never rewritten
 by the tab: the Settings tab draws less of the log, the tabs that have room draw the
 height the user set. The split is a free function over plain integers so
 `tests/test_settings_layout.cpp` can sweep it.
+
+What still hangs below the band scrolls, and it is the **content** that moves, not the
+widgets: `settingsScrollMax(viewH, contentH)` says how far the block may go and
+`clampSettingsScroll` keeps it there, `setSettingsScroll` stores that as
+`settingsOffView_` (negative, added to the y of every Advanced widget in the layout
+pass, to the same offset in the paint pass, and inside `advHitTest` so a click can
+only reach what is on screen), and hides the numeric edits whose row left the band -
+the checkboxes under them only move, but the band decides whether they can be
+clicked. `onPaint` clips the block to the band, so it can never be drawn over the tab
+strip or the log. Input: `onWheel` scrolls the tab while the cursor is inside the
+band (the log keeps its own wheel behaviour, and so do the grid tabs), a click on the
+bare track pages by a screenful, and `settingsThumb` - a 10 px track with a thumb that
+never shrinks below 28 px, reserved out of the content width by `kAdvScrollBar`, drawn
+only when there is something to scroll - drags through `onLButtonDown`/`onMouseMove`/
+`onLButtonUp`, with the hit box grown to the cursor so the thumb can be grabbed at the
+bottom of its travel. Entering the tab resets the scroll to the top.
 
 Widths that were saved in a wider window are re-fitted rather than trusted:
 `layoutWidgets` re-reads every column's width from `columnWidth()` (the width the

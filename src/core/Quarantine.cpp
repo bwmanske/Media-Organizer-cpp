@@ -489,7 +489,7 @@ JobOutcome jobQuarantine(JobContext& ctx) {
             continue;
         }
         if (c.verify) {
-            const ProbeResult probe = ffprobeInspect(c.filePath, cfg.probeTimeoutSeconds);
+            const ProbeResult probe = ffprobeInspect(c.filePath, cfg);
             const ProbeVerdict verdict = classifyProbeFailure(probe);
             if (verdict == ProbeVerdict::ToolUnavailable) {
                 const std::wstring msg = L"ffprobe could not run (" + probe.error +
@@ -498,15 +498,15 @@ JobOutcome jobQuarantine(JobContext& ctx) {
                 return { false, msg };
             }
             if (verdict == ProbeVerdict::Unverified) {
-                // The file could not be read inside the timeout. Nothing has been
-                // learned about it, so it is not moved and the run goes on: one
-                // unreadable file used to take the whole quarantine down with it,
-                // at the same candidate every time, because candidates are sorted
-                // by path. Naming the path is the point - without it the only clue
-                // was how far the progress bar had got.
+                // The probe did not finish inside the allowance this file's size
+                // and source imply. Nothing has been learned about it, so it is not
+                // moved and the run goes on: one unreadable file used to take the
+                // whole quarantine down with it, at the same candidate every time,
+                // because candidates are sorted by path. Naming the path is the
+                // point - without it the only clue was how far the progress bar had
+                // got - and probe.error carries the allowance and how it was built.
                 ++unverified;
-                log.warning(L"[QUARANTINE] not verified in " +
-                            std::to_wstring(cfg.probeTimeoutSeconds) + L"s, left alone: " +
+                log.warning(L"[QUARANTINE] could not be read, left alone: " +
                             c.filePath + L" (" + probe.error + L")");
                 continue;
             }
@@ -545,13 +545,14 @@ JobOutcome jobQuarantine(JobContext& ctx) {
     // The files that could not be read are said out loud, in the summary as well as
     // the log: they are left exactly where they are, which is otherwise invisible.
     const std::wstring unverifiedNote = unverified
-        ? L" " + std::to_wstring(unverified) + L" file(s) could not be read within " +
-          std::to_wstring(cfg.probeTimeoutSeconds) + L"s and were left alone."
+        ? L" " + std::to_wstring(unverified) +
+          L" file(s) could not be read inside the time their size and source allow,"
+          L" and were left alone."
         : std::wstring();
 
     if (ctx.plan.rows.empty()) {
         ctx.stats.emplace_back(L"verified usable, kept", rescued);
-        ctx.stats.emplace_back(L"not verified in time, left alone",
+        ctx.stats.emplace_back(L"could not be read, left alone",
                                static_cast<long long>(unverified));
         ctx.summary = L"Quarantine: " + std::to_wstring(rescued) +
                       L" row(s) probed fine on the second try, nothing to move." +
@@ -586,7 +587,7 @@ JobOutcome jobQuarantine(JobContext& ctx) {
     ctx.stats.emplace_back(L"candidates", static_cast<long long>(candidates.size()));
     ctx.stats.emplace_back(L"probed usable, kept", rescued);
     ctx.stats.emplace_back(L"missing, skipped", missing);
-    ctx.stats.emplace_back(L"not verified in time, left alone", static_cast<long long>(unverified));
+    ctx.stats.emplace_back(L"could not be read, left alone", static_cast<long long>(unverified));
     ctx.stats.emplace_back(L"to quarantine", static_cast<long long>(targets.size()));
 
     if (ctx.mode != runmode::APPLY) {

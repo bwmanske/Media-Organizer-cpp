@@ -179,13 +179,22 @@ static void t_advanced_section() {
         CHECK(!def.quarantineUnrecognized);
         CHECK(def.verifyProbeBeforeQuarantine);
         CHECK(def.quarantineMaxSharePercent == 25);
+        // The probe allowance: a floor of three minutes, a local disk measured at
+        // 60 MB/s, a share at 30 MB/s whatever the wire speed, a quarter for a slow
+        // moment, half a minute for a spindle to come up.
         CHECK(def.probeTimeoutSeconds == 180);
+        CHECK(def.probeLocalMBPerSecond == 60);
+        CHECK(def.probeShareMBPerSecond == 30);
+        CHECK(def.probeMarginPercent == 25);
+        CHECK(def.probeSpinUpSeconds == 30);
 
         std::ofstream(tmp / "config.json", std::ios::binary)
             << R"({ "advanced": { "quarantine_unusable": false,)"
                R"( "quarantine_unrecognized": true, "quarantine_unparseable_names": false,)"
                R"( "quarantine_low_confidence": false, "verify_probe": false,)"
-               R"( "quarantine_max_share_percent": 150, "probe_timeout_seconds": 45 } })";
+               R"( "quarantine_max_share_percent": 150, "probe_timeout_seconds": 45,)"
+               R"( "probe_local_mb_per_second": 110, "probe_share_mb_per_second": 12,)"
+               R"( "probe_margin_percent": 40, "probe_spinup_seconds": 90 } })";
         const Config on = ConfigManager(tmp.wstring()).load();
         CHECK(!on.quarantineUnusable);
         CHECK(on.quarantineUnrecognized);
@@ -194,19 +203,37 @@ static void t_advanced_section() {
         CHECK(!on.verifyProbeBeforeQuarantine);
         CHECK(on.quarantineMaxSharePercent == 100);
         CHECK(on.probeTimeoutSeconds == 45);
+        CHECK(on.probeLocalMBPerSecond == 110);
+        CHECK(on.probeShareMBPerSecond == 12);
+        CHECK(on.probeMarginPercent == 40);
+        CHECK(on.probeSpinUpSeconds == 90);
 
         std::ofstream(tmp / "config.json", std::ios::binary)
             << R"({ "advanced": { "quarantine_max_share_percent": -5 } })";
         CHECK(ConfigManager(tmp.wstring()).load().quarantineMaxSharePercent == 0);
 
-        // The probe timeout has a floor: with no time allowed, every file on a slow
-        // share would come back unreadable.
+        // The probe floor has a lower bound: with no time allowed, every file on a
+        // slow share would come back unreadable. Its upper bound is a day, past
+        // which a probe is stuck rather than slow.
         std::ofstream(tmp / "config.json", std::ios::binary)
             << R"({ "advanced": { "probe_timeout_seconds": 0 } })";
         CHECK(ConfigManager(tmp.wstring()).load().probeTimeoutSeconds == 5);
         std::ofstream(tmp / "config.json", std::ios::binary)
             << R"({ "advanced": { "probe_timeout_seconds": 999999 } })";
-        CHECK(ConfigManager(tmp.wstring()).load().probeTimeoutSeconds == 3600);
+        CHECK(ConfigManager(tmp.wstring()).load().probeTimeoutSeconds == 86400);
+        // A read rate of zero would mean "read it forever"; a negative margin
+        // would make the allowance shorter than the plain read time.
+        std::ofstream(tmp / "config.json", std::ios::binary)
+            << R"({ "advanced": { "probe_local_mb_per_second": 0,)"
+               R"( "probe_share_mb_per_second": -1, "probe_margin_percent": -20,)"
+               R"( "probe_spinup_seconds": -30 } })";
+        {
+            const Config bad = ConfigManager(tmp.wstring()).load();
+            CHECK(bad.probeLocalMBPerSecond == 1);
+            CHECK(bad.probeShareMBPerSecond == 1);
+            CHECK(bad.probeMarginPercent == 0);
+            CHECK(bad.probeSpinUpSeconds == 0);
+        }
 
         // And they survive a save/load round trip.
         Config cfg;
@@ -214,12 +241,20 @@ static void t_advanced_section() {
         cfg.quarantineUnparseable = false;
         cfg.quarantineMaxSharePercent = 10;
         cfg.probeTimeoutSeconds = 30;
+        cfg.probeLocalMBPerSecond = 45;
+        cfg.probeShareMBPerSecond = 22;
+        cfg.probeMarginPercent = 60;
+        cfg.probeSpinUpSeconds = 45;
         CHECK(ConfigManager(tmp.wstring()).save(cfg));
         const Config back = ConfigManager(tmp.wstring()).load();
         CHECK(back.quarantineUnrecognized);
         CHECK(!back.quarantineUnparseable);
         CHECK(back.quarantineMaxSharePercent == 10);
         CHECK(back.probeTimeoutSeconds == 30);
+        CHECK(back.probeLocalMBPerSecond == 45);
+        CHECK(back.probeShareMBPerSecond == 22);
+        CHECK(back.probeMarginPercent == 60);
+        CHECK(back.probeSpinUpSeconds == 45);
     }
     {
         // The language rule: off by default, every sub-switch on by default.

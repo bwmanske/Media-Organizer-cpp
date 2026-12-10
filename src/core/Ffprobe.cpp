@@ -4,8 +4,10 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <iomanip>
 #include <memory>
 #include <set>
+#include <sstream>
 
 namespace mo {
 
@@ -280,7 +282,86 @@ DWORD WINAPI readPipeThread(LPVOID param) {
 
 } // namespace
 
-ProbeResult ffprobeInspect(const std::wstring& path, int timeoutSeconds) {
+ProbeLimits probeLimitsFrom(const Config& cfg) {
+    ProbeLimits lim;
+    lim.minSeconds = cfg.probeTimeoutSeconds;
+    lim.localMBPerSecond = cfg.probeLocalMBPerSecond;
+    lim.shareMBPerSecond = cfg.probeShareMBPerSecond;
+    lim.marginPercent = cfg.probeMarginPercent;
+    lim.spinUpSeconds = cfg.probeSpinUpSeconds;
+    return lim;
+}
+
+int probeBudgetSeconds(long long sizeBytes, bool onShare, const ProbeLimits& limits) {
+    // A zero or negative rate would mean "read it forever", and a probe with no
+    // time in it reports every file on a slow share as unreadable.
+    const int minSeconds = std::max(1, limits.minSeconds);
+    if (sizeBytes <= 0) return minSeconds; // no listing: the floor is all there is
+
+    const int mbPerSecond =
+        std::max(1, onShare ? limits.shareMBPerSecond : limits.localMBPerSecond);
+    const long long bytesPerSecond =
+        static_cast<long long>(mbPerSecond) * (1024LL * 1024LL);
+    const long long wholeSeconds =
+        (sizeBytes + bytesPerSecond - 1) / bytesPerSecond;      // round up
+    const long long withMargin =
+        (wholeSeconds * (100LL + std::max(0, limits.marginPercent)) + 99) / 100;
+    long long total = withMargin + std::max(0, limits.spinUpSeconds);
+    if (total < minSeconds) total = minSeconds;
+    if (total > kProbeBudgetMaxSeconds) total = kProbeBudgetMaxSeconds;
+    return static_cast<int>(total);
+}
+
+bool pathOnShare(const std::wstring& path) {
+    std::wstring p = path;
+    // The long-path prefixes: \\?\UNC\server\share is a share, \\?\C:\ and
+    // \\?\Volume{...}\ are not.
+    if (startsWith(p, L"\\\\?\\UNC\\")) return true;
+    if (startsWith(p, L"\\\\?\\")) p = p.substr(4);
+    if (p.size() >= 2 && p[0] == L'\\' && p[1] == L'\\') return true;
+    if (p.size() >= 2 && p[1] == L':') {
+        const std::wstring root = p.substr(0, 2) + L"\\";
+        return GetDriveTypeW(root.c_str()) == DRIVE_REMOTE;
+    }
+    return false;
+}
+
+long long probeFileSize(const std::wstring& path) {
+    const std::optional<long long> size = fileSizeOf(path);
+    return size ? *size : -1;
+}
+
+namespace {
+
+// "52.4 GB" / "1400 MB": the size in the units a file listing is read in.
+std::wstring describeSize(long long bytes) {
+    if (bytes < 0) return L"size unknown";
+    auto digits = [](double v) {
+        std::wostringstream os;
+        os << std::fixed << std::setprecision(1) << v;
+        std::wstring s = os.str();
+        if (s.size() > 2 && s.size() < 6 && s.find(L'.') != std::wstring::npos &&
+            s.back() == L'0')
+            s.erase(s.end() - 2);   // "4.0 GB" -> "4 GB"
+        return s;
+    };
+    const double gigabytes = static_cast<double>(bytes) / (1024.0 * 1024.0 * 1024.0);
+    if (gigabytes >= 10.0) return digits(gigabytes) + L" GB";
+    return digits(static_cast<double>(bytes) / (1024.0 * 1024.0)) + L" MB";
+}
+
+// The timeout message says what the allowance was and how it was arrived at, so
+// a "could not be read" line in the log can be checked against the file.
+std::wstring describeBudget(long long sizeBytes, bool onShare, int mbPerSecond,
+                            int marginPercent, int seconds) {
+    return L"ffprobe timed out after " + std::to_wstring(seconds) + L"s (" +
+           describeSize(sizeBytes) + L" read at " + std::to_wstring(mbPerSecond) +
+           L" MB/s on " + (onShare ? L"a share" : L"a local disk") +
+           L", +" + std::to_wstring(marginPercent) + L"%)";
+}
+
+ProbeResult runProbe(const std::wstring& path, int timeoutSeconds,
+                     const std::wstring& budgetNote) {
     ProbeResult bad;
     const std::wstring exe = findOnPath(L"ffprobe");
     if (exe.empty()) {
@@ -367,7 +448,9 @@ ProbeResult ffprobeInspect(const std::wstring& path, int timeoutSeconds) {
         CloseHandle(hReader);
         CloseHandle(pi.hProcess);
         CloseHandle(pi.hThread);
-        bad.error = L"ffprobe timed out after " + std::to_wstring(timeoutSeconds) + L"s";
+        bad.error = budgetNote.empty()
+                        ? L"ffprobe timed out after " + std::to_wstring(timeoutSeconds) + L"s"
+                        : budgetNote;
         return bad;
     }
     // The process has exited, so its end of the pipe is closed and the read
@@ -390,6 +473,28 @@ ProbeResult ffprobeInspect(const std::wstring& path, int timeoutSeconds) {
         return bad;
     }
     return r;
+}
+
+} // namespace
+
+ProbeResult ffprobeInspect(const std::wstring& path, const ProbeLimits& limits) {
+    // The listing, never the contents: this is the call a share that stalls on
+    // the bytes still answers, and the size is what the allowance is built from.
+    const long long size = probeFileSize(path);
+    const bool share = pathOnShare(path);
+    const int mbPerSecond = std::max(
+        1, share ? limits.shareMBPerSecond : limits.localMBPerSecond);
+    const int seconds = probeBudgetSeconds(size, share, limits);
+    return runProbe(path, seconds,
+                    describeBudget(size, share, mbPerSecond, limits.marginPercent, seconds));
+}
+
+ProbeResult ffprobeInspect(const std::wstring& path, const Config& cfg) {
+    return ffprobeInspect(path, probeLimitsFrom(cfg));
+}
+
+ProbeResult ffprobeInspectSeconds(const std::wstring& path, int timeoutSeconds) {
+    return runProbe(path, timeoutSeconds <= 0 ? 1 : timeoutSeconds, std::wstring());
 }
 
 } // namespace mo

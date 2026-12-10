@@ -180,7 +180,29 @@ here lets a job write in dry run.
 | `quarantine_unparseable_names` | `true` | move `NEEDS_REVIEW` rows whose review reason is `Unparseable filename` |
 | `quarantine_low_confidence` | `true` | same for `Low-confidence parse` |
 | `verify_probe` | `true` | re-run ffprobe on every unusable candidate first; move it only if the probe fails again, and repair the inventory row if it now succeeds |
-| `probe_timeout_seconds` | 180 | how long one ffprobe may run (clamped to 5..3600). A probe that runs out of time proves nothing, so that file is left alone and named in the log; it does not stop the run. Applies to every probe: the scan, this re-probe, and the Plex comparison |
+| `probe_timeout_seconds` | 180 | the **floor** on how long one ffprobe may run for a file, whatever its size (clamped to 5..86400). A probe that runs out of time proves nothing, so that file is left alone and named in the log; it does not stop the run. Applies to every probe: the scan, this re-probe, and the Plex comparison |
+| `probe_local_mb_per_second` | 60 | read rate assumed for a volume attached to this machine, used to work out what the file's size is worth in seconds (clamped to 1..10000) |
+| `probe_share_mb_per_second` | 30 | read rate assumed for a UNC share or a mapped network drive, which answers a file request at about this rate whatever the network behind it claims (clamped to 1..10000) |
+| `probe_margin_percent` | 25 | percentage added to that read time for a slow moment on the disk or the wire (clamped to 0..1000) |
+| `probe_spinup_seconds` | 30 | seconds added once for a spinning disk to come up to speed (clamped to 0..3600) |
+
+The allowance one probe gets is derived, not fixed:
+
+```
+seconds = ceil(MB / MB per second) * (100 + probe_margin_percent) / 100
+          + probe_spinup_seconds
+seconds = max(seconds, probe_timeout_seconds)        // the floor
+seconds = min(seconds, 86400)                        // never over a day
+```
+
+`MB` is the size from the directory listing (1 MiB), `MB per second` is the share
+rate when the path is a UNC path or a drive Windows reports as `DRIVE_REMOTE`, and
+the local rate otherwise; a file with no size in the listing gets the floor. The
+one-day ceiling exists because a probe is one file of a 67,000-file scan. The
+timeout text quotes its own arithmetic - `ffprobe timed out after 93s (1470.3 MB
+read at 30 MB/s on a share, +25%)` - so a log line can be checked against the file
+that produced it.
+
 | `quarantine_max_share_percent` | 25 | refuse an **apply** run that would move more than this share of the inventory (clamped to 0..100; 0 disables the guard). Dry runs are never blocked |
 
 ### The language rule

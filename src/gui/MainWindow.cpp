@@ -82,7 +82,8 @@ const wchar_t* const* MainWindow::fieldLabels() {
         L"Max name length", L"No-dialogue titles (;)", L"Series folder levels",
         L"Max share moved %", L"Silent year <", L"Plex drives (;)",
         L"Movie height p", L"TV height p", L"Data folder (database, logs)",
-        L"Probe timeout (s)"};
+        L"Probe min (s)", L"Local MB/s", L"Share MB/s",
+        L"Probe margin %", L"Spin-up (s)"};
     return labels;
 }
 
@@ -346,14 +347,32 @@ void MainWindow::layoutWidgets(RECT client) {
                              H - Theme::kProgressHeight - Theme::kLogGripHeight -
                                  gridTop - 6 - Theme::kMinGridHeight);
     logHeight_ = std::clamp(logHeight_, Theme::kMinLogHeight, logHeightMax_);
-    // The Settings tab has no grid to keep legible: its form is painted straight on
-    // the window, top down, and the log panel paints over whatever falls below it.
-    // So there the log gives way to the form - it shows only as much of itself as
-    // the room under the last settings row allows, and the height the user set
-    // stays in force on the tabs that have room for it.
-    const SettingsSplit split = settingsSplit(H, gridTop, logHeight_);
+    // The Settings tab has no grid to keep legible: its form and its Advanced
+    // columns are painted straight on the window, top down, and the log panel
+    // paints over whatever falls below them. So there the log gives way to the
+    // taller of the two blocks - it shows only as much of itself as the room under
+    // the last row allows, and the height the user set stays in force on the tabs
+    // that have room for it. The Advanced block is measured here rather than in the
+    // layout pass, because the layout pass needs the divider's position to know how
+    // much room it has.
+    const int advW = advLabelWidth();
+    const int gridX = client.left + 8;
+    const int gridW = W - 16;
+    const int advColumns = advColumnsFor(gridX, gridW, advW);
+    AdvancedRows advRows[3];
+    advancedCounts(advColumns, advRows);
+    // Stacked, the block starts under the last form row and both heights count;
+    // beside the fields, only the taller of the two competes with the log.
+    const int advHeight = tab_ != TAB_SETTINGS
+                              ? 0
+                              : advHeightNeed(advRows, advColumns, kAdvMinPitch) +
+                                    (advSideBySide(gridX, gridW, advW)
+                                         ? 0 : kFormRows * kFormMinPitch + 8);
+    const SettingsSplit split = settingsSplit(H, gridTop, logHeight_, advHeight);
     const int shownLogH = tab_ == TAB_SETTINGS ? split.logHeight : logHeight_;
-    settingsLogCap_ = tab_ == TAB_SETTINGS ? split.logMax : 0;
+    settingsLogCap_ = tab_ == TAB_SETTINGS
+                          ? std::max(split.logMax, Theme::kMinLogHeight)
+                          : 0;
     const int bottom = H - Theme::kProgressHeight - shownLogH;
     grid_.rc = gp::Rect(client.left + 8, gridTop, W - 16,
                         std::max(Theme::kMinGridHeight,
@@ -435,18 +454,30 @@ void MainWindow::onPaint() {
 
         // Toolbar.
         for (const auto& b : buttons_) b.draw(g, mouse_);
-        for (const auto& c : checks_) c.draw(g, mouse_);
+        // On the Settings tab the Advanced switches belong to the scrolled area, so
+        // the band they live in is clipped to them: a column scrolled past the top
+        // or bottom of it stops at the edge instead of painting over the toolbars,
+        // the status line or the log. The tab's own toolbar checkboxes sit above
+        // that band and are drawn without the clip.
+        const gp::Rect advBand = tab_ == TAB_SETTINGS ? settingsBand() : gp::Rect(0, 0, 0, 0);
+        for (const auto& c : checks_) {
+            const bool inBand = tab_ == TAB_SETTINGS && c.id >= ID_ADV_SPLIT_TITLES;
+            if (inBand) g.SetClip(advBand);
+            c.draw(g, mouse_);
+            if (inBand) g.ResetClip();
+        }
 
         // Status line.
         drawText(g, statusRc_, statusLine(), *fUi, Theme::kTextDim);
 
         // Grid or Settings form.
         if (tab_ == TAB_SETTINGS) {
+            g.SetClip(advBand);      // reset at the end of this block
             const wchar_t* const* labels = fieldLabels();
             for (int i = 0; i < kFieldCount; ++i) {
                 // The Advanced numbers carry their own labels, in their column.
                 if (isNumericField(i)) continue;
-                const int y = grid_.rc.Y + fieldRow(i) * formPitch_;
+                const int y = formY0_ + fieldRow(i) * formPitch_;
                 const gp::Rect lr(grid_.rc.X + 4, y, 220, 24);
                 drawText(g, lr, labels[i], *fUi, Theme::kText);
             }
@@ -470,6 +501,7 @@ void MainWindow::onPaint() {
                          L"Plex library", *fUi, Theme::kTextDim);
             for (const auto& cap : advCaptions_)
                 drawText(g, cap.first, cap.second.c_str(), *fUi, Theme::kTextDim);
+            g.ResetClip();
         } else {
             // On a plan tabs the summary band (counts, action chips, destination
             // bars) sits above the grid, so it is painted first.
@@ -496,11 +528,34 @@ void MainWindow::onPaint() {
         if (tab_ == TAB_SETTINGS) {
             // The numeric Advanced fields' labels are painted last: the log panel
             // fills its whole rectangle, and a short window can bring a column of
-            // switches and numbers right up against it.
+            // switches and numbers right up against it. Same clip as above, so what
+            // has been scrolled out of the band stays out.
+            g.SetClip(advBand);
             const wchar_t* const* labels = fieldLabels();
             for (int i = 0; i < kNumFieldCount; ++i)
                 drawText(g, gp::Rect(advNumX_[i] + 4, advNumY_[i], advEditOff_ - 8, 24),
                          labels[numericFields()[i]], *fUi, Theme::kText);
+            g.ResetClip();
+            // A tab that does not fit says so: a strip down the right edge of the
+            // band with a thumb showing how much is above and below, dragged the
+            // same way the grid's thumb is.
+            if (settingsScrollMax_ > 0) {
+                gp::SolidBrush track(Theme::kPanel);
+                g.FillRectangle(&track, settingsBar_);
+                gp::Pen edge(Theme::kGridline);
+                g.DrawRectangle(&edge, settingsBar_);
+                // The thumb, brighter while the mouse is on it or it is being
+                // dragged - the same cue the grid's thumb and the log divider give.
+                gp::SolidBrush grip(settingsThumbHot_ || draggingSettings_
+                                        ? Theme::kAccentHover : Theme::kBorder);
+                g.FillRectangle(&grip, settingsThumb_);
+                // Three lines across the thumb, so it reads as something to grab.
+                gp::Pen mark(Theme::kTextDim, 1.0f);
+                const int midY = settingsThumb_.Y + settingsThumb_.Height / 2;
+                for (int d = -3; d <= 3; d += 3)
+                    g.DrawLine(&mark, settingsThumb_.X + 2, midY + d,
+                               settingsThumb_.X + settingsThumb_.Width - 3, midY + d);
+            }
         }
         if (runner_ && runner_->busy()) {
             Button cancelBtn;
@@ -1278,34 +1333,59 @@ void MainWindow::layoutSettingsForm() {
     // beside a still-usable form column: advOrigin_ also anchors the heading
     // onPaint draws, so both places stay in sync.
     const int advW = advLabelWidth();
-    const int gap = 24;
+    const int gap = kAdvColumnGap;
     const int minFormW = 220;             // path/key edits never get narrower
     const int gridRight = grid_.rc.X + grid_.rc.Width - 4;
-    const bool sideBySide =
-        grid_.rc.Width >= 820 &&
-        grid_.rc.X + 230 + minFormW + 40 + advW <= gridRight;
-    const bool twoCols =
-        sideBySide &&
-        grid_.rc.X + 230 + minFormW + 40 + 2 * advW + gap <= gridRight;
-    const bool threeCols =
-        twoCols &&
-        grid_.rc.X + 230 + minFormW + 40 + 3 * advW + 2 * gap <= gridRight;
-    const int advSpan = threeCols ? 3 * advW + 2 * gap
-                    : twoCols     ? 2 * advW + gap
-                                  : advW;
+    const bool sideBySide = advSideBySide(grid_.rc.X, grid_.rc.Width, advW);
+    const int columns = advColumnsFor(grid_.rc.X, grid_.rc.Width, advW);
+    const int advSpan = columns * advW + (columns - 1) * gap;
     int w = std::min(std::min(560, formW), formW - 230); // never past the right edge
     if (sideBySide)
         w = std::max(minFormW, std::min(w, gridRight - (grid_.rc.X + 230) - 40 - advSpan));
     const int advX = sideBySide ? editX + w + 40 : grid_.rc.X + 4;
     // Stacked: below the last visible form row (the Advanced numbers do not
-    // occupy a row of their own).
-    const int advY = sideBySide
-                         ? grid_.rc.Y
-                         : grid_.rc.Y + (fieldRow(kFieldNoDialogueTitles) + 1) * formPitch_ + 8;
+    // occupy a row of their own). These are the unscrolled positions: how far the
+    // content overflows decides whether the tab scrolls at all, and the scroll is
+    // only applied to the drawing once that is known.
+    const int formBottom = grid_.rc.Y + (fieldRow(kFieldNoDialogueTitles) + 1) * formPitch_;
+    const int advYBase = sideBySide ? grid_.rc.Y : formBottom + 8;
     advWidth_ = advW;
-    advColumns_ = threeCols ? 3 : (twoCols ? 2 : 1);
+    advColumns_ = columns;
     advCol2X_ = advColumns_ >= 2 ? advX + advW + gap : advX;
     advCol3X_ = advColumns_ >= 3 ? advCol2X_ + advW + gap : advCol2X_;
+
+    // Each column holds its own switches, one optional group caption, and then
+    // its own numeric fields. Counting that first lets the row pitch shrink when
+    // the window is short, which keeps as much of the block above the log panel as
+    // a readable pitch allows: the labels are painted on the window, and the log
+    // panel paints over anything drawn below it. The counts and the pitch come from
+    // the same helpers the window's vertical budget is computed with (onSize), so
+    // the block that is measured is the block that is drawn.
+    AdvancedRows advRows[3];
+    advancedCounts(advColumns_, advRows);
+    const int availH = log_.rc.Y - 8 - advYBase;
+    const int pitch = advPitchFor(availH, advRows, advColumns_,
+                                  advColumns_ >= 3 ? kAdvWidePitch : kAdvNarrowPitch);
+    const int contentBottom =
+        std::max(formBottom, advYBase + advHeightNeed(advRows, advColumns_, pitch));
+    settingsContentBottom_ = contentBottom;
+
+    // What still does not fit below the log is scrolled rather than cut off.
+    const int bandTop = grid_.rc.Y;
+    const int bandBottom = log_.rc.Y - kFormLogGap;
+    const int bandH = bandBottom > bandTop ? bandBottom - bandTop : 0;
+    settingsScrollMax_ = settingsScrollMax(bandH, contentBottom - bandTop);
+    settingsScroll_ = clampSettingsScroll(settingsScroll_, settingsScrollMax_);
+    const int scroll = settingsScroll_;
+    const int advY = advYBase - scroll;
+    formY0_ = bandTop - scroll;
+    const SettingsThumb thumb = settingsThumb(bandTop, bandH, bandH,
+                                              contentBottom - bandTop, scroll);
+    settingsBar_ = gp::Rect(grid_.rc.X + grid_.rc.Width - kSettingsBarWidth - 2,
+                            bandTop, kSettingsBarWidth, bandH);
+    settingsThumb_ = gp::Rect(settingsBar_.X, thumb.top, settingsBar_.Width, thumb.height);
+    if (settingsScrollMax_ == 0)
+        settingsBar_ = settingsThumb_ = gp::Rect(0, 0, 0, 0);
 
     // Both drive lists leave room on their right for a pencil button, and the
     // data folder leaves room for its "..." picker.
@@ -1317,48 +1397,28 @@ void MainWindow::layoutSettingsForm() {
         const bool withButton = (i == kFieldSourceDrives || i == kFieldPlexDrives ||
                                  i == kFieldDataDir);
         if (!withButton && isNumericField(i)) continue;
-        MoveWindow(edits_[i], editX, grid_.rc.Y + fieldRow(i) * formPitch_,
-                   withButton ? drivesW : w, std::min(26, formPitch_ - 2), TRUE);
+        const int y = formY0_ + fieldRow(i) * formPitch_;
+        // A scrolled-off edit box is hidden rather than moved: it is a real window,
+        // and one sitting over the toolbars or the log would both show through and
+        // catch clicks meant for them.
+        const bool offView = settingsOffView(gp::Rect(0, y, 0, 26));
+        ShowWindow(edits_[i], offView ? SW_HIDE : SW_SHOWNA);
+        if (offView) continue;
+        MoveWindow(edits_[i], editX, y, withButton ? drivesW : w,
+                   std::min(26, formPitch_ - 2), TRUE);
     }
     for (auto& b : buttons_) {
         const int field = b.id == ID_EDIT_PLEX_DRIVES ? kFieldPlexDrives
                         : b.id == ID_EDIT_DRIVES      ? kFieldSourceDrives
                         : b.id == ID_BROWSE_DATA      ? kFieldDataDir : -1;
         if (field < 0) continue;
-        b.rc = gp::Rect(editX + drivesW + 6, grid_.rc.Y + fieldRow(field) * formPitch_ - 1,
+        b.rc = gp::Rect(editX + drivesW + 6, formY0_ + fieldRow(field) * formPitch_ - 1,
                         30, std::min(28, formPitch_));
     }
 
     advOrigin_ = gp::Rect(advX, advY, 0, 0);
     int y[3] = { advY + 52, advY + 52, advY + 52 }; // heading + column caption
     advCaptions_.clear();
-    // Each column holds its own switches, one optional group caption, and then
-    // its own numeric fields. Counting that first lets the row pitch shrink when
-    // the window is short, so the block always ends above the log panel: the
-    // labels are painted on the window, and the log panel would paint over
-    // anything drawn below it.
-    const int plexCol = advColumns_ >= 3 ? 2 : 0;
-    const int numColRaw[kNumFieldCount] = { 0, 1, 1, plexCol, plexCol, 1 };
-    int rowsInCol[3] = { 0, 0, 0 };
-    int captionRows[3] = { 0, 0, 0 };
-    int numRows[3] = { 0, 0, 0 };
-    for (auto& c : checks_) {
-        if (c.id < ID_ADV_SPLIT_TITLES) continue;
-        const int col = advColumn(c.id, advColumns_);
-        ++rowsInCol[col];
-        if (subCaption(c.id, advColumns_)) ++captionRows[col];
-    }
-    for (int i = 0; i < kNumFieldCount; ++i) {
-        const int col = numColRaw[i] < advColumns_ ? numColRaw[i] : advColumns_ - 1;
-        ++numRows[col];
-    }
-    int pitch = advColumns_ >= 3 ? 26 : 20;
-    const int availH = log_.rc.Y - 8 - advY;
-    for (int col = 0; col < advColumns_; ++col) {
-        if (!rowsInCol[col]) continue;
-        const int fixed = 52 + captionRows[col] * 22 + numRows[col] * 32 + 8;
-        pitch = std::min(pitch, std::max(13, (availH - fixed) / rowsInCol[col]));
-    }
     const int colX[3] = { advX, advCol2X_, advCol3X_ };
     for (auto& c : checks_) {
         if (c.id < ID_ADV_SPLIT_TITLES) continue;     // toolbar checkboxes stay put
@@ -1369,7 +1429,7 @@ void MainWindow::layoutSettingsForm() {
         // that column's caption already says it.
         if (const wchar_t* sub = subCaption(c.id, advColumns_)) {
             advCaptions_.push_back({ gp::Rect(x, y[col], advW, 16), sub });
-            y[col] += 22;
+            y[col] += kAdvCaptionRow;
         }
         c.rc = gp::Rect(x, y[col],
                         std::min(advW, grid_.rc.X + grid_.rc.Width - x - 4), pitch - 2);
@@ -1378,27 +1438,86 @@ void MainWindow::layoutSettingsForm() {
     // Each column's numeric fields follow that column's own checkboxes, label to
     // the left: folder levels in the matching column, the two quarantine/language
     // limits in the quarantine column, the two target heights in the Plex column
-    // (which is column 0 when the window is too narrow for a third).
+    // (which is column 0 when the window is too narrow for a third), and the
+    // probe allowance with the switches about reading files.
     advEditOff_ = std::max(96, std::min(182, advW - 64));
     int numY[3] = { y[0] + 6, y[1] + 6, y[2] + 6 };
     for (int i = 0; i < kNumFieldCount; ++i) {
-        const int col = numColRaw[i] < advColumns_ ? numColRaw[i] : advColumns_ - 1;
+        const int col = numericColumn(i, advColumns_);
         const int field = numericFields()[i];
         advNumX_[i] = colX[col];
         advNumY_[i] = numY[col];
-        numY[col] += 32;
-        if (edits_[field])
-            MoveWindow(edits_[field], advNumX_[i] + advEditOff_, advNumY_[i], 56, 26, TRUE);
+        numY[col] += kAdvNumberRow;
+        if (!edits_[field]) continue;
+        const bool offView = settingsOffView(gp::Rect(0, advNumY_[i], 0, 26));
+        ShowWindow(edits_[field], offView ? SW_HIDE : SW_SHOWNA);
+        if (offView) continue;
+        MoveWindow(edits_[field], advNumX_[i] + advEditOff_, advNumY_[i], 56, 26, TRUE);
     }
+}
+
+// The band the Settings tab paints in: everything from the first form row down to
+// just above the log's drag handle. Anything the tab holds that falls outside it is
+// scrolled, not painted over its neighbours.
+gp::Rect MainWindow::settingsBand() const {
+    const int top = grid_.rc.Y;
+    const int bottom = log_.rc.Y - kFormLogGap;
+    return bottom > top ? gp::Rect(grid_.rc.X, top, grid_.rc.Width, bottom - top)
+                        : gp::Rect(0, 0, 0, 0);
+}
+
+// True when a row at these coordinates sits outside the visible band, so it must be
+// hidden (edit boxes) or skipped (checkbox clicks).
+bool MainWindow::settingsOffView(const gp::Rect& rc) const {
+    const gp::Rect band = settingsBand();
+    if (band.Height <= 0) return false;
+    return rc.Y + rc.Height <= band.Y || rc.Y >= band.Y + band.Height;
+}
+
+void MainWindow::setSettingsScroll(int to) {
+    const int want = clampSettingsScroll(to, settingsScrollMax_);
+    if (want == settingsScroll_) return;
+    settingsScroll_ = want;
+    layoutSettingsForm();      // the edit boxes move with the painted rows
+    InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
 // static
 const int* MainWindow::numericFields() {
     static const int fields[kNumFieldCount] = {
         kFieldFolderLevels, kFieldQuarantineShare, kFieldSilentYear,
-        kFieldMovieHeight, kFieldTvHeight, kFieldProbeTimeout,
+        kFieldMovieHeight, kFieldTvHeight,
+        kFieldProbeTimeout, kFieldProbeLocalMB, kFieldProbeShareMB,
+        kFieldProbeMargin, kFieldProbeSpinUp,
     };
     return fields;
+}
+
+// static
+int MainWindow::numericColumn(int index, int columns) {
+    // Which column each number stacks under, as configured above: the folder
+    // levels in the matching column, the share cap and the silent year under what a
+    // job may move, the two Plex target heights in the Plex column (column 0 when
+    // there is no third), and the five numbers the probe allowance is built from
+    // with the switches about reading files.
+    static const int raw[kNumFieldCount] = {
+        0, 1, 1, -1, -1, 0, 0, 0, 1, 1,
+    };
+    const int plexCol = columns >= 3 ? 2 : 0;
+    const int col = raw[index] < 0 ? plexCol : raw[index];
+    return col < columns ? col : columns - 1;
+}
+
+void MainWindow::advancedCounts(int columns, AdvancedRows cols[3]) const {
+    for (int c = 0; c < 3; ++c) cols[c] = AdvancedRows{};
+    for (const auto& c : checks_) {
+        if (c.id < ID_ADV_SPLIT_TITLES) continue;   // toolbar checkboxes stay put
+        const int col = advColumn(c.id, columns);
+        ++cols[col].switches;
+        if (subCaption(c.id, columns)) ++cols[col].captions;
+    }
+    for (int i = 0; i < kNumFieldCount; ++i)
+        ++cols[numericColumn(i, columns)].numbers;
 }
 
 // static
@@ -1497,6 +1616,10 @@ void MainWindow::loadSettingsForm() {
     set(kFieldMovieHeight, std::to_wstring(cfg.plexMovieHeight));
     set(kFieldTvHeight, std::to_wstring(cfg.plexTvHeight));
     set(kFieldProbeTimeout, std::to_wstring(cfg.probeTimeoutSeconds));
+    set(kFieldProbeLocalMB, std::to_wstring(cfg.probeLocalMBPerSecond));
+    set(kFieldProbeShareMB, std::to_wstring(cfg.probeShareMBPerSecond));
+    set(kFieldProbeMargin, std::to_wstring(cfg.probeMarginPercent));
+    set(kFieldProbeSpinUp, std::to_wstring(cfg.probeSpinUpSeconds));
     set(kFieldDataDir, cfg.dataDir);
     std::wstring noDialogue;
     for (size_t i = 0; i < cfg.languageNoDialogueTitles.size(); ++i) {
@@ -1584,11 +1707,22 @@ void MainWindow::saveSettingsForm() {
             std::max(0, std::min(100, std::stoi(get(kFieldQuarantineShare))));
         cfg.languageSilentYearBefore =
             std::max(0, std::min(9999, std::stoi(get(kFieldSilentYear))));
+        // The probe allowance: the same ranges Config.cpp clamps to, so what the
+        // form accepts is what the loader keeps.
         cfg.probeTimeoutSeconds =
-            std::max(5, std::min(3600, std::stoi(get(kFieldProbeTimeout))));
+            std::max(5, std::min(86400, std::stoi(get(kFieldProbeTimeout))));
+        cfg.probeLocalMBPerSecond =
+            std::max(1, std::min(10000, std::stoi(get(kFieldProbeLocalMB))));
+        cfg.probeShareMBPerSecond =
+            std::max(1, std::min(10000, std::stoi(get(kFieldProbeShareMB))));
+        cfg.probeMarginPercent =
+            std::max(0, std::min(1000, std::stoi(get(kFieldProbeMargin))));
+        cfg.probeSpinUpSeconds =
+            std::max(0, std::min(3600, std::stoi(get(kFieldProbeSpinUp))));
     } catch (...) {
         addLocalLog(3, L"Max path/name, folder levels, quarantine share, silent year and "
-                       L"probe timeout must be numbers.");
+                       L"the probe allowance (minimum, MB/s, margin, spin-up) must be "
+                       L"numbers.");
         return;
     }
     cfg.dryRun = dryRun_;
@@ -1727,8 +1861,15 @@ void MainWindow::onLButtonDown(POINT p) {
                     tab_ = t;
                     // Each tab keeps its own sort and column widths; refreshGrid
                     // resolves them for the tab that is now showing.
-                    if (tab_ == TAB_SETTINGS) loadSettingsForm();
+                    if (tab_ == TAB_SETTINGS) {
+                        settingsScroll_ = 0;   // every visit starts at the top
+                        loadSettingsForm();
+                    }
                     showSettingsForm(tab_ == TAB_SETTINGS);
+                    // Re-runs the Settings layout so the scroll limits, the edit
+                    // boxes that are scrolled out of sight and the thumb all match
+                    // the window that is now showing the tab.
+                    if (tab_ == TAB_SETTINGS) layoutSettingsForm();
                     buildToolbar();
                     if (isPlanTab(tab_)) buildPlanTable(tab_);
                     refreshGrid();
@@ -1738,6 +1879,24 @@ void MainWindow::onLButtonDown(POINT p) {
                 return;
             }
             tx += w + 4;
+        }
+        return;
+    }
+
+    // Settings tab scrollbar: the thumb is dragged, a click on the track above or
+    // below it pages by most a screenful. Same feel as the grid's thumb.
+    if (tab_ == TAB_SETTINGS && settingsScrollMax_ > 0 &&
+        settingsBar_.Width > 0 && settingsBar_.Y <= p.y &&
+        p.y < settingsBar_.Y + settingsBar_.Height &&
+        p.x >= settingsBar_.X && p.x < settingsBar_.X + settingsBar_.Width) {
+        if (settingsThumb_.Width > 0 && settingsThumb_.Y <= p.y &&
+            p.y < settingsThumb_.Y + settingsThumb_.Height) {
+            draggingSettings_ = true;
+            dragSettingsOff_ = p.y - settingsThumb_.Y;
+        } else {
+            const int step = std::max(1, (settingsBar_.Height - settingsThumb_.Height) / 2);
+            setSettingsScroll(settingsScroll_ +
+                              (p.y < settingsThumb_.Y ? -step : step));
         }
         return;
     }
@@ -1759,6 +1918,12 @@ void MainWindow::onLButtonDown(POINT p) {
         }
     }
     for (const auto& c : checks_) {
+        // A switch of the Settings block that has been scrolled out of the band is
+        // not under the cursor either: its rectangle sits over the toolbars or the
+        // log now, and a click there belongs to them.
+        if (tab_ == TAB_SETTINGS && c.id >= ID_ADV_SPLIT_TITLES &&
+            settingsOffView(c.rc))
+            continue;
         if (c.contains(p)) {
             if (c.state) *c.state = !*c.state;
             if (c.id == ID_DRYRUN) {
@@ -1856,6 +2021,7 @@ void MainWindow::onLButtonUp(POINT) {
     grid_.draggingThumb = false;
     grid_.draggingCol = false;
     grid_.dragCol = -1;
+    draggingSettings_ = false;
     if (draggingLog_) {
         draggingLog_ = false;
         rememberWindowSettings();   // the log keeps the height you gave it
@@ -1896,6 +2062,27 @@ void MainWindow::onLButtonDblClk(POINT p) {
 }
 
 void MainWindow::onMouseMove(POINT p) {
+    // Settings tab scrollbar drag.
+    if (draggingSettings_) {
+        const int track = std::max(1, settingsBar_.Height);
+        const int thumbH = std::max(1, settingsThumb_.Height);
+        const int maxTop = std::max(0, track - thumbH);
+        const int top = std::clamp(static_cast<int>(p.y) - dragSettingsOff_ - settingsBar_.Y,
+                                   0, maxTop);
+        setSettingsScroll(maxTop == 0
+                              ? 0
+                              : static_cast<int>((static_cast<long long>(top) *
+                                                  settingsScrollMax_) / maxTop + 0.5));
+        mouse_ = p;
+        return;
+    }
+    const bool hot = tab_ == TAB_SETTINGS && settingsThumb_.Width > 0 &&
+                     p.x >= settingsThumb_.X && p.x < settingsThumb_.X + settingsThumb_.Width &&
+                     p.y >= settingsThumb_.Y && p.y < settingsThumb_.Y + settingsThumb_.Height;
+    if (hot != settingsThumbHot_) {
+        settingsThumbHot_ = hot;
+        InvalidateRect(hwnd_, nullptr, FALSE);
+    }
     // Log pane height drag.
     if (draggingLog_) {
         const int want = dragLogStartHeight_ - (p.y - dragLogStartY_);
@@ -1962,6 +2149,13 @@ double MainWindow::visibleFrac() const {
 }
 
 void MainWindow::onWheel(POINT p, int notches) {
+    // The Settings tab has no grid to scroll: there the form and the Advanced block
+    // are the content, and they scroll when they do not fit above the log.
+    if (tab_ == TAB_SETTINGS && settingsScrollMax_ > 0 &&
+        p.y >= grid_.rc.Y && p.y < log_.rc.Y) {
+        setSettingsScroll(settingsScroll_ - notches * kSettingsWheelStep);
+        return;
+    }
     if (tab_ != TAB_SETTINGS && p.x >= grid_.rc.X && p.x <= grid_.rc.X + grid_.rc.Width &&
         p.y >= grid_.rc.Y && p.y <= grid_.rc.Y + grid_.rc.Height) {
         grid_.scrollDelta(-notches * 3);
@@ -2145,8 +2339,11 @@ LRESULT MainWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         onDestroy();
         return 0;
     case WM_GETMINMAXINFO: {
-        // Small enough to stay comfortable on a laptop, large enough that the
-        // Settings tab (14 fields + the Advanced block) is never clipped.
+        // Small enough to stay comfortable on a laptop. The Settings tab does not
+        // fit at this size - fourteen settings plus thirty-odd Advanced switches
+        // need more height than that - so the log pane gives way and the tab
+        // scrolls; what the minimum guarantees is a usable grid and a Settings tab
+        // where every row can be scrolled into view.
         MINMAXINFO* mmi = reinterpret_cast<MINMAXINFO*>(lParam);
         mmi->ptMinTrackSize.x = 1000;
         mmi->ptMinTrackSize.y = 740;

@@ -261,26 +261,35 @@ private:
     gp::Rect cancelRect_{0, 0, 0, 0};
 
     // settings form
-    static const int kFieldCount = 21;
+    static const int kFieldCount = 25;
     static const int kFieldSourceDrives = 0;   // the two drive lists each get a
     static const int kFieldPlexDrives = 16;    //   pencil button beside their row
     static const int kFieldNoDialogueTitles = 12; // the no-dialogue title list
     static const int kFieldDataDir = 19;       // where the database and logs live
-    // The six Advanced numbers live in the Advanced columns, not beside their own
+    // The ten Advanced numbers live in the Advanced columns, not beside their own
     // labels, and stack in this order under the column they belong to. They have no
     // row of their own on the form: fieldRow() would put one past the last row, and
     // the label loop and the edit layout both skip numeric fields instead.
-    static const int kNumFieldCount = 6;
+    static const int kNumFieldCount = 10;
     static const int* numericFields();  // folder levels, share %, silent year,
-                                        // Plex movie height, Plex TV height,
-                                        // probe timeout
+                                        // Plex movie height, Plex TV height, and the
+                                        // five numbers the probe allowance is built
+                                        // from (floor, local MB/s, share MB/s,
+                                        // margin %, spin-up s)
     static bool isNumericField(int field); // ... and whether an index is one
+    // Which Advanced column a number stacks under, once the block's column count
+    // is known. The layout pass and the vertical budget both come here.
+    static int numericColumn(int index, int columns);
     static const int kFieldFolderLevels = 13;
     static const int kFieldQuarantineShare = 14;
     static const int kFieldSilentYear = 15;
     static const int kFieldMovieHeight = 17;
     static const int kFieldTvHeight = 18;
     static const int kFieldProbeTimeout = 20;
+    static const int kFieldProbeLocalMB = 21;
+    static const int kFieldProbeShareMB = 22;
+    static const int kFieldProbeMargin = 23;
+    static const int kFieldProbeSpinUp = 24;
 
     // Screen row of a field. The Plex drives list is the first thing on the
     // form - it says where the curated library is before anything says where
@@ -310,9 +319,34 @@ private:
     int advLabelWidth();             // widest Advanced checkbox label, in pixels
     static int advColumn(int id, int columns); // which Advanced column a switch sits in
     static const wchar_t* subCaption(int id, int columns); // group caption, if any
+    // What each Advanced column holds once the column count is known: switches,
+    // captions and the numbers stacked under them. The layout pass and the vertical
+    // budget both ask for this, so neither can measure a different block.
+    void advancedCounts(int columns, AdvancedRows cols[3]) const;
     // Group captions inside a column ("Audio language rule", "Plex library"),
     // positioned by layoutSettingsForm and drawn by onPaint.
     std::vector<std::pair<gp::Rect, std::wstring>> advCaptions_;
+
+    // --- Settings tab scrolling -------------------------------------------
+    // The form and the Advanced block together are taller than a short window:
+    // the log pane gives way first, and what still does not fit is scrolled. The
+    // whole tab - labels, checkboxes, captions, edit boxes - moves by
+    // settingsScroll_ pixels, which layoutSettingsForm clamps to
+    // settingsScrollMax_.
+    int settingsScroll_ = 0;
+    int settingsScrollMax_ = 0;
+    int settingsContentBottom_ = 0;  // where the tab's content ends, unscrolled
+    int formY0_ = 0;                 // first form row, scroll offset applied
+    gp::Rect settingsBar_{0, 0, 0, 0};    // the strip with the thumb
+    gp::Rect settingsThumb_{0, 0, 0, 0};
+    bool settingsThumbHot_ = false;       // mouse over the thumb
+    bool draggingSettings_ = false;
+    int dragSettingsOff_ = 0;             // where in the thumb it was grabbed
+    // The band the Settings tab paints in: below the status line, above the log.
+    gp::Rect settingsBand() const;
+    void setSettingsScroll(int to);
+    // A checkbox scrolled out of that band is not clickable either.
+    bool settingsOffView(const gp::Rect& rc) const;
 };
 
 } // namespace mo

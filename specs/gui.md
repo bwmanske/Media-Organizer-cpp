@@ -79,10 +79,16 @@ GDI+; any toolkit (Qt, wxWidgets, SwiftUI, web) can satisfy them.
     double-clicking it restores the default. The height is kept in `config.json`.
     On the **Settings** tab the form comes first: the pane draws only as much of that
     height as is left under the last settings row, and the rows pack together - never
-    tighter than what an edit box needs - before the pane's own minimum is reached. The
+    tighter than the readable floor - before the pane's own minimum is reached. The
     height the user set is not rewritten: the tabs that have room draw all of it. On
     that tab the divider stops at the room the form leaves, so the handle never sets a
     height the tab in front of it cannot show.
+    What still does not fit below the pane on that tab is **scrolled**: the wheel over
+    the tab, a drag of the thumb in the narrow track at the tab's right edge, or a click
+    on that track all move the Advanced block, its edit boxes are moved with it and the
+    ones that leave the visible band are hidden, and the scroll resets on entering the
+    tab. The block is painted only inside that band, so it can never cover the tab strip
+    or the log.
     Scrolling the log with the wheel looks back through older lines and stops at the
     oldest one that can be shown, so the bottom of the panel is never blank; a new
     line jumps it back to the bottom.
@@ -117,13 +123,15 @@ GDI+; any toolkit (Qt, wxWidgets, SwiftUI, web) can satisfy them.
   audio, preferred subtitle set, anime lookup). With only two columns the
   Plex switches split across them under their own captions; with one they
   stack. The columns also hold
-  their numeric fields (series folder levels; max share moved %, silent year <
-  and probe timeout (s); movie and TV target heights), and the no-dialogue title
+  their numeric fields (series folder levels and the five probe numbers in
+  one column, max share moved % and silent year in the next, movie and TV
+  target heights in the Plex column), and the no-dialogue title
   list is a semicolon field
   in the left-hand form. The columns sit beside the path/key fields in
-  a wide window and stack under them in a narrow one; nothing is
-  clipped at the minimum size, and the block always ends above the log
-  view - the row pitch shrinks if it would not.
+  a wide window and stack under them in a narrow one. The block ends above
+  the log view if the row pitch can make it fit; where it cannot, the pitch
+  shrinks to its floor and the rest of the block is scrolled (see the log
+  pane above), so the smallest window still reaches every switch and number.
 - The "Source drives" and "Plex drives" fields each have a pencil edit
   button opening the same modal
   list editor: one entry per line, edit the selected line (Update or
@@ -152,7 +160,8 @@ GDI+; any toolkit (Qt, wxWidgets, SwiftUI, web) can satisfy them.
 - Closing the window while a job runs requests cancel, waits briefly
   for the worker, then exits.
 - Minimum sensible window size keeps toolbar + grid + log visible and the
-  whole Settings form (fields + Advanced block) unclipped
+  Settings fields, their numeric fields and the Plex column unclipped; the
+  tail of the Advanced block scrolls into view instead of being clipped
   (≈ 1000×740 logical pixels).
 
 ## Look

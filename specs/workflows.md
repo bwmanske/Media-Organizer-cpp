@@ -172,11 +172,14 @@ Switch-driven (configuration §10), dry run by default:
    `RESOLVED`) and anything already under the quarantine, destination or temp
    roots are skipped. The language check is a pure lookup of the `audio_langs` /
    `sub_langs` columns the scan wrote, so it costs no probing.
-2. Re-probe the unusable ones (unless `verify_probe` is off), each probe allowed
-   `probe_timeout_seconds`. The file is only a candidate if ffprobe fails again
+2. Re-probe the unusable ones (unless `verify_probe` is off), each probe given the
+   time its size and source work out (`probe_local_mb_per_second` or
+   `probe_share_mb_per_second`, floored at `probe_timeout_seconds`, see
+   Configuration). The file is only a candidate if ffprobe fails again
    *for a file reason*. A tool-side failure (missing or unrunnable ffprobe)
    aborts the run; a probe that ran out of time, or whose output could not be
-   read, says nothing about the file - it is named in the log, counted, and left
+   read, says nothing about the file - it is named in the log with the allowance
+   that ran out, counted, and left
    where it is while the rest of the run continues. A file that now probes
    cleanly stays where it is and its row is refreshed.
 3. Plan columns: `id, file_path, size, media_type, reason, action,

@@ -166,8 +166,12 @@ and stops at the oldest one that fits, so the bottom of the pane is never blank,
 and a new line brings it back to the bottom. On the **Settings** tab the form comes
 first: its rows are drawn on the window itself, so there the pane shows only as much of
 its height as is left under the last settings row - and if that is not enough room for
-fifteen rows, the rows pack closer together rather than disappearing under the log. The
-height you set is not rewritten: the tabs that have room show all of it, and on Settings
+fifteen rows, the rows pack closer together rather than disappearing under the log, down
+to a readable floor. **What still does not fit is scrolled**: roll the wheel over the tab,
+or drag the narrow thumb at its right edge, or click the track above or below the thumb to
+page. A field that has scrolled out of view is hidden, so nothing is half-drawn and no
+switch can be clicked by accident, and the scroll returns to the top on entering the tab.
+The height you set is not rewritten: the tabs that have room show all of it, and on Settings
 the divider stops at the room the form leaves instead of setting a height that tab
 cannot show.
 
@@ -246,7 +250,11 @@ plain checkbox.
 | Unparseable names | `quarantine_unparseable_names` | on | quarantine files whose name never produced a title |
 | Low-confidence parses | `quarantine_low_confidence` | on | quarantine files whose title is only a weak guess |
 | Re-probe before moving | `verify_probe` | on | run ffprobe a second time; only move a file that fails again |
-| Probe timeout (s) | `probe_timeout_seconds` | 180 | how long one ffprobe may take. A file whose read never comes back - a damaged file, or a share that answers for the listing but stalls on the contents - is named in the log and **left where it is**: it is not moved, and it does not stop the rest of the run |
+| Probe min (s) | `probe_timeout_seconds` | 180 | the least time one ffprobe is given, whatever its size: the size-and-source allowance can be longer, never shorter. A probe with too little time reports every file on a slow share as unreadable |
+| Local MB/s | `probe_local_mb_per_second` | 60 | how fast a volume on this machine reads, spinning disk or solid state |
+| Share MB/s | `probe_share_mb_per_second` | 30 | how fast a share delivers - a `\\server\share` path or a mapped network drive - whatever the wire says (a 10 Gbit network still answers a file request at about this rate) |
+| Probe margin % | `probe_margin_percent` | 25 | added to the read time, for a slow moment on the disk or the network |
+| Spin-up (s) | `probe_spinup_seconds` | 30 | added once, for a spinning disk to come up |
 | Max share moved % | `quarantine_max_share_percent` | 25 | refuse an apply run that would move more than this share of the library (0 = no limit) |
 | Wrong audio language | `quarantine_wrong_audio_language` | off | quarantine files with no preferred-language audio **and** no preferred-language subtitles |
 | Preferred subs count | `language_accept_preferred_subs` | on | a subtitle track in a preferred language makes the file watchable |
@@ -308,6 +316,10 @@ accepted at the top level, see `config.example.json`):
   "quarantine_low_confidence": true,
   "verify_probe": true,
   "probe_timeout_seconds": 180,
+  "probe_local_mb_per_second": 60,
+  "probe_share_mb_per_second": 30,
+  "probe_margin_percent": 25,
+  "probe_spinup_seconds": 30,
   "quarantine_max_share_percent": 25,
 
   "quarantine_wrong_audio_language": false,
@@ -361,14 +373,25 @@ stop cluttering the other plans:
   that cannot be read - a damaged file, or a share that answers for the
   directory listing and then stalls on the contents. That file is named in
   the log and **left exactly where it is**, counted in the run's summary as
-  *could not be read*, and the other candidates are planned normally. How
-  long a probe is allowed is the **Probe timeout (s)** field; one unreadable
-  file no longer stops the whole job, and it no longer takes the run down at
-  the same candidate every time either (candidates are listed in path order,
-  so the same file came round in the same place every run). The 180 s default
+  *could not be read*, and the other candidates are planned normally. One
+  unreadable file no longer stops the whole job, and it no longer takes the run
+  down at the same candidate every time either (candidates are listed in path
+  order, so the same file came round in the same place every run).
+
+  How long the probe is allowed is worked out from *that file*: its size from the
+  directory listing, and whether it sits on a local volume or on a share. The
+  allowance is `size / MB per second`, plus **Probe margin %** for a slow moment,
+  plus **Spin-up (s)** for a spindle to come up, never less than **Probe min (s)**
+  and never more than a day. A 1.4 GB file on a share at 30 MB/s gets 93 s; a
+  50 GB UHD rip on the same share gets 2,164 s, and on a local disk at 60 MB/s
+  1,098 s; a file with no size in the listing gets the minimum. The 180 s minimum
   is deliberate: a file that is merely *slow* still gets a real verdict - one
-  measured probe took 170 s to report a corrupt file - while a shorter timeout
-  turns that same file into one that is simply left alone.
+  measured probe took 170 s to report a corrupt file, which is a file that gets
+  quarantined rather than one that is left alone - while a shorter allowance turns
+  that same file into an unreadable one. The log line says which allowance ran
+  out, so a "could not be read" line can be checked against the file:
+  `ffprobe timed out after 93s (1470.3 MB read at 30 MB/s on a share, +25%)`.
+  A mapped network drive counts as a share.
 * **ambiguous** - the file may play perfectly; its *name* just never
   produced a title (`Unparseable filename`, `Low-confidence parse`).
   These land in `...\Unresolved\` where you can look at them in one place.

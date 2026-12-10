@@ -109,12 +109,19 @@ struct Config {
     // quarantined when ffprobe fails a second time. Guards against a scan that
     // ran while ffprobe was missing, a dead network share or a timeout.
     bool verifyProbeBeforeQuarantine = true;
-    // How long one ffprobe call may take, in seconds. A file whose read never
-    // returns - a damaged file, or a share that answers metadata but stalls on the
-    // contents - is left alone when this runs out; it is not quarantined and it
-    // does not stop the run. Applies to every probe the program makes: the scan's,
-    // the re-probe above, the Plex comparison.
-    int probeTimeoutSeconds = 180;
+    // How long one ffprobe call may take. Not one number for every file: the
+    // allowance is what reading *this* file costs at the speed the source answers
+    // at (a local disk measures about 60 MB/s, a share about 30 MB/s however fast
+    // the wire is), plus a margin for a slow moment, plus the time a spindle takes
+    // to come up. ffprobe only needs a whole read when the file is damaged, which
+    // is exactly when an allowance that is too small turns one bad file into a
+    // tool failure. A file that cannot be read inside its allowance is left alone,
+    // named in the log, and does not stop the run.
+    int probeTimeoutSeconds = 180;   // the floor, whatever the size
+    int probeLocalMBPerSecond = 60;  // a local volume, spinning or solid state
+    int probeShareMBPerSecond = 30;  // a UNC share or a mapped network drive
+    int probeMarginPercent = 25;     // drive and network slowdowns
+    int probeSpinUpSeconds = 30;     // a spinning disk starting up
     int quarantineMaxSharePercent = 25;
 
     // --- 2d. The language rule (Settings tab > "Advanced") -------------------

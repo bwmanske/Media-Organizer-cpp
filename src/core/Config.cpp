@@ -165,9 +165,22 @@ Config ConfigManager::load(std::wstring* errorOut) const {
             cfg.quarantineUnparseable  = getBool(adv, "quarantine_unparseable_names", cfg.quarantineUnparseable);
             cfg.quarantineLowConfidence = getBool(adv, "quarantine_low_confidence", cfg.quarantineLowConfidence);
             cfg.verifyProbeBeforeQuarantine = getBool(adv, "verify_probe", cfg.verifyProbeBeforeQuarantine);
+            // The probe allowance: a floor, and what the read is measured against.
             const double probeSec = getNum(adv, "probe_timeout_seconds",
                                            static_cast<double>(cfg.probeTimeoutSeconds));
-            cfg.probeTimeoutSeconds = static_cast<int>(std::clamp(probeSec, 5.0, 3600.0));
+            cfg.probeTimeoutSeconds = static_cast<int>(std::clamp(probeSec, 5.0, 86400.0));
+            const double localMB = getNum(adv, "probe_local_mb_per_second",
+                                          static_cast<double>(cfg.probeLocalMBPerSecond));
+            cfg.probeLocalMBPerSecond = static_cast<int>(std::clamp(localMB, 1.0, 10000.0));
+            const double shareMB = getNum(adv, "probe_share_mb_per_second",
+                                          static_cast<double>(cfg.probeShareMBPerSecond));
+            cfg.probeShareMBPerSecond = static_cast<int>(std::clamp(shareMB, 1.0, 10000.0));
+            const double probeMargin = getNum(adv, "probe_margin_percent",
+                                              static_cast<double>(cfg.probeMarginPercent));
+            cfg.probeMarginPercent = static_cast<int>(std::clamp(probeMargin, 0.0, 1000.0));
+            const double spinUp = getNum(adv, "probe_spinup_seconds",
+                                         static_cast<double>(cfg.probeSpinUpSeconds));
+            cfg.probeSpinUpSeconds = static_cast<int>(std::clamp(spinUp, 0.0, 3600.0));
             const double share = getNum(adv, "quarantine_max_share_percent",
                                         static_cast<double>(cfg.quarantineMaxSharePercent));
             cfg.quarantineMaxSharePercent = static_cast<int>(std::clamp(share, 0.0, 100.0));
@@ -333,6 +346,10 @@ bool ConfigManager::save(const Config& cfg, std::wstring* errorOut) const {
         { "quarantine_low_confidence", cfg.quarantineLowConfidence },
         { "verify_probe",         cfg.verifyProbeBeforeQuarantine },
         { "probe_timeout_seconds", cfg.probeTimeoutSeconds },
+        { "probe_local_mb_per_second", cfg.probeLocalMBPerSecond },
+        { "probe_share_mb_per_second", cfg.probeShareMBPerSecond },
+        { "probe_margin_percent", cfg.probeMarginPercent },
+        { "probe_spinup_seconds", cfg.probeSpinUpSeconds },
         { "quarantine_max_share_percent", cfg.quarantineMaxSharePercent },
         { "quarantine_wrong_audio_language", cfg.quarantineWrongAudioLanguage },
         { "language_accept_preferred_subs", cfg.languageAcceptPreferredSubs },

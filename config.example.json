@@ -75,6 +75,12 @@
     "quarantine_unparseable_names": true,
     "quarantine_low_confidence": true,
     "verify_probe": true,
+    "_probe_comment": "How long one ffprobe is allowed to take, worked out from the file itself: its size from the directory listing, read at probe_local_mb_per_second when it sits on a volume of this machine or probe_share_mb_per_second when it sits on a UNC share or a mapped network drive, plus probe_margin_percent for a slow moment and probe_spinup_seconds for a spinning disk to come up, never under probe_timeout_seconds (the floor, whatever the size) and never over a day. A file that runs out of its allowance is named in the log and left exactly where it is; it does not stop the run.",
+    "probe_timeout_seconds": 180,
+    "probe_local_mb_per_second": 60,
+    "probe_share_mb_per_second": 30,
+    "probe_margin_percent": 25,
+    "probe_spinup_seconds": 30,
     "quarantine_max_share_percent": 25,
 
     "_language_comment": "The third quarantine rule, off by default because it judges content, not the file: move files with no audio track in a preferred_language and no subtitle track in one either (folder 'Wrong language'). It reads the languages the scan already stored, so it needs no probing. language_accept_preferred_subs lets a subtitle track rescue a foreign-audio file; language_flag_unknown_audio decides whether audio streams with no language tag count; language_unknown_subs_are_missing decides whether untagged subtitles count as no subtitles; language_match_alias_tags folds fre/fra, ger/deu, chi/zho, en/eng. preferred_languages above is the list of languages you watch.",

@@ -122,7 +122,9 @@ Each tab has one button. Click through them in this order, still in dry run:
 5. **Review → Build Review Queue.** Everything the parsers could not resolve,
    in a file you can read and fix.
 6. **Quarantine → Quarantine Files.** Files ffprobe cannot read (each confirmed
-   by a second probe) and names that can never be worked out. Two further
+   by a second probe; a probe that runs out of the time the file's size and source
+   allow names that file in the log and leaves it exactly where it is) and names
+   that can never be worked out. Two further
    categories - exotic containers, and audio in a language outside your
    `preferred_languages` - are off until you switch them on under
    Settings → Advanced.

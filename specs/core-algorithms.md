@@ -220,10 +220,13 @@ Exclusions and invariants:
   earlier ones are what block filing the file. Output order is by path, so a
   plan is reproducible.
 * Unusable candidates are re-probed (unless verification is switched off),
-  each probe allowed `probe_timeout_seconds`, and only move when the probe
+  each probe allowed the time its own size and source work out from
+  `probe_local_mb_per_second` / `probe_share_mb_per_second`, floored at
+  `probe_timeout_seconds` (see Configuration), and only move when the probe
   fails again **for a file reason**. A tool failure (ffprobe missing, launch or
   pipe error) aborts the run; a probe that runs out of time, or whose output
-  never arrives, proves nothing, so that one file is named in the log, counted
+  never arrives, proves nothing, so that one file is named in the log - with the
+  allowance that ran out - counted
   and left where it is while the run continues. A file that probes cleanly
   stays put, and in apply mode its row is updated from the fresh probe.
 * Apply mode refuses the whole run when the plan exceeds

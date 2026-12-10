@@ -1,5 +1,74 @@
 # Version History
 
+## 0.14.0 - 2026-12-10 (one timeout for every file was the wrong number)
+
+- **A fixed probe timeout cannot fit a library this mixed.** 0.13.0 put the
+  timeout in Settings, but it was still one number for every file. A UHD disc rip
+  can be over 50 GB; the sources here are local spinning disks, local SSDs, a
+  Windows share and a Plex server. The network is 10 Gbit, but a share answers a
+  file request at about 30 MB/s whatever the wire says, and a local volume
+  measures nearer 60 MB/s. So the time one ffprobe gets is now worked out from the
+  file and where it lives, and the old key became the floor under it:
+  `probe_timeout_seconds` (**180**, clamped to 5..86400),
+  `probe_local_mb_per_second` (**60**), `probe_share_mb_per_second` (**30**),
+  `probe_margin_percent` (**25**, for a slow moment on the disk or the wire) and
+  `probe_spinup_seconds` (**30**, for a spindle to come up) - five fields in
+  Settings > Advanced. The allowance is
+  `ceil(MB / MB per second) * (100 + margin) / 100 + spin-up`, never under the
+  floor and never over a day, because one file must not hold up a whole-library
+  scan forever. A 1.4 GB file on the Plex share gets 93 s, a 50 GB file on that
+  share gets 2,164 s, and the same file on a local disk 1,098 s; a file with no
+  size in the directory listing gets the floor. `pathOnShare` picks the rate: a
+  UNC path or a `\\?\UNC\` path is a share, and a drive letter is asked of Windows
+  (`GetDriveTypeW` == `DRIVE_REMOTE`), so the four mapped network drives on this
+  machine read like the Plex share and the local volumes like local disks. The
+  scan, the quarantine re-probe and the Plex comparison all use it.
+- **A timeout line now shows its arithmetic**, because "timed out after 180s" said
+  nothing about whether the allowance was sensible:
+  `could not be read, left alone: <path> (ffprobe timed out after 93s (1470.3 MB
+  read at 30 MB/s on a share, +25%))`, and the run's summary reads
+  `... 1 file(s) could not be read inside the time their size and source allow,
+  and were left alone.`
+- **Verified in the app**, with the floor temporarily at 60 s so the file's own
+  allowance was in force: the Quarantine dry run over the same 2,104 candidates
+  finished, naming that file with `ffprobe timed out after 93s (1470.3 MB read at
+  30 MB/s on a share, +25%)` and
+  `DRY RUN: 2103 file(s) would be quarantined, nothing was moved. 1 file(s) could
+  not be read inside the time their size and source allow, and were left alone.` -
+  1,470 MB at 30 MB/s is 50 s, +25% is 63 s, +30 s spin-up is the 93 s in the log,
+  and the file was still on the share, untouched. Back at the 180 s floor the same
+  probe answered 170 s in with `no video stream or zero duration (file corrupt?)`,
+  a *file* verdict, so the run planned all 2,104 rows; run again at the same floor
+  it never answered and the file was left alone. Which of those two happens
+  depends on whether the share answers that day - the allowance is a safety net,
+  not a way to make probes fast, and a too-short one is what turns a
+  slow-but-answerable file into an unreadable one.
+- **The Settings tab could hide its own switches**, found while making room for
+  five more numbers: the Advanced block is painted straight onto the window, so
+  the log panel painted over the bottom of it, and at the smallest window the last
+  switches and every number after them were simply gone - the block wants three
+  columns of five rows, about 1000 px, and the window is 1000 px wide. The log now
+  leaves the block as much room as it leaves the form (`advHeightNeed` in
+  `gui/SettingsLayout.h`), the rows pack together down to a readable 18 px pitch,
+  and what still does not fit **scrolls**: the wheel over the tab, a thumb in a
+  narrow track at the tab's right edge, or a click on that track. Edit boxes that
+  scroll away are hidden and checkboxes outside the band cannot be clicked, so a
+  click always lands on the control it appears to be on, and the block is painted
+  only inside its band so it can never cover the log or the tab strip. The
+  window's minimum size is unchanged: every switch is reachable at it now.
+- **Tests: 9,333 -> 13,364 checks, 0 failures** (Debug and Release).
+  `test_ffprobe.cpp` works the allowance out by hand - the floor, a share against
+  a local volume, 1.4 GB and 50 GB files, a file with no listing, junk and
+  boundary rates, the one-day cap - and checks which paths count as a share (UNC,
+  `\\?\UNC\`, a long-path prefix, a relative path, an empty path) and that a real
+  file reports its size. `test_config.cpp` checks the five keys: defaults, clamps
+  at both ends, junk values, save/load round trip. `test_quarantine.cpp` expects
+  `Unverified` for the size-and-source timeout wording and for a stalled pipe
+  read. `test_settings_layout.cpp` measures the Advanced block (columns, captions,
+  numbers, the pitch floor) and every scroll rule - at every window and log height
+  and every offset, what hangs below the band is exactly what can be scrolled, and
+  the thumb stays inside the band.
+
 ## 0.13.0 - 2026-12-10 (one unreadable file stopped the whole quarantine)
 
 - **Reported from the running app:** the *Quarantine Files* tab appeared to do
@@ -33,10 +102,6 @@
   (`... 1 file(s) could not be read within 20s and were left alone.`), and the
   remaining candidates are planned normally. A tool-side failure now names the
   file it happened on as well.
-- **`advanced.probe_timeout_seconds`** (Settings > Advanced >
-  **Probe timeout (s)**, default **180**, clamped to 5..3600) replaces the
-  hard-coded 180 s at all three probe sites: the scan, the quarantine re-probe
-  and the Plex comparison. It is the sixth number in the Advanced columns.
 - **A stuck pipe reader could hang the timeout itself**, found while verifying:
   after `TerminateProcess`, `std::thread::join()` waited forever, because a
   process blocked in a read the kernel will not release is not reaped, so the

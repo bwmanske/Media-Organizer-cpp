@@ -239,6 +239,11 @@ static void t_probe_verdicts() {
     // candidates are sorted by path). Now: leave that file alone, carry on.
     CHECK(classifyProbeFailure(probeFail(L"ffprobe timed out after 180s")) == ProbeVerdict::Unverified);
     CHECK(classifyProbeFailure(probeFail(L"ffprobe timed out after 20s")) == ProbeVerdict::Unverified);
+    // What the program writes now carries how the allowance was built, which is
+    // still a read that ran out of time.
+    CHECK(classifyProbeFailure(probeFail(
+              L"ffprobe timed out after 2164s (50 GB read at 30 MB/s on a share, +25%)"))
+              == ProbeVerdict::Unverified);
     // The same when ffprobe exited but its output could not be read off the pipe.
     CHECK(classifyProbeFailure(probeFail(L"ffprobe produced no readable output (pipe read stalled)"))
               == ProbeVerdict::Unverified);

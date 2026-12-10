@@ -1,8 +1,11 @@
-// tests/test_ffprobe.cpp - deep probe parsing, track lists, schema migration
+// tests/test_ffprobe.cpp - deep probe parsing, track lists, the probe allowance,
+// schema migration
 #include "harness.h"
 #include "core/Database.h"
 #include "core/Ffprobe.h"
 #include "core/Jobs.h"
+
+#include <windows.h>
 
 #include <filesystem>
 
@@ -152,6 +155,113 @@ static void t_probe_failures() {
     CHECK(zeroDur.height == 720); // still reported, so the row keeps the value
 }
 
+// The probe allowance: what one file's read is allowed to cost. Sizes are exact
+// multiples of 1 MB = 1,048,576 bytes, so the expected numbers below can be worked
+// out by hand: seconds = ceil(MB / MB/s), +25%, +30s spin-up, never under 180s.
+static void t_probe_budget() {
+    BEGIN_TEST("probe allowance");
+    const ProbeLimits def;
+    CHECK(def.minSeconds == 180);
+    CHECK(def.localMBPerSecond == 60);
+    CHECK(def.shareMBPerSecond == 30);
+    CHECK(def.marginPercent == 25);
+    CHECK(def.spinUpSeconds == 30);
+
+    const long long MB = 1024LL * 1024LL;
+    // A 1024 MB file on a local disk: 18s at 60 MB/s, 23s with the margin, 53s
+    // once the spindle is allowed for - and the 180s floor takes over.
+    CHECK(probeBudgetSeconds(1024 * MB, false, def) == 180);
+    // 2048 MB on a share: 69s at 30 MB/s, 87s + 30s = 117s, still under the floor.
+    CHECK(probeBudgetSeconds(2048 * MB, true, def) == 180);
+    // A UHD disc rip's worth of bytes: 51200 MB at 30 MB/s is 1707s, 2134s with
+    // the margin, 2164s including the spin-up. Fixed timeouts of a few minutes
+    // report this file as unreadable every time.
+    CHECK(probeBudgetSeconds(50LL * 1024 * MB, true, def) == 2164);
+    // The same file on a local disk gets a third of it, and a share is always the
+    // slower of the two.
+    CHECK(probeBudgetSeconds(50LL * 1024 * MB, false, def) == 1098);
+    CHECK(probeBudgetSeconds(50LL * 1024 * MB, true, def) >
+          probeBudgetSeconds(50LL * 1024 * MB, false, def));
+    // Bigger file, longer allowance.
+    CHECK(probeBudgetSeconds(100LL * 1024 * MB, true, def) >
+          probeBudgetSeconds(50LL * 1024 * MB, true, def));
+    // No listing to read the size from: the floor is all there is.
+    CHECK(probeBudgetSeconds(0, true, def) == def.minSeconds);
+    CHECK(probeBudgetSeconds(-1, false, def) == def.minSeconds);
+    // A one-byte file still gets the floor: a file that opens badly can spend
+    // its whole read failing, whatever its size says.
+    CHECK(probeBudgetSeconds(1, false, def) == def.minSeconds);
+
+    // The floor, the margin and the spin-up all belong to the user.
+    ProbeLimits tuned;
+    tuned.minSeconds = 600;
+    CHECK(probeBudgetSeconds(1 * MB, false, tuned) == 600);
+    tuned.minSeconds = 0;                 // never allow a probe with no time in it
+    CHECK(probeBudgetSeconds(1 * MB, false, tuned) >= 1);
+    tuned = ProbeLimits{};
+    tuned.minSeconds = 1;
+    tuned.marginPercent = 0;
+    tuned.spinUpSeconds = 0;
+    CHECK(probeBudgetSeconds(2048 * MB, true, tuned) == 69);
+    // A rate of zero would mean "read it forever"; 1 MB/s is the floor.
+    tuned = ProbeLimits{};
+    tuned.minSeconds = 1;
+    tuned.localMBPerSecond = 0;
+    tuned.marginPercent = 0;
+    tuned.spinUpSeconds = 0;
+    CHECK(probeBudgetSeconds(1 * MB, false, tuned) == 1);
+    // Past a day a probe is not slow, it is stuck: the allowance stops scaling.
+    tuned = ProbeLimits{};
+    tuned.localMBPerSecond = 1;
+    CHECK(probeBudgetSeconds(200LL * 1024 * MB, false, tuned) == kProbeBudgetMaxSeconds);
+    CHECK(probeBudgetSeconds(200LL * 1024 * MB, false, tuned) == 24 * 60 * 60);
+}
+
+// Local volume or share - which decides which read speed the allowance is built
+// from. The UNC forms are decided by their spelling; a drive letter is asked of
+// Windows, which is why the local case uses the system drive.
+static void t_probe_share_detection() {
+    BEGIN_TEST("probe share detection");
+    // A drive letter is asked of Windows rather than guessed, so the local case
+    // uses a file the system guarantees: system32\kernel32.dll.
+    wchar_t sysDir[MAX_PATH] = {};
+    const DWORD n = GetSystemDirectoryW(sysDir, MAX_PATH);
+    CHECK(n > 0 && n < MAX_PATH);
+    const std::wstring localFile = std::wstring(sysDir, n) + L"\\kernel32.dll";
+    CHECK(!pathOnShare(localFile));
+    CHECK(!pathOnShare(L"C:\\media\\My Hero Academia.mkv"));
+    CHECK(pathOnShare(L"\\\\bmanske-plex-pc\\Plex-K\\Overflow\\a.mkv"));
+    CHECK(pathOnShare(L"\\\\?\\UNC\\server\\share\\a.mkv"));
+    // The long-path prefix in front of a local volume is still a local volume.
+    CHECK(!pathOnShare(L"\\\\?\\C:\\media\\a.mkv"));
+    CHECK(!pathOnShare(L"relative\\path\\a.mkv"));
+    CHECK(!pathOnShare(L""));
+
+    CHECK(probeFileSize(localFile) > 0);       // a real file reports a size
+    CHECK(probeFileSize(L"C:\\nope\\not-here.mkv") <= 0);
+}
+
+// The allowance is what a probe runs with, and the failure it produces says how
+// the number was arrived at.
+static void t_probe_limits_from_config() {
+    BEGIN_TEST("allowance from config");
+    Config cfg;
+    cfg.probeTimeoutSeconds = 90;
+    cfg.probeLocalMBPerSecond = 12;
+    cfg.probeShareMBPerSecond = 7;
+    cfg.probeMarginPercent = 50;
+    cfg.probeSpinUpSeconds = 10;
+    const ProbeLimits lim = probeLimitsFrom(cfg);
+    CHECK(lim.minSeconds == 90);
+    CHECK(lim.localMBPerSecond == 12);
+    CHECK(lim.shareMBPerSecond == 7);
+    CHECK(lim.marginPercent == 50);
+    CHECK(lim.spinUpSeconds == 10);
+    const long long MB = 1024 * 1024LL;
+    // 2048 MB / 12 MB/s = 171s, +50% = 257s, +10s = 267s.
+    CHECK(probeBudgetSeconds(2048 * MB, false, lim) == 267);
+}
+
 // The 0.4.x table, copied column for column from that release's schema.
 static const char* kLegacySchema = R"SQL(
     CREATE TABLE media_files (
@@ -271,6 +381,9 @@ void tests_ffprobe() {
     t_probe_levels();
     t_track_lists();
     t_probe_failures();
+    t_probe_budget();
+    t_probe_share_detection();
+    t_probe_limits_from_config();
     t_migration();
     t_provenance();
 }
