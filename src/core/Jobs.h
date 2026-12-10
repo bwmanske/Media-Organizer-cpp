@@ -19,22 +19,43 @@
 
 namespace mo {
 
+// One progress tick. The counts are the point: a bar that only knows a percentage
+// cannot say what it is a percentage *of*, and the GUI prints "x of y complete".
+//   total > 0  -> frac is done/total, and both counts are worth printing.
+//   total == 0 -> the job has no idea how far along it is (a crawl that discovers
+//                 its files as it goes); frac is -1 and only `label` can be shown.
+struct JobProgress {
+    double frac = -1.0;
+    long long done = 0;
+    long long total = 0;
+    std::wstring label; // what the job is counting, e.g. L"Looking up series on TVDB"
+};
+
 struct JobContext {
     Config cfg;
     Database* db = nullptr;
     Logger* log = nullptr;
     std::wstring mode;                       // DRY_RUN | APPLY
     std::atomic<bool>* cancel = nullptr;
-    // progress: fraction 0..1 or -1 for indeterminate; short label.
-    std::function<void(double, const std::wstring&)> progress;
+    std::function<void(const JobProgress&)> progress;
 
     PlanTable plan;                          // result table for GUI grids
     std::vector<std::pair<std::wstring, long long>> stats;
     std::wstring summary;                    // one-line human summary
 
     bool cancelRequested() const { return cancel && cancel->load(); }
-    void report(double frac, const std::wstring& label) const {
-        if (progress) progress(frac, label);
+    // Every job reports the same way: how many things it has done, and how many
+    // there are to do. A job that cannot know the second (the two tree crawls,
+    // before they have counted the tree) passes total = 0.
+    void report(long long done, long long total,
+                const std::wstring& label = std::wstring()) const {
+        if (!progress) return;
+        double frac = -1.0;
+        if (total > 0 && done >= 0) {
+            frac = static_cast<double>(done) / static_cast<double>(total);
+            if (frac > 1.0) frac = 1.0; // a count that overshoots a stale total
+        }
+        progress(JobProgress{frac, done, total, label});
     }
 };
 

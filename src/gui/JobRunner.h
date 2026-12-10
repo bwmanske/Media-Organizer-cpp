@@ -16,7 +16,7 @@ namespace mo {
 // Messages posted to the owner window. The struct pointers are heap owned;
 // the window procedure must delete them after handling.
 constexpr UINT WM_APP_LOG = WM_APP + 1;      // lParam = PostedLog*
-constexpr UINT WM_APP_PROGRESS = WM_APP + 2; // wParam = percent (-1 = indeterminate)
+constexpr UINT WM_APP_PROGRESS = WM_APP + 2; // lParam = PostedProgress*
 constexpr UINT WM_APP_DONE = WM_APP + 3;     // lParam = PostedDone*
 
 struct PostedLog {
@@ -27,6 +27,11 @@ struct PostedDone {
     std::wstring jobName;
     bool ok;
     std::wstring message;
+};
+// A progress tick, straight from JobProgress: the counts as well as the fraction,
+// because the bar prints "x of y complete" rather than a bare percentage.
+struct PostedProgress {
+    JobProgress p;
 };
 
 class JobRunner {

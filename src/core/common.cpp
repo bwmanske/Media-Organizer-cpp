@@ -138,6 +138,35 @@ int naturalCompare(const std::wstring& a, const std::wstring& b) {
     return 0;
 }
 
+std::wstring formatProgressText(double frac, long long done, long long total,
+                                const std::wstring& label) {
+    // Two decimals: on a 67,000 file scan the whole-number percentage sits still
+    // for a minute at a time, which reads as a stalled job.
+    auto percent = [](double f) {
+        if (f < 0.0) f = 0.0;
+        if (f > 1.0) f = 1.0; // a count that walked past a total that changed
+        wchar_t buf[32];
+        std::swprintf(buf, sizeof(buf) / sizeof(buf[0]), L"%.2f%%", f * 100.0);
+        return std::wstring(buf);
+    };
+    if (total > 0)
+        return percent(static_cast<double>(done) / static_cast<double>(total)) +
+               L"  -  " + std::to_wstring(done) + L" of " + std::to_wstring(total) +
+               L" complete";
+    if (frac >= 0.0) return percent(frac);
+    return label;
+}
+
+std::wstring formatProgressTextWithLabel(double frac, long long done, long long total,
+                                         const std::wstring& label) {
+    if (total <= 0 || label.empty()) return formatProgressText(frac, done, total, label);
+    // A job that counts several phases in a row - TV organize counts 481 series
+    // lookups and then 2950 files - jumps from one "N of N complete" back to
+    // "0 of M", and the phase name is what makes that read as two phases rather
+    // than a job that finished and restarted.
+    return label + L"  -  " + formatProgressText(frac, done, total, label);
+}
+
 // ---------------------------------------------------------------------------
 // Time
 // ---------------------------------------------------------------------------

@@ -392,6 +392,9 @@ void MainWindow::onPaint() {
 
         const gp::Font* fUi = makeFont(g, 12.0f, false);
         const gp::Font* fBold = makeFont(g, 12.0f, true);
+        // The progress bar is 16 px tall, so its text is a step smaller than the
+        // UI font: at 12 px the line box no longer fits inside the bar.
+        const gp::Font* fBar = makeFont(g, 11.0f, false);
         static gp::Font* fMono = nullptr;
         if (!fMono) {
             gp::FontFamily monoFamily(L"Consolas");
@@ -474,7 +477,7 @@ void MainWindow::onPaint() {
             for (int d = -14; d <= 14; d += 14)
                 g.DrawLine(&mark, mid + d - 5, y, mid + d + 5, y);
         }
-        progress_.draw(g);
+        progress_.draw(g, *fBar);
         if (tab_ == TAB_SETTINGS) {
             // The numeric Advanced fields' labels are painted last: the log panel
             // fills its whole rectangle, and a short window can bring a column of
@@ -1134,7 +1137,12 @@ void MainWindow::runJob(const wchar_t* script, std::function<JobOutcome(JobConte
         addLocalLog(3, L"The database is not open; cannot run jobs.");
         return;
     }
-    progress_.pct = 0;
+    // A new job starts with nothing to show yet: no counts and no fraction, so the
+    // bar is stripes and the label alone until the job reports its first tick.
+    progress_.frac = -1.0;
+    progress_.done = 0;
+    progress_.total = 0;
+    progress_.label = std::wstring(L"Starting ") + script;
     setJobButtonsEnabled(false);
     if (!runner_->start(script, std::move(fn))) {
         addLocalLog(2, L"Failed to start job.");
@@ -1965,13 +1973,34 @@ void MainWindow::onAppLog(PostedLog* m) {
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
+void MainWindow::onAppProgress(PostedProgress* m) {
+    progress_.frac = m->p.frac;
+    progress_.done = m->p.done;
+    progress_.total = m->p.total;
+    progress_.label = m->p.label;
+    delete m;
+    InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
 void MainWindow::onAppDone(PostedDone* m) {
     lastJobScript_ = m->jobName;
     lastJobMessage_ = m->message.empty() ? (m->ok ? L"OK" : L"failed") : m->message;
     addLocalLog(m->ok ? 1 : 3, L"[" + m->jobName + L"] " + lastJobMessage_);
     applyJobPlan(m->jobName);
+    const bool ok = m->ok;   // read before `m` is deleted, not after
     delete m;
-    progress_.pct = 100;
+    // A job that finished closes the bar at 100%, with the last counts it was given
+    // rounded up to the full set, so it reads "2950 of 2950 complete" rather than
+    // stopping wherever the last tick happened to land. A job that was cancelled or
+    // failed keeps the counts it stopped at: a bar that fills to 100% because the
+    // job was stopped is a lie about what happened.
+    if (ok) {
+        progress_.frac = 1.0;
+        if (progress_.total > 0) progress_.done = progress_.total;
+        progress_.label = L"Done";
+    } else {
+        progress_.label = L"Stopped";
+    }
     // Whatever the job proposed is now in plan_actions: reload it so the plan
     // tabs show the proposal the moment the job finishes.
     reloadPlanRows();
@@ -2067,8 +2096,7 @@ LRESULT MainWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         onAppLog(reinterpret_cast<PostedLog*>(lParam));
         return 0;
     case WM_APP_PROGRESS:
-        progress_.pct = static_cast<int>(static_cast<int>(wParam));
-        InvalidateRect(hwnd_, nullptr, FALSE);
+        onAppProgress(reinterpret_cast<PostedProgress*>(lParam));
         return 0;
     case WM_APP_DONE:
         onAppDone(reinterpret_cast<PostedDone*>(lParam));

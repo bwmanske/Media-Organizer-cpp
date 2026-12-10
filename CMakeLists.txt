@@ -5,7 +5,7 @@
 # -----------------------------------------------------------------------------
 cmake_minimum_required(VERSION 3.21)
 project(MediaOrganizer
-        VERSION 0.10.1
+        VERSION 0.11.0
         DESCRIPTION "Windows media library organizer (Win32 + GDI+ GUI)"
         LANGUAGES C CXX)
 
@@ -125,6 +125,7 @@ tests/test_plex.cpp
     tests/test_plan.cpp
     tests/test_tvdb.cpp
     tests/test_logview.cpp
+    tests/test_progress.cpp
 )
 target_link_libraries(mo_tests PRIVATE mo_core)
 target_include_directories(mo_tests PRIVATE src)

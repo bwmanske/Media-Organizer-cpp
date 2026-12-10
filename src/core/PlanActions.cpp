@@ -312,8 +312,8 @@ JobOutcome applyStagedPlan(JobContext& ctx, const std::wstring& scriptFilter) {
             return { false, L"Apply plan cancelled after " + std::to_wstring(applied) +
                             L" action(s)." };
         const PlanAction& a = pending[i];
-        ctx.report(static_cast<double>(i) / pending.size(),
-                   L"Releasing " + std::to_wstring(pending.size() - i) + L" action(s)");
+        ctx.report(static_cast<long long>(i) + 1, static_cast<long long>(pending.size()),
+                   L"Releasing staged actions");
         if (a.action == planaction::DELETE_FILE) {
             ++refused;
             ctx.plan.rows.push_back({ std::to_wstring(a.id), a.script, a.action,

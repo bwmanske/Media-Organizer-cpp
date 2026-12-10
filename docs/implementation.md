@@ -36,7 +36,8 @@ exposed as a `job*` function taking a `JobContext`
 flag, a progress callback, and a `PlanTable` the job fills with rows for
 the UI grid. The GUI runs a job on one worker thread (`JobRunner`) and
 marshals results back with `PostMessage` (`WM_APP+1` log lines,
-`WM_APP+2` progress percent, `WM_APP+3` completion). The CLI creates the
+`WM_APP+2` a `JobProgress` - counts, not a bare percent - as a
+`PostedProgress*`, `WM_APP+3` completion). The CLI creates the
 same `JobContext` and calls the same functions synchronously, so both
 front ends share behavior exactly.
 
@@ -613,6 +614,42 @@ same `visibleLines()` bounds the wheel scroll (`scrollBack <= lines.size() -
 visibleLines()`), so scrolling back can never empty the bottom of the panel, and a
 positive notch looks back through older lines, matching the grid's wheel above it
 (which is why the grid call passes `-notches` and the log call passes `notches`).
+
+The progress bar is driven by **counts**, not by a percentage: `JobContext::report
+(done, total, label)` derives `frac` in one place (`src/core/Jobs.h`) and hands the
+UI a `JobProgress{frac, done, total, label}`, which `JobRunner` posts as
+`PostedProgress*` in `WM_APP+2`'s `lParam`. The worker drops a tick when nothing the
+bar prints would change - both counts the same **and** the same label - because a
+per-file job reports per file and every tick would otherwise queue a repaint; a
+season boundary in TV organize leaves the counts where they are and changes only the
+name, and that tick is worth posting. The CLI throttles by percent instead (one line
+per half percent) and resets its throttle whenever the total changes, since a second
+phase restarts at 0 and would otherwise print nothing at all.
+
+A crawl has no total before it crawls, so scan and cleanup make one with
+`countCrawlTargets` (`src/core/Jobs.cpp`): an enumeration-only pass over the same
+tree with the same extension filter, no stat and no probe, which answers Cancel as
+it goes and reports `n, 0` as it counts so the bar's stripes move. That costs one
+extra directory enumeration per root, which is what buys a real percentage for the
+crawl itself.
+
+Each phase announces itself with `report(0, total, phase)` before its loop, because
+a bar left at the previous phase's `481 of 481` while the next phase's setup runs
+reads as a finished job - and because a per-item report at the **end** of a loop
+body never fires for the iterations that `continue`: TV organize's planning loop
+counted only the files that got a plan, so a dry run that skipped the unmatched
+files reported nothing for the whole phase. Counting at the top of the body, whether
+or not the file ends up in the plan, is what makes the count agree with the total.
+
+The wording is `formatProgressText` in `core/common.cpp` rather than a method on the
+widget so it can be tested without a window; `formatProgressTextWithLabel` prefixes
+the phase name, and `ProgressBar::draw` measures it with the bar's font and falls
+back to the numbers alone - the label is what gets dropped when the bar is too
+narrow, never the counts. On completion `MainWindow::onAppDone` closes the bar at
+100% only for a job that actually finished; a cancelled or failed job keeps its last
+counts. (That snap used to be unconditional, and the handler read `m->ok` **after**
+`delete m`, so a cancelled job showed a full bar - the same message pointer, freed
+and then read.)
 
 The process is not DPI-aware (no manifest), so all coordinates are in
 96-dpi space; consequently fonts use `UnitPixel`, not `UnitPoint`, or

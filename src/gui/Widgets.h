@@ -169,11 +169,27 @@ struct LogView {
     void draw(gp::Graphics& g, const gp::Font& mono) const;
 };
 
-// Horizontal progress bar, -1 = indeterminate (busy stripe).
+// Horizontal progress bar. It carries what the job reported - the counts, not just
+// a percentage - and prints them in the middle of the bar.
 struct ProgressBar {
-    int pct = 0;
+    // `total == 0` means the job does not know how many things there are (a crawl
+    // before it has counted the tree), so there is no percentage to print and the
+    // label is all the bar can say; `frac < 0` is the same case from the bar's
+    // side: nothing to fill it with.
+    double frac = -1.0;
+    long long done = 0;
+    long long total = 0;
+    std::wstring label;
     gp::Rect rc{0, 0, 0, 0};
-    void draw(gp::Graphics& g) const;
+
+    // "12.34%  -  1234 of 10000 complete", or the counts' absence: a bare
+    // percentage when a job has a fraction but no counts, the label when it has
+    // neither. Split out because it is the part worth testing.
+    std::wstring centerText() const;
+    // The same line with the job's phase in front of it ("Planning The Chi S2  -
+    // 12.34%  -  364 of 2950 complete"), used when the bar is wide enough.
+    std::wstring centerTextWithLabel() const;
+    void draw(gp::Graphics& g, const gp::Font& font) const;
 };
 
 // Text helpers.

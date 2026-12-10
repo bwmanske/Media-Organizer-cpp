@@ -1,6 +1,7 @@
 #include "gui/Widgets.h"
 
 #include <algorithm>
+#include <cstdio>   // swprintf: the bar's two-decimal percentage
 #include <cstdlib>
 #include <map>
 #include <memory>
@@ -409,17 +410,59 @@ void LogView::draw(gp::Graphics& g, const gp::Font& mono) const {
 
 // -------------------------------------------------------------- progress bar
 
-void ProgressBar::draw(gp::Graphics& g) const {
+std::wstring ProgressBar::centerText() const {
+    return formatProgressText(frac, done, total, label);
+}
+
+std::wstring ProgressBar::centerTextWithLabel() const {
+    return formatProgressTextWithLabel(frac, done, total, label);
+}
+
+void ProgressBar::draw(gp::Graphics& g, const gp::Font& font) const {
     gp::SolidBrush bkg(Theme::kPanel);
     g.FillRectangle(&bkg, rc);
     gp::Pen border(Theme::kGridline);
     g.DrawRectangle(&border, rc);
-    if (pct < 0) return; // indeterminate: empty bar (spinner drawn by owner)
-    const int w = (int)((double)rc.Width * std::clamp(pct, 0, 100) / 100.0);
-    if (w > 0) {
-        gp::SolidBrush fill(Theme::kAccent);
-        g.FillRectangle(&fill, gp::Rect(rc.X, rc.Y + 2, w, rc.Height - 4));
+
+    gp::GraphicsState state = g.Save();
+    g.SetClip(rc); // whatever is drawn below is the bar's own rectangle only
+    if (frac >= 0.0) {
+        const int w = static_cast<int>((double)(rc.Width - 2) * std::clamp(frac, 0.0, 1.0));
+        if (w > 0) {
+            gp::SolidBrush fill(Theme::kAccent);
+            g.FillRectangle(&fill, gp::Rect(rc.X + 1, rc.Y + 2, w, rc.Height - 4));
+        }
+    } else {
+        // No total: the bar cannot honestly claim how far along the job is, so it
+        // says the job is working instead - stripes that advance with the count.
+        // Translucent on purpose: opaque accent would look like a bar half full,
+        // which is the one claim there is no basis for.
+        gp::SolidBrush stripe(gp::Color(0x4A, 0x0E, 0x63, 0x9C));
+        constexpr int kPeriod = 16, kWidth = 8;
+        const int off = (int)(done % 8) * (kPeriod / 8);
+        for (int x = rc.X - kPeriod + off; x < rc.X + rc.Width; x += kPeriod)
+            g.FillRectangle(&stripe, gp::Rect(x, rc.Y + 2, kWidth, rc.Height - 4));
     }
+
+    // The phase name goes in front of the numbers when the bar is wide enough for
+    // both: TV organize counts 481 series lookups and then 2950 files, so a bar
+    // that reads "100.00% - 481 of 481 complete" and falls back to "0.00% - 0 of
+    // 2950 complete" is two phases, not a job that finished and started again -
+    // but only the label says so. Too narrow: keep the numbers, drop the name.
+    const float maxW = static_cast<float>(rc.Width) - 8.0f;
+    const gp::RectF measureBox(0, 0, 1000000.0f, 100.0f); // no wrapping while measuring
+    const auto fits = [&](const std::wstring& s) {
+        gp::RectF bound;
+        g.MeasureString(s.c_str(), (int)s.size(), &font, measureBox, &bound);
+        return bound.Width <= maxW;
+    };
+    std::wstring text = centerTextWithLabel();
+    if (text.empty() || !fits(text)) text = centerText();
+    if (!text.empty()) {
+        if (!fits(text)) text = fitText(g, text, font, maxW);
+        drawText(g, rc, text, font, Theme::kText, gp::StringAlignmentCenter);
+    }
+    g.Restore(state);
 }
 
 } // namespace mo

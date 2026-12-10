@@ -78,6 +78,35 @@ void walkFiles(const std::wstring& root, const std::function<bool(const std::wst
     }
 }
 
+// How many files one of the two crawls is about to walk. A crawl discovers its work
+// as it goes, so without this pass it has no total and the progress bar can only
+// count up; with it, the bar knows how far along the crawl is. Enumeration only -
+// no stat, no probe, no database - so it costs one extra directory pass and
+// nothing else. `cfg` non-null counts only what the scan would look at (its per-file
+// test is the media extension); `cfg` null counts every file, which is what the
+// cleanup crawl judges. Cancellation is honored: a Cancel pressed during the count
+// pass stops the job rather than making it wait for the count to finish.
+long long countCrawlTargets(const JobContext& ctx, const std::wstring& root,
+                            const Config* cfg, bool* cancelledOut) {
+    long long n = 0;
+    walkFiles(root, [&](const std::wstring& fullPath) -> bool {
+        if (ctx.cancel && ctx.cancel->load()) {
+            *cancelledOut = true;
+            return false;
+        }
+        if (!cfg || cfg->isKnownMediaExtension(extLowerOf(fullPath))) {
+            ++n;
+            // The count is a crawl of its own and can take a while on a network
+            // share, so it says so: no total to divide by yet, but the label names
+            // what it is doing and the count keeps the bar's stripes moving.
+            if (n % 200 == 0)
+                ctx.report(n, 0, L"Counting files under " + root);
+        }
+        return true;
+    });
+    return n;
+}
+
 double calculateQualityScore(const ProbeResult& meta, const Config& cfg) {
     double score = 0.0;
     score += meta.height * cfg.scoreWeightHeight;
@@ -258,19 +287,39 @@ JobOutcome jobScanInventory(JobContext& ctx, bool refreshAll) {
     for (const auto& root : cfg.sourceDrives) roots.push_back({ root, L"source" });
     for (const auto& root : cfg.plexDrives)   roots.push_back({ root, L"plex" });
 
+    // The progress counts run across all the roots: `crawlDone` is the number of
+    // media files looked at so far and `crawlTotal` the number that will be, both
+    // established by the counting pass below.
+    long long crawlDone = 0, crawlTotal = 0;
+
     for (const auto& [rootDir, rootKind] : roots) {
         const bool isPlexRoot = rootKind == L"plex" && cfg.plexMarkCurated;
         if (!isDirectory(rootDir)) {
             log.warning(L"[SCAN] Path not found, skipping: " + rootDir);
             continue;
         }
-        log.info(L"[SCAN] Crawling " + rootDir +
-                 (isPlexRoot ? L" (Plex library) ..." : L" ..."));
+        bool countCancelled = false;
+        const long long rootTotal = countCrawlTargets(ctx, rootDir, &cfg, &countCancelled);
+        if (countCancelled)
+            return { false, L"Scan cancelled while counting files under " + rootDir };
+        crawlTotal += rootTotal;
+        // The count is in, so the bar switches from stripes to a real percentage
+        // here rather than at the first file that happens to be probed.
+        ctx.report(crawlDone, crawlTotal, L"Scanning " + rootDir);
+        log.info(L"[SCAN] Crawling " + rootDir + L" (" + std::to_wstring(rootTotal) +
+                 L" media file(s)" + (isPlexRoot ? L", Plex library" : L"") + L") ...");
+        long long visitedHere = 0;
         walkFiles(rootDir, [&](const std::wstring& fullPath) -> bool {
             if (ctx.cancelRequested()) return false;
             const std::wstring filename = baseNameOf(fullPath);
             const std::wstring ext = extLowerOf(fullPath);
             if (!cfg.isKnownMediaExtension(ext)) return true;
+            // Every file with a known media extension is one of the counted ones,
+            // whether it is then probed, re-parsed or skipped as unchanged.
+            ++visitedHere;
+            ++crawlDone;
+            if (visitedHere % 10 == 0 || visitedHere == rootTotal)
+                ctx.report(crawlDone, crawlTotal, L"Scanning " + rootDir);
 
             auto existingRows = db.getFiles("file_path = ?", { SqlValue::of(fullPath) });
             const MediaFile* existing = existingRows.empty() ? nullptr : &existingRows[0];
@@ -412,8 +461,6 @@ JobOutcome jobScanInventory(JobContext& ctx, bool refreshAll) {
                      L", source=" + parsed.source + L")");
             ctx.plan.rows.push_back({ fullPath, parsed.mediaType, statusStr, parsed.title });
             ++scanned;
-            if (scanned % 20 == 0)
-                ctx.report(-1.0, L"Scanned " + std::to_wstring(scanned) + L" files");
             return true;
         });
         if (ctx.cancelRequested())
@@ -473,14 +520,27 @@ JobOutcome jobCleanupJunk(JobContext& ctx) {
     struct JunkHit { std::wstring path; std::wstring mediaType; std::wstring qReason; };
     std::vector<JunkHit> hits;
 
+    long long crawlDone = 0, crawlTotal = 0;
     for (const auto& rootDir : cfg.sourceDrives) {
         if (!isDirectory(rootDir)) {
             log.warning(L"[CLEAN] Path not found, skipping: " + rootDir);
             continue;
         }
-        log.info(L"[CLEAN] Scanning " + rootDir + L" ...");
+        bool countCancelled = false;
+        const long long rootTotal = countCrawlTargets(ctx, rootDir, nullptr, &countCancelled);
+        if (countCancelled)
+            return { false, L"Cleanup cancelled while counting files under " + rootDir };
+        crawlTotal += rootTotal;
+        ctx.report(crawlDone, crawlTotal, L"Checking " + rootDir);
+        log.info(L"[CLEAN] Scanning " + rootDir + L" (" + std::to_wstring(rootTotal) +
+                 L" file(s)) ...");
+        long long visitedHere = 0;
         walkFiles(rootDir, [&](const std::wstring& fullPath) -> bool {
             if (ctx.cancelRequested()) return false;
+            ++visitedHere;
+            ++crawlDone;
+            if (visitedHere % 25 == 0 || visitedHere == rootTotal)
+                ctx.report(crawlDone, crawlTotal, L"Checking " + rootDir);
             const std::wstring filename = baseNameOf(fullPath);
             const auto sizeOpt = fileSizeOf(fullPath);
             if (!sizeOpt) {
@@ -517,7 +577,13 @@ JobOutcome jobCleanupJunk(JobContext& ctx) {
 
     if (ctx.mode == runmode::APPLY) {
         std::vector<PlanAction> staged;
+        long long hitNo = 0;
+        // Phase start, so the crawl's finished count is replaced by this phase's
+        // counts instead of leaving the bar at 100% while the plan is being staged.
+        ctx.report(0, static_cast<long long>(hits.size()), L"Staging junk actions");
         for (const auto& hit : hits) {
+            ++hitNo;
+            ctx.report(hitNo, static_cast<long long>(hits.size()), L"Staging junk actions");
             auto rows = db.getFiles("file_path = ?", { SqlValue::of(hit.path) });
             PlanAction a;
             a.action = planaction::QUARANTINE;
@@ -642,8 +708,12 @@ JobOutcome jobFindDuplicates(JobContext& ctx) {
                               SqlValue::of(std::wstring(status::PLANNED)),
                               SqlValue::of(std::wstring(L"UNKNOWN")) });
     std::vector<MediaFile> onDisk;
-    for (const auto& r : rows)
-        if (pathExists(r.filePath)) onDisk.push_back(r);
+    for (size_t i = 0; i < rows.size(); ++i) {
+        if ((i + 1) % 50 == 0 || i + 1 == rows.size())
+            ctx.report(static_cast<long long>(i) + 1, static_cast<long long>(rows.size()),
+                       L"Checking files on disk");
+        if (pathExists(rows[i].filePath)) onDisk.push_back(rows[i]);
+    }
     log.info(L"Considering " + std::to_wstring(onDisk.size()) + L" files on disk.");
 
     auto groups = buildDuplicateGroups(onDisk, cfg);
@@ -651,7 +721,14 @@ JobOutcome jobFindDuplicates(JobContext& ctx) {
     ctx.plan.columns = { L"group", L"key", L"keep", L"keep_score", L"quarantine",
                          L"quarantine_count", L"media_type" };
     int keepCount = 0, quarantineCount = 0;
+    long long groupNo = 0;
+    // Phase start: the on-disk check ended on its own "N of N", and this phase
+    // counts groups, so the bar needs a fresh count rather than a stale 100%.
+    ctx.report(0, static_cast<long long>(groups.size()), L"Ranking duplicate groups");
     for (auto& g : groups) {
+        ++groupNo;
+        ctx.report(groupNo, static_cast<long long>(groups.size()),
+                   L"Ranking duplicate groups");
         std::sort(g.files.begin(), g.files.end(), dupRankLess);
         const MediaFile& keeper = g.files[0];
         ++keepCount;
@@ -812,8 +889,12 @@ JobOutcome jobOrganizeTv(JobContext& ctx) {
     // purpose: a match found for one year is never reused for another
     // ("Ben 10" is not "Ben 10 (2016)").
     std::map<std::pair<std::wstring, int>, std::shared_ptr<TvdbSeriesInfo>> seriesByKey;
+    long long lookupNo = 0;
+    const long long lookupsTotal = static_cast<long long>(lookups.size());
     for (auto& [key, lk] : lookups) {
         if (ctx.cancelRequested()) return { false, L"TV organize cancelled" };
+        ++lookupNo;
+        ctx.report(lookupNo, lookupsTotal, L"Looking up series on TVDB");
         TvdbSeriesInfo best;
         std::vector<std::wstring> candidates;
         std::wstring matchedQuery;
@@ -873,7 +954,6 @@ JobOutcome jobOrganizeTv(JobContext& ctx) {
         log.info(L"[TVDB] '" + matchedQuery + L"' -> " + outName + L" (" +
                  (best.year ? std::to_wstring(*best.year) : L"?") +
                  L") tvdb_id=" + std::to_wstring(best.tvdbId) + derived);
-        ctx.report(-1.0, L"Resolved " + std::to_wstring(seriesByKey.size()) + L" series");
     }
 
     // Group by (tvdb_id, season).
@@ -893,6 +973,15 @@ JobOutcome jobOrganizeTv(JobContext& ctx) {
     ctx.plan.columns = { L"show", L"year", L"season", L"status", L"have",
                          L"expected", L"missing_episodes", L"files" };
     int moves = 0;
+    // The second half of the job - naming and placing every file in every matched
+    // season - has a size that is known before it starts, so it gets its own count.
+    long long planRows = 0, planDone = 0;
+    for (const auto& [key, files] : groups)
+        planRows += static_cast<long long>(files.size());
+    // Say so the moment this phase starts: the pairing phase ended on its own
+    // "481 of 481", and a bar left there reads as a finished job while the longest
+    // part of the work is only beginning.
+    ctx.report(0, planRows, L"Planning TV folders");
     std::vector<PlanAction> staged;
     for (auto& [key, files] : groups) {
         if (ctx.cancelRequested()) return { false, L"TV organize cancelled" };
@@ -900,6 +989,9 @@ JobOutcome jobOrganizeTv(JobContext& ctx) {
         const std::wstring show = info->engName.empty() ? info->name : info->engName;
         const int year = info->year.value_or(0);
         const int season = key.second;
+        // Per season as well as per file: deciding a season's directory can walk
+        // the tree and check names before any file gets a plan of its own.
+        ctx.report(planDone, planRows, L"Planning " + show + L" S" + std::to_wstring(season));
         auto expectedIt = info->seasonCounts.find(season);
         const std::optional<int> expected =
             expectedIt != info->seasonCounts.end() ? std::optional<int>(expectedIt->second)
@@ -999,6 +1091,13 @@ JobOutcome jobOrganizeTv(JobContext& ctx) {
         }
 
         for (const auto* f : files) {
+            // Counted at the top of the iteration: a file that turns out to need no
+            // move is still a file the job looked at, and leaving it out would make
+            // the count disagree with planRows.
+            ++planDone;
+            if (planDone % 25 == 0 || planDone == planRows)
+                ctx.report(planDone, planRows,
+                           L"Planning " + show + L" S" + std::to_wstring(season));
             const int ep = *f->episode;
             TvdbEpisode epData;
             auto epIt = info->episodesMap.find({ season, ep });
@@ -1052,7 +1151,6 @@ JobOutcome jobOrganizeTv(JobContext& ctx) {
                     { "episode_name", SqlValue::fromStr(epName) },
                     { "tvdb_id", SqlValue::of(info->tvdbId) } });
             }
-            ctx.report(-1.0, L"TV moves: " + std::to_wstring(moves));
         }
     }
 
@@ -1119,8 +1217,12 @@ JobOutcome jobOrganizeMovies(JobContext& ctx) {
     }
 
     std::map<std::pair<std::wstring, int>, std::shared_ptr<TmdbMovieInfo>> movieByKey;
+    long long movieLookupNo = 0;
+    const long long movieLookupsTotal = static_cast<long long>(onDisk.size());
     for (const auto& r : onDisk) {
         if (ctx.cancelRequested()) return { false, L"Movie organize cancelled" };
+        ++movieLookupNo;
+        ctx.report(movieLookupNo, movieLookupsTotal, L"Looking up movies on TMDB");
         const std::wstring title = r.officialName.empty() ? r.parsedTitle : r.officialName;
         const int year = r.officialYear ? *r.officialYear : r.year.value_or(0);
         if (title.empty() || movieByKey.count({ title, year })) continue;
@@ -1164,7 +1266,6 @@ JobOutcome jobOrganizeMovies(JobContext& ctx) {
         log.info(L"[TMDB] '" + title + L"' -> " + info.title + L" (" +
                  (info.year ? std::to_wstring(*info.year) : L"?") +
                  L") tmdb_id=" + std::to_wstring(info.tmdbId));
-        ctx.report(-1.0, L"Resolved " + std::to_wstring(movieByKey.size()) + L" movies");
     }
 
     std::map<std::pair<std::wstring, int>, std::vector<const MediaFile*>> groups;
@@ -1182,10 +1283,17 @@ JobOutcome jobOrganizeMovies(JobContext& ctx) {
     ctx.plan.columns = { L"title", L"year", L"status", L"files" };
     int moves = 0, quarantined = 0;
     std::vector<PlanAction> staged;
+    long long movieGroupNo = 0;
+    // Phase start: the lookups ended on "N of N", and this phase counts groups, so
+    // without a fresh start the bar would sit at 100% while the plan is built.
+    ctx.report(0, static_cast<long long>(groups.size()), L"Planning movie folders");
     for (auto& [key, files] : groups) {
         if (ctx.cancelRequested()) return { false, L"Movie organize cancelled" };
         const std::wstring& title = key.first;
         const int year = key.second;
+        ++movieGroupNo;
+        ctx.report(movieGroupNo, static_cast<long long>(groups.size()),
+                   L"Planning movie folders");
 
         std::vector<const MediaFile*> sorted = files;
         std::sort(sorted.begin(), sorted.end(),
@@ -1252,7 +1360,6 @@ JobOutcome jobOrganizeMovies(JobContext& ctx) {
                 { "official_year", SqlValue::of(year) },
                 { "tmdb_id", SqlValue::of(groupInfo[key]->tmdbId) } });
         }
-        ctx.report(-1.0, L"Movie moves: " + std::to_wstring(moves));
     }
 
     if (!ctx.plan.rows.empty()) {
@@ -1279,12 +1386,14 @@ JobOutcome jobOrganizeMovies(JobContext& ctx) {
 // Review queue (review_queue.py)
 // ---------------------------------------------------------------------------
 JobOutcome jobGenerateReviewQueue(JobContext& ctx) {
+    ctx.report(0, 1, L"Writing the review queue");
     const auto [jsonPath, mdPath, count] = generateReviewQueue(*ctx.db, ctx.cfg);
     ctx.plan.columns = { L"id", L"file_path", L"media_type", L"reason" };
     for (const auto& r : ctx.db->getFiles("status = ?",
              { SqlValue::of(std::wstring(status::NEEDS_REVIEW)) })) {
         ctx.plan.rows.push_back({ std::to_wstring(r.id), r.filePath, r.mediaType, r.reviewReason });
     }
+    ctx.report(1, 1, L"Review queue: " + std::to_wstring(count) + L" file(s)");
     ctx.stats.emplace_back(L"queued files", count);
     ctx.summary = L"Review queue generated: " + std::to_wstring(count) + L" file(s)";
     ctx.log->info(ctx.summary);
@@ -1387,8 +1496,12 @@ JobOutcome jobApplyDecisions(JobContext& ctx) {
 
     ctx.plan.columns = { L"id", L"action", L"from", L"to", L"note" };
     int applied = 0, skipped = 0, failed = 0;
+    long long decisionNo = 0;
+    const long long decisionsTotal = static_cast<long long>(decisions.size());
     for (const auto& d : decisions) {
         if (ctx.cancelRequested()) return { false, L"Apply decisions cancelled" };
+        ++decisionNo;
+        ctx.report(decisionNo, decisionsTotal, L"Applying decisions");
         if (!d.valid) {
             log.warning(L"Skipping invalid decision (id/action).");
             ++skipped;

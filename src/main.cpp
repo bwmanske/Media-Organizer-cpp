@@ -281,13 +281,39 @@ static int runCli(int argc, wchar_t** argv) {
     ctx.mode = cfg.dryRun ? runmode::DRY_RUN : runmode::APPLY;
     std::atomic<bool> cancel(false);
     ctx.cancel = &cancel;
-    int lastPct = -100;
-    ctx.progress = [&lastPct](double frac, const std::wstring& label) {
-        const int pct = frac < 0 ? -1 : static_cast<int>(frac * 100.0);
-        if (pct >= 0 && pct - lastPct < 5 && pct != 100) return;
-        lastPct = pct;
-        if (pct < 0) std::wcout << L"  ... " << label << L"\n";
-        else std::wcout << L"  " << pct << L"% " << label << L"\n";
+    long long lastPrinted = -1; // the percent of the last line, in thousandths
+    long long lastTotal = -1;   // the total of the last line: its phase
+    std::wstring lastLabel;     // for the lines that have no percent to show
+    ctx.progress = [&](const JobProgress& p) {
+        // A new phase restarts the throttle. TV organize counts series lookups and
+        // then files, so the first phase reaches 100% and the second starts again
+        // at 0; without this the rest of the job would print nothing at all.
+        if (p.total != lastTotal) {
+            lastTotal = p.total;
+            lastPrinted = -1;
+        }
+        if (p.frac < 0) {
+            // Nothing measurable yet (a crawl that is still counting its tree): one
+            // line per label, not one per file.
+            if (p.label == lastLabel) return;
+            lastLabel = p.label;
+            std::wcout << L"  ... " << p.label << L"\n";
+            return;
+        }
+        const long long thousandths =
+            static_cast<long long>(p.frac * 1000.0 + 0.5);
+        // A line every half percent, plus the last one: a per-file job reports once
+        // per file, and tens of thousands of console lines help nobody.
+        if (thousandths - lastPrinted < 5 && thousandths != 1000) return;
+        lastPrinted = thousandths;
+        lastLabel = p.label;
+        wchar_t pct[32];
+        std::swprintf(pct, sizeof(pct) / sizeof(pct[0]), L"%8.2f%%", p.frac * 100.0);
+        std::wcout << L"  " << pct;
+        if (p.total > 0)
+            std::wcout << L"  " << p.done << L" of " << p.total << L" complete";
+        if (!p.label.empty()) std::wcout << L"  " << p.label;
+        std::wcout << L"\n";
     };
 
     std::wcout << L"Running '" << job << L"' in "

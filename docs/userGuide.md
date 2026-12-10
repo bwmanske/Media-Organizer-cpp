@@ -165,6 +165,19 @@ bottom of the pane; rolling the wheel over the log looks back through older line
 and stops at the oldest one that fits, so the bottom of the pane is never blank,
 and a new line brings it back to the bottom.
 
+**The progress bar says what it is counting.** While a job runs, the bar prints
+its own state in the middle - `10.20%  -  311 of 3048 complete` - with the phase
+name in front of it when there is room: `Looking up series on TVDB  -  10.20%  -
+311 of 3048 complete`. The percentage is carried to two decimal places on purpose,
+because on a crawl of 67,000 files a whole-number percent can sit unchanged for a
+minute at a time and look like a stalled job. A job that does not yet know how
+many things there are - a crawl is still counting the files under a share - fills
+nothing: the bar shows pale stripes moving with the count and names what it is
+doing (`Counting files under Q:\Video\On Deck`). A job that finishes closes the
+bar at 100%; **a job you cancel keeps the counts it stopped at**, so a cancelled
+job reads `Stopped  -  10.24%  -  312 of 3048 complete` rather than filling up.
+The command line prints the same numbers, one line every half percent.
+
 What you set up is kept. The sort and the column widths of every tab, and the
 height of the log, are written to `config.json` (`grid_views` and `log_height`) as
 you change them, and read back at the next start: a 4,000-row plan sorted by `to`

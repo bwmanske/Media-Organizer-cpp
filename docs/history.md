@@ -1,5 +1,65 @@
 # Version History
 
+## 0.11.0 - 2026-12-09 (the progress bar says how far along the job is)
+
+Reported from the running app: the bar at the bottom almost never moved. It was driven
+by a single percentage, and the jobs that take longest - scan, cleanup, TV, movies,
+quarantine - reported "indeterminate", so the bar sat empty while the work ran.
+
+- **Progress is counts, not a percentage.** `JobContext::report(done, total, label)`
+  is what every job calls, and `JobProgress{frac, done, total, label}` is what travels
+  to the UI; the fraction is derived from the counts in one place, so the number in the
+  bar cannot disagree with the number in the log. The bar prints its counts centered
+  inside itself, the percentage to **two decimals**, because on a 67,000 file scan a
+  whole-number percent sits unchanged for a minute at a time and reads as a stall.
+- **Every job reports.** scan and cleanup count the tree before crawling it
+  (`countCrawlTargets`: enumeration only, no stat and no probe, and it answers Cancel
+  as it goes) so a crawl has a real total; the crawl then ticks per file. cleanup's
+  staging loop, duplicates' on-disk check and group ranking, TV's series lookups and
+  per-season/per-file planning, movies' lookups and groups, the review queue,
+  apply-decisions, the quarantine probe and staging loops, `jobApplyPlan` and the Plex
+  comparison all report their counts.
+- **A multi-phase job says which phase it is in.** TV organize counts 3,048 series
+  lookups and then 2,950 files, so one phase's `N of N complete` falls back to the next
+  phase's `0 of M`; the bar prints the phase name in front of the numbers when it is
+  wide enough for both - `Looking up series on TVDB  -  10.20%  -  311 of 3048
+  complete` - and drops the name, never the numbers, when it is not. Each phase now
+  announces itself with `report(0, total, phase)` the moment it starts, which also
+  fixed a bar that kept showing the previous phase's finished count while the next
+  phase's slow setup ran.
+- **A job with nothing to measure says so instead of showing an empty bar.** Before a
+  count pass finishes there is no total, so the bar draws translucent advancing stripes
+  with its label - `Starting cleanup_unnecessary`, then `Counting files under
+  H:\Overflow\Video`. Translucent on purpose: an opaque band would look like a bar half
+  full, the one claim there is no basis for.
+- **A finished job closes the bar at 100%** with its counts rounded up to the full set;
+  **a cancelled or failed job keeps the counts it stopped at**, because a bar that fills
+  to 100% because the job was stopped is a lie. Two bugs of that kind were fixed on the
+  way: closing at 100% whatever happened, and reading the outcome from a `PostedDone`
+  **after it had been deleted** - which is what made a cancelled job show a full bar.
+- **The CLI prints the same numbers**, one line per half percent, per phase:
+  `0.45%  50 of 11068 complete  Checking files on disk` through `100.00%  481 of 481
+  complete  Ranking duplicate groups`. Its throttle counted against the whole run, so a
+  second phase that restarts at 0 printed nothing; the throttle now resets when the
+  total changes.
+- `ProgressBar` carries `frac`/`done`/`total`/`label` instead of one `pct`, clips what
+  it draws to its own rectangle, and takes the font it prints with. The wording lives in
+  `formatProgressText` / `formatProgressTextWithLabel` in core, next to the other text
+  helpers, so it is testable without a window.
+- **Verified in the running app**: stripes with `Counting files under H:\Overflow\Video`
+  during the count pass, `Looking up series on TVDB  -  4.76%  -  145 of 3048 complete`
+  a minute into an Organize TV dry run and `10.20%  -  311 of 3048` a minute later with
+  the fill grown to match, `100.00%  -  13626 of 13626 complete` when cleanup finished,
+  and `Stopped  -  10.24%  -  312 of 3048 complete` after Cancel - the fill left where
+  the job stopped, not full.
+- **Tests: 3,674 -> 3,702 checks, 0 failures.** `tests/test_progress.cpp` covers
+  `formatProgressText` (two decimals, the counts, the fraction-only and label-only
+  cases, a count that overshoots a total changed mid-job, nothing reported at all) and
+  `formatProgressTextWithLabel` (the phase in front, and the short line when there is
+  nothing to put in front of it or behind it), plus `JobContext::report` (the counts
+  pass through, the fraction is derived and clamped, total 0 means no fraction, and a
+  context with no callback survives every report).
+
 ## 0.10.1 - 2026-12-09 (the log keeps to its own half of the window)
 
 A reported bug from the running app: clicking a column header six times filled the

@@ -73,6 +73,7 @@ private:
     void onWheel(POINT p, int notches);
     void onCommand(WPARAM wParam);
     void onAppLog(PostedLog* m);
+    void onAppProgress(PostedProgress* m);
     void onAppDone(PostedDone* m);
 
     // --- UI plumbing ------------------------------------------------------------

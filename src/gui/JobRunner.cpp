@@ -50,12 +50,20 @@ void JobRunner::run(const std::wstring& scriptName,
         ctx.mode = cfg.dryRun ? runmode::DRY_RUN : runmode::APPLY;
         std::atomic<bool> cancelLocal(false);
         ctx.cancel = cancelFlag_.get() ? cancelFlag_.get() : &cancelLocal;
-        int lastPct = -1;
-        ctx.progress = [this, &lastPct](double frac, const std::wstring&) {
-            const int pct = frac < 0.0 ? -1 : static_cast<int>(frac * 100.0 + 0.5);
-            if (pct == lastPct) return; // keep the message queue light
-            lastPct = pct;
-            PostMessageW(hwnd_, WM_APP_PROGRESS, static_cast<WPARAM>(pct), 0);
+        long long lastDone = -1, lastTotal = -1;
+        std::wstring lastLabel;
+        ctx.progress = [this, &lastDone, &lastTotal, &lastLabel](const JobProgress& p) {
+            // Jobs report as often as per file; the bar only needs to move when what
+            // it prints would change - the counts, or the phase name beside them. A
+            // TV season boundary keeps the counts as they are and changes only the
+            // name, and that is exactly the tick worth posting.
+            if (p.done == lastDone && p.total == lastTotal && p.label == lastLabel) return;
+            lastDone = p.done;
+            lastTotal = p.total;
+            lastLabel = p.label;
+            auto* msg = new PostedProgress{p};
+            if (!PostMessageW(hwnd_, WM_APP_PROGRESS, 0, reinterpret_cast<LPARAM>(msg)))
+                delete msg;
         };
 
         outcome = fn(ctx);

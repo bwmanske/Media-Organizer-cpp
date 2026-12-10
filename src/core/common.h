@@ -36,6 +36,20 @@ bool wordContains(const std::wstring& textLower, const std::wstring& wordLower);
 // <0 / 0 / >0, like strcmp.
 int naturalCompare(const std::wstring& a, const std::wstring& b);
 
+// The line a progress bar prints in its centre: "12.50%  -  1 of 8 complete".
+// The counts win when the job knows them; a fraction with no counts prints on its
+// own; a job that knows neither - a crawl that has not counted its tree yet -
+// leaves the bar its label. In core rather than in the widget because the wording
+// is worth testing without a window.
+std::wstring formatProgressText(double frac, long long done, long long total,
+                                const std::wstring& label);
+
+// The same line with the job's phase in front of it, for a bar wide enough to show
+// both: a multi-phase job otherwise looks like it finished and restarted when one
+// phase's "N of N complete" falls back to the next phase's "0 of M complete".
+std::wstring formatProgressTextWithLabel(double frac, long long done, long long total,
+                                         const std::wstring& label);
+
 // ---------------------------------------------------------------------------
 // Process helpers
 // ---------------------------------------------------------------------------

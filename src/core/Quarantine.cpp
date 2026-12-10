@@ -470,8 +470,12 @@ JobOutcome jobQuarantine(JobContext& ctx) {
     for (const auto& r : rows) rowById[r.id] = r;
     int rescued = 0, missing = 0;
 
+    long long candidateNo = 0;
+    const long long candidatesTotal = static_cast<long long>(candidates.size());
     for (auto& c : candidates) {
         if (ctx.cancelRequested()) return { false, L"Quarantine cancelled" };
+        ++candidateNo;
+        ctx.report(candidateNo, candidatesTotal, L"Probing flagged files");
         if (!pathExists(c.filePath)) {
             log.warning(L"[QUARANTINE] gone, skipping: " + c.filePath);
             ++missing;
@@ -563,8 +567,15 @@ JobOutcome jobQuarantine(JobContext& ctx) {
 
     std::vector<PlanAction> staged;
     staged.reserve(targets.size());
+    long long stagedNo = 0;
+    const long long stagedTotal = static_cast<long long>(targets.size());
+    // Phase start, so the probe's finished count does not sit on the bar as a
+    // 100% while the plan is written and the cap is checked.
+    ctx.report(0, stagedTotal, L"Staging quarantine actions");
     for (const auto& c : targets) {
         if (ctx.cancelRequested()) break;
+        ++stagedNo;
+        ctx.report(stagedNo, stagedTotal, L"Staging quarantine actions");
         PlanAction a;
         a.action = planaction::QUARANTINE;
         a.sourcePath = c.filePath;

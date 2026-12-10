@@ -53,7 +53,16 @@ GDI+; any toolkit (Qt, wxWidgets, SwiftUI, web) can satisfy them.
     at the bottom edge of the panel, one line per entry, clipped to the panel's
     width) and a progress bar (indeterminate when the
     job gives no percentage) plus a status line (counts, current mode,
-    current tab). The divider between the grid and the log is a drag handle
+    current tab). The bar prints its own state in its centre: `18.27%  -  12345 of
+    67588 complete`, the percentage always to two decimals, from the counts each job
+    reports (`JobContext::report(done, total, label)`). A job that counts several
+    phases has each phase named in front of its own counts (`Looking up series on
+    TVDB  -  10.20%  -  311 of 3048 complete`), the name being dropped rather than
+    the numbers if the bar is too narrow. A job with no total yet - a tree crawl
+    before it has counted the tree - fills nothing: it shows advancing translucent
+    stripes and its label (`Counting files under Q:\Video\On Deck`).
+    A job that finishes closes the bar at 100%; a cancelled or failed job keeps the
+    counts it stopped at. The divider between the grid and the log is a drag handle
     (vertical resize cursor, highlighted while grabbed): dragging it sets the log
     pane's height, clamped between a minimum and what the window can spare, and
     double-clicking it restores the default. The height is kept in `config.json`.

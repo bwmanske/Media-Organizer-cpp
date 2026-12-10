@@ -592,9 +592,8 @@ JobOutcome jobComparePlex(JobContext& ctx) {
                      scoreText(p.other.score));
         }
         ++done;
-        ctx.report(static_cast<double>(done) / static_cast<double>(pairs.size()),
-                   L"Compared " + std::to_wstring(done) + L" of " +
-                   std::to_wstring(pairs.size()));
+        ctx.report(static_cast<long long>(done), static_cast<long long>(pairs.size()),
+                   L"Comparing with Plex");
     }
 
     const auto written = writePlan(cfg, script, L"comparison", ctx.plan);
