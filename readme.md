@@ -95,8 +95,8 @@ Open `build/MediaOrganizer.sln` in Visual Studio to debug.
 Runtime requirements: `ffprobe.exe` (ffmpeg) on `PATH` for the scan,
 `ffmpeg.exe` as well for the Split Files job, which reads a file's frames to find
 where one episode ends and the next begins, and `HandBrakeCLI.exe` for the Encode
-Episodes pass - not necessarily on `PATH`, since Settings → **HandBrakeCLI path**
-points at it.
+Episodes pass - the CLI build of the HandBrake release you already have, found in
+`Program Files\HandBrake` or pointed at from Settings → **HandBrakeCLI path**.
 
 ## Quick start
 

@@ -76,6 +76,11 @@ that shaped it.
   planned 128.000 and 131.000. Running the pass again reports *nothing to encode: all 4
   planned episode file(s) are already done*; a bad encoder path stops the whole job with
   one message and touches nothing; the dry run writes a report and encodes nothing.
+  That pass was then repeated with the encoder in its usual place - the CLI build of the
+  same HandBrake 1.11.2 as the GUI, installed at `C:\Program Files\HandBrake\` - and with
+  **HandBrakeCLI path** left empty: the job found it there and encoded the same two
+  episodes to the same measured lengths, so a machine with HandBrake installed normally
+  needs no setting at all.
   **14,005 checks, 0 failures**, 120 more than 0.17, the new `tests/test_split_encode.cpp`
   covering the command's exact spelling, the tolerances, all eight verdicts, the
   already-on-disk test, the map/rewrite arithmetic, a batch against a stand-in encoder

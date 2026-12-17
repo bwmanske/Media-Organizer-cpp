@@ -141,8 +141,9 @@ GDI+; any toolkit (Qt, wxWidgets, SwiftUI, web) can satisfy them.
   **Encode preset**, because both are set once and then forgotten. The path field has a
   **...** button that opens an exe picker (starting at whatever the field already holds,
   and logging the choice with a reminder to press **Save Settings**) rather than a folder
-  picker: HandBrake is not installed under `Program Files` here, it is a portable exe, and
-  typing a 90-character path by hand is how a batch comes to a stop twelve episodes in.
+  picker: the encoder is not always the one that sits under `Program Files` - there is a
+  portable build and an older 1.9.2 in use here - and typing a 90-character path by hand
+  is how a batch comes to a stop twelve episodes in.
   The form is 19 rows and the Advanced block carries 17 numbers, both of which now reach
   the scrolling path on a short window.
 - Settings tab: form for the non-secret config keys (paths, flags,

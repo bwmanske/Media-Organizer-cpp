@@ -658,7 +658,10 @@ S05E02  1  One Crazy Summoner          32.00 → 654.58   622.6 s
 
 **Making the files: Encode Episodes.** Once a plan is staged, **Encode Episodes** runs
 the encoder over it - HandBrakeCLI, using one of the presets from your own HandBrake
-GUI (**Encode preset** in Settings, `BHP-720p` by default). Leave *Dry run* on the
+GUI (**Encode preset** in Settings, `BHP-720p` by default). The encoder is already
+installed here at `C:\Program Files\HandBrake\HandBrakeCLI.exe` - the official CLI build
+of the same 1.11.2 as the HandBrake GUI - so **HandBrakeCLI path** can stay empty and the
+program finds it. Leave *Dry run* on the
 first time and it answers the two questions worth asking before an afternoon of
 encoding: how many files, and how many minutes of media.
 
@@ -903,10 +906,12 @@ program's own files*):
 - **Nothing found on a drive** — `source_drives` entries must exist;
   trailing backslashes are trimmed automatically.
 - **`HandBrakeCLI.exe was not found`** — the encode pass stops with that one message and
-  touches nothing. HandBrake is not installed under `Program Files` on this machine, so
-  set **HandBrakeCLI path** in Settings to the exe (the `...` button finds a portable
-  build anywhere); leaving it empty means look on `PATH`, then
-  `Program Files\HandBrake`.
+  touches nothing. The CLI build of HandBrake 1.11.2 is installed at
+  `C:\Program Files\HandBrake\HandBrakeCLI.exe`, which is one of the places an empty
+  **HandBrakeCLI path** looks in, so this means that install has moved or gone: either
+  put it back, or point **HandBrakeCLI path** at whichever exe you want (the `...`
+  button picks one anywhere). The other places it looks are `PATH` and
+  `Program Files (x86)\HandBrake`.
 - **An encode reads `failed` with no output** — the chunk's own log under
   `data\logs\split_encode\` has the encoder's words, and the first lines are the command
   that was run, so the same command can be tried by hand. A part whose length does not
