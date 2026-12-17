@@ -3,6 +3,7 @@
 #include "core/FileOps.h"
 #include "core/PathSafety.h"
 #include "core/PlanActions.h"
+#include "core/ReportColumns.h"
 
 #include <algorithm>
 #include <map>
@@ -344,6 +345,13 @@ std::vector<QuarantineCandidate> selectQuarantineCandidates(
             c.category = kQuarantineCatProbeFailed;
             c.quarantineReason = cfg.isQuarantineReason(r.quarantineReason)
                                      ? r.quarantineReason : kReasonCorrupt;
+            c.finding = r.quarantineReason == kReasonProbeError
+                            ? std::wstring(L"the scan's probe of this file failed")
+                            : recordedProbeFailure
+                                  ? std::wstring(L"the scan marked this file unreadable")
+                                  : std::wstring(
+                                        L"the scan read no picture, no sound and no length"
+                                        L" from this file");
             c.verify = cfg.verifyProbeBeforeQuarantine;
             out.push_back(std::move(c));
             continue;
@@ -356,6 +364,8 @@ std::vector<QuarantineCandidate> selectQuarantineCandidates(
             r.quarantineReason == kReasonUnrecognized) {
             c.category = kQuarantineCatUnrecognized;
             c.quarantineReason = kReasonUnrecognized;
+            c.finding = L"the extension " + extLowerOf(r.filePath) +
+                        L" is on the unrecognized-format list, so the scan never probed it";
             c.verify = cfg.verifyProbeBeforeQuarantine;
             out.push_back(std::move(c));
             continue;
@@ -369,6 +379,14 @@ std::vector<QuarantineCandidate> selectQuarantineCandidates(
                 (cfg.quarantineLowConfidence && lowConfidence)) {
                 c.category = unparseable ? kQuarantineCatUnparseable : kQuarantineCatLowConfidence;
                 c.quarantineReason = kReasonUnresolved;
+                c.finding = unparseable
+                    ? std::wstring(L"the name gives no title and no season or episode to"
+                                   L" file this by")
+                    : std::wstring(L"the name was read as \"" +
+                                   (r.parsedTitle.empty() ? L"(nothing)" : r.parsedTitle) +
+                                   L"\" on a guess of " +
+                                   std::to_wstring((long long)(r.parseConfidence * 100.0 + 0.5)) +
+                                   L"% confidence, which is too little to file by");
                 out.push_back(std::move(c));
                 continue;
             }
@@ -384,6 +402,11 @@ std::vector<QuarantineCandidate> selectQuarantineCandidates(
             // way - it just lands under "Unresolved" instead.
             c.quarantineReason = cfg.isQuarantineReason(kQuarantineReasonLanguage)
                                      ? kQuarantineReasonLanguage : kReasonUnresolved;
+            c.finding = L"the audio is tagged [" +
+                        (r.audioLangs.empty() ? L"nothing" : r.audioLangs) +
+                        L"], and neither the audio nor the subtitles"
+                        L" (" + (r.subLangs.empty() ? L"none" : r.subLangs) +
+                        L") carry a preferred language";
             out.push_back(std::move(c));
         }
     }
@@ -393,6 +416,11 @@ std::vector<QuarantineCandidate> selectQuarantineCandidates(
         return a.filePath < b.filePath;
     });
     return out;
+}
+
+std::wstring quarantineFinding(const QuarantineCandidate& c) {
+    if (c.finding.empty()) return c.category;
+    return c.category + L": " + c.finding;
 }
 
 // ---------------------------------------------------------------------------
@@ -521,24 +549,33 @@ JobOutcome jobQuarantine(JobContext& ctx) {
                 continue;
             }
             // Still unusable - refresh the reason from this probe so the
-            // quarantine sub-folder matches what ffprobe actually said.
-            if (c.category != kQuarantineCatUnrecognized)
+            // quarantine sub-folder matches what ffprobe actually said, and the
+            // finding with it: the scan-time failure is not what the row should
+            // quote once a second probe has just failed in front of us.
+            if (c.category != kQuarantineCatUnrecognized) {
                 c.quarantineReason = probe.error.find(L"ffprobe") != std::wstring::npos
                                          ? kReasonProbeError : kReasonCorrupt;
+                c.finding = L"the file was probed again before moving and still could not"
+                            L" be read (" + probe.error + L")";
+            }
             log.info(L"[QUARANTINE] probe still failing: " + c.filePath +
                      L" (" + probe.error + L")");
         }
         targets.push_back(c);
     }
 
-    ctx.plan.columns = { L"id", L"file_path", L"size", L"media_type", L"reason",
-                         L"action", L"quarantine_reason", L"to" };
+    // The report and the staged plan are the same table (0.19): the column names
+    // come from core/ReportColumns.h, which is also what the Quarantine tab reads
+    // when it lists the actions this run staged. Two names for one file, or a
+    // header row that changes when the button is pressed, both come from these two
+    // places having once spelled the columns separately.
+    ctx.plan.columns = quarantinedFileColumns();
     for (const auto& c : targets) {
         ctx.plan.rows.push_back({
             std::to_wstring(c.id), c.filePath, std::to_wstring(c.fileSize), c.mediaType,
-            c.category, L"quarantine", c.quarantineReason,
+            L"quarantine", quarantineFinding(c),
             joinPath(cfg.quarantineDir, quarantineDirFor(c.mediaType, c.quarantineReason)) });
-        log.info(L"[QUARANTINE] " + c.category + L": " + c.filePath +
+        log.info(L"[QUARANTINE] " + quarantineFinding(c) + L": " + c.filePath +
                  L" -> quarantine/" + quarantineDirFor(c.mediaType, c.quarantineReason));
     }
 
@@ -613,8 +650,12 @@ JobOutcome jobQuarantine(JobContext& ctx) {
         a.sourcePath = c.filePath;
         a.fileId = c.id;
         a.bytes = c.fileSize;
-        a.reason = c.quarantineReason;
+        a.reason = c.quarantineReason;   // the folder label the mover needs
         a.groupKey = c.category;
+        // Carried so the staged grid can show the same row the report showed:
+        // what it is, and what the rule saw.
+        a.mediaType = c.mediaType;
+        a.finding = quarantineFinding(c);
         // The row leaves the review queue with the file.
         a.fieldsJson = planFieldsJson({ { "review_reason", SqlValue::null() } });
         staged.push_back(std::move(a));

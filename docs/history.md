@@ -1,5 +1,76 @@
 # Version History
 
+## 0.19.0 - 2026-12-17 (the grid says the same thing before and after the button)
+
+Four complaints about the Quarantine tab's grid turned out to be three different
+bugs and one missing explanation. The header row changed when the button was
+pressed - `action / file / to / why` while a plan was waiting, then
+`id / file_path / size / media_type / reason / action / quarantine_reason / to`
+after a run - which reads like the tab lost its table. Two of those columns said
+the same thing twice (`reason` and `quarantine_reason`), and the sentence in them
+was a category name, not an explanation: `Probe failed` does not tell you which
+probe, or what it saw. And the vertical scroll bar did nothing when you clicked in
+the space above or below its thumb, because that click was never a scroll-bar
+click at all: it fell through to the row hit test and selected, or withdrew, the
+row that happened to be drawn under it.
+
+| Complaint | what it was | what it is now |
+|---|---|---|
+| the header row changed | the report table and the staged-plan table were built from two different lists of names | Cleanup and Quarantine show **one table**, `id / file / size / media type / action / quarantine reason / to`, before and after the button |
+| two columns, one fact | the report wrote `reason` (the category) beside `quarantine_reason` (the same category) | one cell: `<rule>: <what the rule saw>` |
+| `quarantine_reason` was cryptic | the cell held the category label (`Probe failed`, `Unresolved`) | the rule and its evidence, e.g. `Low-confidence parse: the name was read as "Big Bang" on a guess of 42%` |
+| the scrollbar "not working" | the track's area was over the grid, and a click there reached `rowAt()` | the track is hit-tested before the rows: click pages three quarters of a screen, drag moves the thumb, nothing is selected |
+
+- **One name list per table.** `core/ReportColumns.h` is where the quarantine and
+  junk tables' seven column names live, so the job's report and the GUI's staged
+  plan cannot drift. The CSV and JSON files on disk keep the snake_case names the
+  specs quote; the grid spells them as words through `gui/ColumnTitles.h`
+  (`file_path` → `file`, everything else un-snake-cased), which also owns the
+  default widths - the sentence column 460 px, the number columns not.
+  Translation is idempotent, which is what lets a report header and a staged
+  header be compared at all.
+- **The finding is per rule, and it is stored.** `QuarantineCandidate` gained
+  `finding`, and every rule writes a sentence with its evidence in it: the
+  extension for the unrecognized-format rule, the parsed title and the confidence
+  percent for the low-confidence one, the audio and subtitle tags for the language
+  one, which probe failed and how for the unusable one - refreshed after the
+  re-probe when the second probe is what changed the verdict. The junk crawl uses
+  the same table with `Junk file: ` plus the classifier's own text, and now does
+  one database lookup per hit instead of a separate media-type guess
+  (`mediaTypeFor` is gone). `plan_actions` carries `media_type` and `finding`
+  (added by the usual `ALTER TABLE` step, empty on an older plan), so the staged
+  plan can show the row the report showed instead of half of it, and its `to`
+  column spells out the folder the mover will pick -
+  `…\Quarantine\TV\Wrong language` rather than the quarantine root alone.
+- **The rows' bar is arithmetic now, not three copies of a guess.** The thumb's
+  height, its position, the first row under a grabbed thumb and the page step are
+  `gui/GridScroll.h`'s, so the draw pass, the drag and the page click agree. A
+  thumb is proportional to the rows on screen, floored at 24 px so a 5,000-row
+  plan is still grabbable, and a page click moves 3/4 of the visible rows so some
+  rows stay in sight. Thumb and track are hit-tested half-open - the pixel between
+  them belongs to exactly one of them - the vertical thumb gets the up/down cursor
+  the sideways one has always had, and the drag that used to be written inline in
+  `MainWindow` is one call to the widget.
+- **The other tabs were checked, and two of them really do have two tables.**
+  Duplicates, TV and Movies report *per group* and *per series*, and stage *per
+  file change*, so both tables stay and the summary band now says which is on
+  screen: *"The grid shows the report, not a staged plan: 1 row(s), one row per
+  duplicate group, not per file."* / *"The grid is the staged plan, one row per
+  change; that job's report was one row per duplicate group, not per file."*
+  Showing a report also clears the band's staged counts and the grid-row-to-action
+  map, which used to survive into a report view and keep claiming changes were
+  waiting after the plan had been cleared.
+
+Verified in a scratch home (120 junk files staged, 9 unreadable videos, then one
+real duplicate pair and a parsed series): the junk and quarantine report CSVs come
+out with the same seven headers and no `reason` column; the Cleanup tab's staged
+grid and its report grid show the same header row and the same thumb position; one
+click in the track below the thumb moved the view from `notes001` to `notes016`
+with nothing selected and nothing withdrawn, and dragging the thumb to the bottom
+of the track landed on the last page; the Duplicates tab shows the report table
+labelled as one row per duplicate group and, after an apply run, the staged table
+labelled as one row per change. **14,289 checks, 0 failures.**
+
 ## 0.18.1 - 2026-12-17 (a build you named is the build you get)
 
 Putting the HandBrake CLI into `Program Files\HandBrake` (the follow-up to 0.18) exposed a

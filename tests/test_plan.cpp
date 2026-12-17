@@ -479,6 +479,42 @@ static void t_review_switch_off_applies_at_once() {
     CHECK(s.db.planActionCount(planstatus::PENDING) == 1);
 }
 
+// The two columns a staged row needs in order to look like the report that staged
+// it (0.19): what the file is, and what the job's rule saw. Without them the
+// Quarantine tab could only show half of its own table twice.
+static void t_stage_carries_type_and_finding() {
+    BEGIN_TEST("plan: a staged row keeps the media type and the finding");
+    Scratch s(L"mo_plan_finding");
+    const fs::path p = makeFile(s.root / L"Video" / L"corrupt.mkv", "x");
+    PlanAction a = action(planaction::QUARANTINE, p.wstring(), 77);
+    a.bytes = 4242;
+    a.reason = L"File Corrupt";
+    a.mediaType = L"MOVIE";
+    a.finding = L"Probe failed: the scan marked this file unreadable";
+    std::wstring err;
+    CHECK(stagePlanActions(s.db, L"quarantine", { a }, nullptr, &err));
+    const auto back = s.db.planActions(L"quarantine");
+    CHECK(back.size() == 1);
+    CHECK(back[0].fileId == 77);
+    CHECK(back[0].bytes == 4242);
+    CHECK_W(back[0].mediaType, L"MOVIE");
+    CHECK_W(back[0].finding, L"Probe failed: the scan marked this file unreadable");
+    // `detail` stays the release column: the finding does not move into it, and a
+    // row that has not been released has nothing to say about its outcome.
+    CHECK(back[0].detail.empty());
+
+    // A row staged before these columns existed reads back empty, which is what
+    // tells the grid to fall back to the quarantine root instead of guessing a
+    // reason folder it cannot name.
+    PlanAction plain = action(planaction::QUARANTINE, p.wstring(), 78);
+    plain.reason = L"File Corrupt";
+    CHECK(stagePlanActions(s.db, L"quarantine", { plain }, nullptr, &err));
+    const auto again = s.db.planActions(L"quarantine");
+    CHECK(again.size() == 1);
+    CHECK(again[0].mediaType.empty());
+    CHECK(again[0].finding.empty());
+}
+
 } // namespace
 
 void tests_plan() {
@@ -492,4 +528,5 @@ void tests_plan() {
     t_withdrawal_clears_every_plan();
     t_clear_pending_plan();
     t_review_switch_off_applies_at_once();
+    t_stage_carries_type_and_finding();
 }

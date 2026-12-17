@@ -5,6 +5,7 @@
 #include "core/NameParse.h"
 #include "core/PathSafety.h"
 #include "core/PlanActions.h"
+#include "core/ReportColumns.h"
 #include "core/SplitFiles.h"
 #include "core/TmdbClient.h"
 #include "core/TextMatch.h"
@@ -501,24 +502,23 @@ std::wstring classifyJunk(const std::wstring& filename, long long size, const Co
     return L"";
 }
 
-static std::wstring mediaTypeFor(Database& db, const std::wstring& filePath,
-                                 const std::wstring& ext, const Config& cfg) {
-    auto rows = db.getFiles("file_path = ?", { SqlValue::of(filePath) });
-    if (!rows.empty() && (rows[0].mediaType == L"MOVIE" || rows[0].mediaType == L"TV"))
-        return rows[0].mediaType;
-    static_cast<void>(ext);
-    static_cast<void>(cfg);
-    return L"UNKNOWN";
-}
-
 JobOutcome jobCleanupJunk(JobContext& ctx) {
     const Config& cfg = ctx.cfg;
     Database& db = *ctx.db;
     Logger& log = *ctx.log;
 
-    ctx.plan.columns = { L"file_path", L"size", L"media_type", L"reason",
-                         L"action", L"quarantine_reason" };
-    struct JunkHit { std::wstring path; std::wstring mediaType; std::wstring qReason; };
+    // The same seven columns the Quarantine tab draws, and for the same reason:
+    // this job's actions land in the same review list, so a tab that showed one
+    // table's headers before the run and another's after it was the same
+    // complaint (0.19). See core/ReportColumns.h.
+    ctx.plan.columns = quarantinedFileColumns();
+    struct JunkHit {
+        std::wstring path;
+        std::wstring mediaType;
+        std::wstring qReason;
+        std::wstring finding;   // which junk rule fired, in words
+        long long fileId = 0;
+    };
     std::vector<JunkHit> hits;
 
     long long crawlDone = 0, crawlTotal = 0;
@@ -548,19 +548,28 @@ JobOutcome jobCleanupJunk(JobContext& ctx) {
                 log.warning(L"[CLEAN] Cannot stat " + fullPath);
                 return true;
             }
-            const std::wstring reason = classifyJunk(filename, *sizeOpt, cfg);
-            if (reason.empty()) return true;
-            const std::wstring ext = extLowerOf(fullPath);
-            const std::wstring mediaType = mediaTypeFor(db, fullPath, ext, cfg);
+            const std::wstring rule = classifyJunk(filename, *sizeOpt, cfg);
+            if (rule.empty()) return true;
+            // One query for the inventory row, which carries everything the table
+            // and the staged action need. It may find nothing: a file that has
+            // never been scanned is still junk, it just has no id or type.
+            const auto rows = db.getFiles("file_path = ?", { SqlValue::of(fullPath) });
+            const std::wstring mediaType =
+                !rows.empty() && (rows[0].mediaType == L"MOVIE" || rows[0].mediaType == L"TV")
+                    ? rows[0].mediaType
+                    : L"UNKNOWN";
             // Prefer a quarantine reason the scan already assigned.
             std::wstring qReason = L"Unnecessary file";
-            auto rows = db.getFiles("file_path = ?", { SqlValue::of(fullPath) });
             if (!rows.empty() && cfg.isQuarantineReason(rows[0].quarantineReason))
                 qReason = rows[0].quarantineReason;
-            ctx.plan.rows.push_back({ fullPath, std::to_wstring(*sizeOpt), mediaType,
-                                      reason, L"quarantine -> " + qReason, qReason });
-            hits.push_back({ fullPath, mediaType, qReason });
-            log.info(L"[CLEAN] Junk: " + fullPath + L" (" + reason + L")");
+            const std::wstring finding = L"Junk file: " + rule;
+            ctx.plan.rows.push_back({
+                rows.empty() ? L"" : std::to_wstring(rows[0].id),
+                fullPath, std::to_wstring(*sizeOpt), mediaType, L"quarantine", finding,
+                joinPath(cfg.quarantineDir, quarantineDirFor(mediaType, qReason)) });
+            hits.push_back({ fullPath, mediaType, qReason, finding,
+                             rows.empty() ? 0 : rows[0].id });
+            log.info(L"[CLEAN] Junk: " + fullPath + L" (" + rule + L")");
             return true;
         });
         if (ctx.cancelRequested()) return { false, L"Cleanup cancelled" };
@@ -585,14 +594,15 @@ JobOutcome jobCleanupJunk(JobContext& ctx) {
         for (const auto& hit : hits) {
             ++hitNo;
             ctx.report(hitNo, static_cast<long long>(hits.size()), L"Staging junk actions");
-            auto rows = db.getFiles("file_path = ?", { SqlValue::of(hit.path) });
             PlanAction a;
             a.action = planaction::QUARANTINE;
             a.sourcePath = hit.path;
-            a.fileId = rows.empty() ? 0 : rows[0].id;
+            a.fileId = hit.fileId;
             a.bytes = fileSizeOf(hit.path).value_or(0);
             a.reason = hit.qReason;
             a.groupKey = hit.mediaType;
+            a.mediaType = hit.mediaType;
+            a.finding = hit.finding;
             staged.push_back(std::move(a));
         }
         const int kept = stageJobActions(ctx, L"cleanup_unnecessary", staged);

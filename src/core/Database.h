@@ -126,6 +126,12 @@ struct PlanAction {
     std::wstring newName;       // move target file name
     std::wstring reason;        // quarantine reason, or a short plan note
     std::wstring groupKey;      // what belonged together (TV show+season, dup hash)
+    // What the job decided about the file itself, kept so the staged plan can show
+    // the same row the job's report showed (see core/ReportColumns.h). `finding` is
+    // the explanation - which rule fired and what it saw - and is not the same as
+    // `detail`, which holds what happened when the action was released.
+    std::wstring mediaType;     // TV | MOVIE | UNKNOWN, "" when the job did not know
+    std::wstring finding;
     std::wstring status;        // pending | done | failed
     std::wstring detail;        // result path, or why it failed
     std::wstring stagedAt;

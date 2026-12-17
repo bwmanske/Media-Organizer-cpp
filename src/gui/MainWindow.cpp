@@ -15,14 +15,17 @@
 #include <sstream>
 
 #include "core/LlmClient.h"
+#include "core/FileOps.h"
 #include "core/PlexCompare.h"
 #include "core/PlanActions.h"
 #include "core/Quarantine.h"
+#include "core/ReportColumns.h"
 #include "core/SplitFiles.h"
 #include "core/SplitEncode.h"
 #include "core/StaleRows.h"
 #include "core/TmdbClient.h"
 #include "core/TvdbClient.h"
+#include "gui/ColumnTitles.h"
 #include "gui/DrivesDialog.h"
 #include "gui/Theme.h"
 #include "gui/Widgets.h"
@@ -845,16 +848,7 @@ void MainWindow::fitColumnToContent(int col) {
 int MainWindow::columnWidth(int tab, const std::wstring& name) {
     const auto saved = colWidths_.find({tab, name});
     if (saved != colWidths_.end()) return saved->second;
-    if (name == L"id") return 60;
-    if (name == L"action") return 120;
-    if (name == L"file" || name == L"why") return 430;
-    if (name == L"to") return 360;
-    if (name == L"path" || name == L"file_path" || name == L"from" ||
-        name == L"to" || name == L"reason" || name == L"keep" ||
-        name == L"quarantine" || name == L"files" || name == L"have" ||
-        name == L"plex_path" || name == L"new_path")
-        return 420;
-    return 140;
+    return defaultColumnWidth(name);   // gui/ColumnTitles.h
 }
 
 void MainWindow::refreshGrid() {
@@ -948,7 +942,13 @@ void MainWindow::applyJobPlan(const std::wstring& script) {
     // detect job's report, and the encode pass's.
     else if (script == kSplitScript || script == kSplitEncodeScript) tab = TAB_SPLIT;
     if (tab >= 0 && !runner_->lastPlan.columns.empty()) {
+        // A job names its columns the way its CSV report names them, because the
+        // report files on disk and the specs quote those names. The grid draws the
+        // words a person reads, and on the quarantine and junk tabs those words are
+        // the ones its staged plan already used - which is the whole point: the
+        // header row must not change when the button is pressed.
         plans_[tab] = runner_->lastPlan;
+        for (auto& c : plans_[tab].columns) c = displayColumnName(c);
         reportScript_[tab] = script;
     }
     if (tab == TAB_SPLIT && !runner_->lastPlan.columns.empty()) {
@@ -1052,10 +1052,20 @@ void MainWindow::reloadPlanRows() {
     for (const auto& a : db_.planActions()) {
         PlanRow r;
         r.id = a.id;
+        r.fileId = a.fileId;
         r.action = a.action;
         r.sourcePath = a.sourcePath;
+        r.mediaType = a.mediaType;
+        r.finding = a.finding;
         if (a.action == planaction::QUARANTINE)
-            r.dest = cfg.quarantineDir;   // the reason folder is chosen at run time
+            // Spell out the folder the mover will choose, so the staged plan shows
+            // the same `to` the run's report showed instead of only the quarantine
+            // root. A plan staged before the media type was recorded has nothing to
+            // build the folder from, and keeps the root.
+            r.dest = a.mediaType.empty()
+                         ? cfg.quarantineDir
+                         : planJoin(cfg.quarantineDir,
+                                    quarantineDirFor(a.mediaType, a.reason));
         else if (a.action == planaction::RENAME_DIR)
             r.dest = a.destDir;           // the directory's new full path
         else
@@ -1111,13 +1121,72 @@ bool MainWindow::showsRunReport(int tab) const {
            reportScript_[tab] == planScript(tab) && !plans_[tab].rows.empty();
 }
 
+// static
+std::vector<std::wstring> MainWindow::planColumnsFor(int tab) {
+    if (tab == TAB_QUARANTINE || tab == TAB_CLEANUP) {
+        // The table the job's report writes, spelled the way the grid spells a
+        // header. Both halves of these jobs - the run that found the files and the
+        // plan that waits to release them - list the same files, so they list them
+        // with the same words.
+        std::vector<std::wstring> shown;
+        for (const auto& c : quarantinedFileColumns())
+            shown.push_back(displayColumnName(c));
+        return shown;
+    }
+    return { L"action", L"file", L"to", L"why" };
+}
+
+// static
+std::vector<std::wstring> MainWindow::planCellsFor(int tab, const PlanRow& r) {
+    if (tab != TAB_QUARANTINE && tab != TAB_CLEANUP)
+        return { r.action, r.sourcePath, r.dest, r.note };
+    // The explanation lives in one cell. A row that was released and failed, or
+    // withdrawn, carries that in its note: worth keeping in sight, because the
+    // grid is where a person reads why a change is dimmed rather than waiting.
+    std::wstring reason = r.finding.empty() ? r.note : r.finding;
+    if ((r.failed || r.excluded) && !r.note.empty() && r.note != reason)
+        reason += L" [" + r.note + L"]";
+    return {
+        r.fileId ? std::to_wstring(r.fileId) : std::wstring(),
+        r.sourcePath,
+        r.bytes ? std::to_wstring(r.bytes) : std::wstring(),
+        r.mediaType,
+        r.action == planaction::QUARANTINE ? L"quarantine" : r.action,
+        reason,
+        r.dest,
+    };
+}
+
+// static
+const wchar_t* MainWindow::reportRowSubject(int tab) {
+    switch (tab) {
+    case TAB_TV:
+    case TAB_MOVIES:
+        return L"one row per series, not per file";
+    case TAB_DUPES:
+        return L"one row per duplicate group, not per file";
+    default:
+        // The quarantine and junk tabs report the same rows they stage, so there
+        // is nothing to explain about the change of table: there is only one.
+        return L"";
+    }
+}
+
 void MainWindow::buildPlanTable(int tab) {
     // A dry run staged nothing, so rebuilding this tab's table would replace the
     // report the run just wrote with an empty one: the grid would go blank right
-    // after a job listed a couple of thousand changes. Keep the report instead.
-    if (showsRunReport(tab)) return;
+    // after a job listed a couple of thousand changes. Keep the report instead -
+    // but still say what is staged, because showing a report means nothing is: the
+    // counts and the row map belong to the staged table, and leaving the old ones
+    // behind kept the strip claiming changes were waiting after the plan had been
+    // cleared, and kept a grid row mapped to an action that no longer exists.
+    if (showsRunReport(tab)) {
+        planSummary_[tab] = PlanSummary{};
+        planVisible_[tab].clear();
+        return;
+    }
     PlanTable t;
-    t.columns = { L"action", L"file", L"to", L"why" };
+    t.columns = planColumnsFor(tab);
     planVisible_[tab].clear();
     PlanSummary s;
     std::map<std::wstring, std::pair<long long, long long>> byAction;
@@ -1140,7 +1209,7 @@ void MainWindow::buildPlanTable(int tab) {
         }
         // A withdrawn row is only listed when asked for, and then struck out.
         if (r.excluded && !showExcluded_) continue;
-        t.rows.push_back({ r.action, r.sourcePath, r.dest, r.note });
+        t.rows.push_back(planCellsFor(tab, r));
         planVisible_[tab].push_back(static_cast<int>(i));
     }
     for (const auto& kv : byAction)
@@ -1272,6 +1341,12 @@ void MainWindow::drawPlanSummary(gp::Graphics& g, const gp::Font& ui, const gp::
         if (s.bytes > 0) head << L", " << planBytes(s.bytes);
         if (s.failed) head << L", " << std::to_wstring(s.failed) << L" failed";
         if (s.excluded) head << L", " << std::to_wstring(s.excluded) << L" excluded";
+        // On the tabs whose report and plan are two different tables, say which one
+        // this is and what the other one counted.
+        const std::wstring subject = reportRowSubject(tab_);
+        if (!subject.empty())
+            head << L"  The grid is the staged plan, one row per change; that job's"
+                 L" report was " << subject << L".";
     } else if (report) {
         head << (failedHere
                      ? L"Report from a run that stopped with an error: this far it got,"
@@ -1299,15 +1374,27 @@ void MainWindow::drawPlanSummary(gp::Graphics& g, const gp::Font& ui, const gp::
     // row by row. Those numbers were visible only in the log and status line, two
     // places away from the box that stayed empty.
     if (!staged) {
+        // Which table the grid is holding, and what one of its rows means. A plan
+        // tab can show the report a run wrote or the changes that run staged, and
+        // on the organize and duplicate tabs those two tables are about different
+        // things - a series, a duplicate group, a file - so the strip names the one
+        // that is on screen (0.19).
+        const std::wstring subject = reportRowSubject(tab_);
         std::wostringstream note;
         if (failedHere) {
             note << L"Last run failed: " << lastJobMessage_;
             if (report)
-                note << L"  " << plans_[tab_].rows.size() << L" row(s) listed below.";
+                note << L"  The grid shows that run's report: "
+                     << plans_[tab_].rows.size() << L" row(s)"
+                     << (subject.empty() ? std::wstring(L".")
+                                         : L", " + subject + L".");
         } else if (report || dryRunHere) {
             note << L"Last run: " << lastJobMessage_;
             if (report)
-                note << L"  " << plans_[tab_].rows.size() << L" row(s) listed below.";
+                note << L"  The grid shows the report, not a staged plan: "
+                     << plans_[tab_].rows.size() << L" row(s)"
+                     << (subject.empty() ? std::wstring(L".")
+                                         : L", " + subject + L".");
             note << (reviewPlan_
                          ? L"  Switch \"Dry run\" off and run it again to put those"
                            L" changes here, one row at a time."
@@ -2271,16 +2358,20 @@ void MainWindow::onLButtonDown(POINT p) {
         return;
     }
 
-    // Grid scrollbar thumb drag.
-    if ((int)grid_.rows.size() > grid_.visibleRows()) {
-        const gp::Rect thumb = grid_.thumbRect();
-        if (p.x >= thumb.X && p.x <= thumb.X + thumb.Width && p.y >= thumb.Y &&
-            p.y <= thumb.Y + thumb.Height) {
-            grid_.draggingThumb = true;
-            grid_.dragOffset = p.y - thumb.Y;
-            setDragCapture(true);
-            return;
-        }
+    // The rows' bar, the same two gestures as the sideways bar: the thumb is
+    // dragged, and the track above or below it pages the view by most of a screen.
+    // Both are checked before the row hit test for the same reason - the track lies
+    // over the grid, and a click in it used to select whatever row was drawn
+    // underneath, which is what made the scrollbar look like it did not work.
+    if (grid_.thumbContains(p)) {
+        grid_.beginThumbDrag(p);
+        setDragCapture(true);
+        return;
+    }
+    if (grid_.yTrackContains(p)) {
+        grid_.pageScrollY(p);
+        InvalidateRect(hwnd_, nullptr, FALSE);
+        return;
     }
     // The sideways bar, same two gestures: the thumb is dragged, and a click on the
     // track beside it pages the columns that way. Checked before the rows because
@@ -2430,17 +2521,9 @@ void MainWindow::onMouseMove(POINT p) {
         InvalidateRect(hwnd_, nullptr, FALSE);
         return;
     }
-    // Thumb drag.
+    // Thumb drag: the rows follow the pointer down the right-hand track.
     if (grid_.draggingThumb) {
-        const int trackTop = grid_.rc.Y + Theme::kHeaderRowHeight;
-        const int trackH = grid_.bodyHeight();
-        const int thumbH = std::max(24, (int)(trackH * visibleFrac()));
-        const int maxTop = trackH - thumbH;
-        int top = std::clamp<int>(static_cast<int>(p.y) - grid_.dragOffset - trackTop,
-                                  0, maxTop);
-        const int maxFirst = std::max(1, (int)grid_.rows.size() - grid_.visibleRows());
-        grid_.firstVisible =
-            maxTop == 0 ? 0 : (int)((double)top / maxTop * maxFirst + 0.5);
+        grid_.dragThumbTo(p);
         mouse_ = p;
         InvalidateRect(hwnd_, nullptr, FALSE);
         return;
@@ -2500,11 +2583,6 @@ void MainWindow::updateColumnEdgeTimer() {
 void MainWindow::setDragCapture(bool on) {
     if (on) SetCapture(hwnd_);
     else if (GetCapture() == hwnd_) ReleaseCapture();
-}
-
-double MainWindow::visibleFrac() const {
-    if (grid_.rows.empty()) return 1.0;
-    return std::min(1.0, (double)grid_.visibleRows() / (double)grid_.rows.size());
 }
 
 void MainWindow::onWheel(POINT p, int notches, bool shift) {
@@ -2790,6 +2868,12 @@ LRESULT MainWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         }
         if (tab_ != TAB_SETTINGS && grid_.xThumbContains(pt)) {
             SetCursor(LoadCursorW(nullptr, IDC_SIZEWE));
+            return TRUE;
+        }
+        // The rows' thumb drags up and down, so it asks for the vertical arrow -
+        // the hint that the track is a scrollbar and not another column.
+        if (tab_ != TAB_SETTINGS && grid_.thumbContains(pt)) {
+            SetCursor(LoadCursorW(nullptr, IDC_SIZENS));
             return TRUE;
         }
         if (tab_ != TAB_SETTINGS && grid_.edgeColAt(pt) >= 0) {

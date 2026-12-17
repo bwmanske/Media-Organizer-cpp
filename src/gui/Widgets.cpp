@@ -141,19 +141,59 @@ gp::Rect Grid::cellRect(int rowIdx, int colIdx) const {
     return gp::Rect(columnLeft(colIdx), y, columns[colIdx].width, Theme::kRowHeight);
 }
 
+// The rows' bar: a track down the right edge of the grid's body, and a thumb in
+// it whose height is the fraction of the file that is on screen. The arithmetic is
+// gui/GridScroll.h's, so the draw pass, the drag and the page click cannot each
+// have their own idea of where the thumb is.
+gp::Rect Grid::yTrackRect() const {
+    return gp::Rect(rc.X + rc.Width - kScrollTrack, rc.Y + Theme::kHeaderRowHeight,
+                    kScrollTrack, bodyHeight());
+}
+
+bool Grid::needsYScroll() const { return (int)rows.size() > visibleRows(); }
+
 gp::Rect Grid::thumbRect() const {
-    const int trackW = kScrollTrack;
-    const gp::Rect track(rc.X + rc.Width - trackW, rc.Y + Theme::kHeaderRowHeight,
-                         trackW, bodyHeight());
+    const gp::Rect track = yTrackRect();
     if (rows.empty()) return track;
-    const double frac = std::min(1.0, (double)visibleRows() / (double)rows.size());
-    const int thumbH = std::max(24, (int)(track.Height * frac));
-    const int maxTop = track.Height - thumbH;
-    const double rowFrac =
-        rows.size() <= visibleRows() ? 0.0
-        : (double)firstVisible / (double)(rows.size() - visibleRows());
-    const int top = track.Y + (int)(rowFrac * maxTop);
-    return gp::Rect(track.X, top, trackW, thumbH);
+    const int h = gridVThumbHeight(track.Height, (int)rows.size(), visibleRows());
+    return gp::Rect(track.X,
+                    gridVThumbTop(track.Y, track.Height, h, firstVisible,
+                                  (int)rows.size(), visibleRows()),
+                    track.Width, h);
+}
+
+bool Grid::thumbContains(POINT p) const {
+    if (!needsYScroll()) return false;
+    const gp::Rect t = thumbRect();
+    return gridPointInRect(p, t.X, t.Y, t.Width, t.Height);
+}
+
+bool Grid::yTrackContains(POINT p) const {
+    if (!needsYScroll()) return false;
+    const gp::Rect t = yTrackRect();
+    return gridPointInRect(p, t.X, t.Y, t.Width, t.Height);
+}
+
+void Grid::beginThumbDrag(POINT p) {
+    draggingThumb = true;
+    dragOffset = p.y - thumbRect().Y;
+}
+
+void Grid::dragThumbTo(POINT p) {
+    const gp::Rect track = yTrackRect();
+    const int h = gridVThumbHeight(track.Height, (int)rows.size(), visibleRows());
+    firstVisible = gridVFirstFromThumb(track.Height, h,
+                                       static_cast<int>(p.y) - dragOffset - track.Y,
+                                       (int)rows.size(), visibleRows());
+}
+
+void Grid::pageScrollY(POINT p) {
+    // The track above the thumb pages up, the track below it pages down. A click
+    // beside the thumb used to reach the row hit test instead, which selected a
+    // row nobody meant to pick and left the view exactly where it was.
+    const gp::Rect thumb = thumbRect();
+    firstVisible = gridVPageFirst(firstVisible, (int)rows.size(), visibleRows(),
+                                  p.y < thumb.Y);
 }
 
 gp::Rect Grid::xTrackRect() const {
@@ -170,7 +210,7 @@ gp::Rect Grid::xThumbRect() const {
 bool Grid::xThumbContains(POINT p) const {
     if (!needsXScroll()) return false;
     const gp::Rect t = xThumbRect();
-    return p.x >= t.X && p.x < t.X + t.Width && p.y >= t.Y && p.y < t.Y + t.Height;
+    return gridPointInRect(p, t.X, t.Y, t.Width, t.Height);
 }
 
 void Grid::beginXScrollDrag(POINT p) {
@@ -421,14 +461,17 @@ void Grid::draw(gp::Graphics& g, POINT mouse, const gp::Font& font,
     {
         gp::Region clip(rc);
         g.SetClip(&clip, gp::CombineModeReplace);
-        if ((int)rows.size() > visibleRows()) {
-            const int trackW = kScrollTrack;
-            gp::SolidBrush track(gp::Color(0xFF, 0x18, 0x18, 0x18));
-            g.FillRectangle(&track, gp::Rect(rc.X + rc.Width - trackW,
-                                             rc.Y + Theme::kHeaderRowHeight, trackW,
-                                             bodyHeight()));
-            gp::SolidBrush thumb(Theme::kBorder);
-            g.FillRectangle(&thumb, thumbRect());
+        if (needsYScroll()) {
+            const gp::Rect track = yTrackRect();
+            gp::SolidBrush trackBrush(gp::Color(0xFF, 0x18, 0x18, 0x18));
+            g.FillRectangle(&trackBrush, track);
+            const gp::Rect thumb = thumbRect();
+            // Same read as the sideways thumb: held or under the mouse means it is
+            // the thing that moves the rows.
+            const bool hot = draggingThumb || gridPointInRect(mouse, thumb.X, thumb.Y,
+                                                              thumb.Width, thumb.Height);
+            gp::SolidBrush thumbBrush(hot ? Theme::kAccent : Theme::kBorder);
+            g.FillRectangle(&thumbBrush, thumb);
         }
         if (needsXScroll()) {
             const gp::Rect track = xTrackRect();

@@ -127,7 +127,17 @@ struct Grid {
     int columnLeft(int colIdx) const;
     gp::Rect checkRect(int rowIdx) const;
     gp::Rect cellRect(int rowIdx, int colIdx) const;
+    // The rows' bar: the thumb down the right edge, and the track it hangs in.
+    // Both are hit-tested, because the difference between them is the difference
+    // between moving the view and selecting the row that was drawn there.
+    bool needsYScroll() const;
+    gp::Rect yTrackRect() const;
     gp::Rect thumbRect() const;
+    bool thumbContains(POINT p) const;
+    bool yTrackContains(POINT p) const;
+    void beginThumbDrag(POINT p);
+    void dragThumbTo(POINT p);
+    void pageScrollY(POINT p);
     // The sideways bar: its track along the bottom edge of the grid and the thumb
     // in it. Both are drawn - and hit-tested - only while needsXScroll() holds.
     gp::Rect xTrackRect() const;

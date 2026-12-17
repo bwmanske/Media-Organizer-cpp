@@ -102,9 +102,18 @@ Plan/report: per-file outcome lines; dashboard table is refreshed from
 
 Crawl roots, classify with junk rules (core-algorithms §4); for hits
 prefer a quarantine reason already stored by a previous scan.
-Plan columns: `file_path, size, media_type, reason, action,
-quarantine_reason`. APPLY: quarantine (reason `Unnecessary file`
-unless overridden), then remove emptied source dirs.
+Plan columns: `id, file_path, size, media_type, action, quarantine_reason, to`
+— `core/ReportColumns.h`, the same seven the quarantine job writes and the same
+seven the GUI shows before and after the button (gui §Grid). A hit with no
+inventory row (a `.txt.tmp` the scan never looked at) leaves `id` blank.
+`quarantine_reason` is `Junk file: ` followed by the classifier's own sentence
+(`temp/partial/backup extension (.tmp)`, `media file smaller than 1024 bytes`,
+…), so the one column says both which rule fired and what it saw; the earlier
+`reason` column, which repeated it, is gone. `to` is the folder the move will
+land in, `<quarantine_dir>\<type>\Unnecessary file`. One database lookup per hit
+supplies the id, media type and stored reason, which is also what makes the
+staged plan's rows look like the report's. APPLY: quarantine (reason
+`Unnecessary file` unless overridden), then remove emptied source dirs.
 
 ## duplicates
 
@@ -186,8 +195,23 @@ Switch-driven (configuration §10), dry run by default:
    that ran out, counted, and left
    where it is while the rest of the run continues. A file that now probes
    cleanly stays where it is and its row is refreshed.
-3. Plan columns: `id, file_path, size, media_type, reason, action,
-   quarantine_reason, to`.
+3. Plan columns: `id, file_path, size, media_type, action, quarantine_reason,
+   to` (`core/ReportColumns.h`, shared with the junk crawl). `reason` is not a
+   column of its own: the category and what the rule saw are one sentence in
+   `quarantine_reason` - `<category>: <finding>`, e.g. `Probe failed: the file
+   was probed again before moving and still could not be read (no video stream or
+   zero duration (file corrupt?))`, `Unrecognized format: the extension .rmvb is
+   on the unrecognized-format list, so the scan never probed it`, `Unparseable
+   filename: the name gives no title and no season or episode to file this by`,
+   `Low-confidence parse: the name was read as "Big Bang" on a guess of 42%`,
+   `Wrong audio language: the audio is tagged [jpn], and neither the audio nor the
+   subtitles (none) carry a preferred language`. A rule with nothing further to
+   say still names itself, so the cell is never blank. The re-probe step refreshes
+   the sentence when a second probe changes the verdict. That sentence, plus
+   `media_type`, also travels into the staged `plan_actions` row
+   (data-model §plan_actions), which is what lets the Quarantine tab show one table
+   for both halves of the job instead of a report of seven columns beside a plan
+   of four.
 4. Guard rail: in apply mode, refuse the run when the plan exceeds
    `quarantine_max_share_percent` of the inventory. With the language rule on,
    this is the switch that matters most: on the reference library the rule alone

@@ -131,6 +131,13 @@ private:
     static int planTabForScript(const std::wstring& script); // the other way round
     void reloadPlanRows();                     // plan_actions + plan_exclusions -> planRows_
     void buildPlanTable(int tab);              // one tab's rows, waiting ones first
+    // What one row of a report table stands for, said out loud in the summary
+    // strip. The organize and duplicate tabs really do show two different tables -
+    // a dry run describes a series or a duplicate group, the staged plan describes
+    // one file change - so the strip names the one on screen rather than letting
+    // the headers change without a word of explanation. Empty for the tabs whose
+    // report and plan are the same table.
+    static const wchar_t* reportRowSubject(int tab);
     void releaseSelectedAction();              // the selected row, on its own
     void togglePlanExclusion(int row);         // the grid checkbox of a plan row
     void applyAllPlanActions();                // dashboard: release everything pending
@@ -235,17 +242,31 @@ private:
     // stays visible but struck through. Row i of plans_[tab] is planRows_[tab][i].
     struct PlanRow {
         long long id = 0;              // plan_actions.id, 0 for an exclusion entry
+        long long fileId = 0;          // media_files.id, the id the job's report showed
         std::wstring action;           // MOVE | QUARANTINE | RENAME_DIR
         std::wstring sourcePath;
         std::wstring dest;             // where it would go (directory + name)
         std::wstring destRoot;         // that, folded to the configured root it lands in
         std::wstring note;             // the job's reason, or the failure text
         std::wstring stagedAt;         // when that plan was written
+        // What the job knew about the file itself, carried from the report so the
+        // staged grid can show the same row the report showed (0.19).
+        std::wstring mediaType;        // TV | MOVIE | UNKNOWN
+        std::wstring finding;          // which rule fired, and what it saw
         long long bytes = 0;
         bool excluded = false;         // withdrawn by the user: never re-planned
         bool failed = false;           // released once and failed
     };
     std::vector<PlanRow> planRows_[TAB_COUNT];
+    // A plan tab's staged columns, and one staged row's cells for them. The
+    // quarantine and junk tabs stage exactly the files their report listed, so
+    // their staged rows carry that report's columns and the tab shows one table
+    // whichever half of the job is on screen (see core/ReportColumns.h). The
+    // organize and duplicate tabs really are two tables - a dry run describes a
+    // series or a duplicate group, the staged plan describes one file change - so
+    // those keep the review columns and the strip says which one is in front.
+    static std::vector<std::wstring> planColumnsFor(int tab);
+    static std::vector<std::wstring> planCellsFor(int tab, const PlanRow& row);
     // Which job's *report* a plan tab is showing (see showsRunReport). A dry run
     // writes a report and stages nothing, so the grid keeps the table that run
     // produced instead of going blank; this says when the report, not a staged

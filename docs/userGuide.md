@@ -128,7 +128,7 @@ global and persists immediately.
 |---|---|
 | Dashboard | inventory summary counts by type/status; **Refresh** re-reads the database; **Apply All** releases every planned change that is waiting |
 | Inventory | **Scan Inventory** crawls source drives (probe + parse); files unchanged since the last scan keep their probe data but their name is re-parsed; grid lists every file. **Remove Rows for Missing Sources** lists - and in an apply run deletes - the rows the inventory holds for a share or folder that is no longer in the source list; rows only, never files |
-| Cleanup | finds junk (`.tmp`, samples, `thumbs.db`, tiny files, fake extensions); grid lists each proposed change, one row per file |
+| Cleanup | finds junk (`.tmp`, samples, `thumbs.db`, tiny files, fake extensions); grid lists each proposed change, one row per file, with the rule that called it junk in *quarantine reason* |
 | Duplicates | hashes files, groups exact duplicates and same-series/same-episode candidates; grid lists the copy that would be quarantined and why |
 | TV | plans renames of parsed TV episodes using TVDB; grid lists the staged moves and season-directory renames |
 | Movies | plans movie renames using TMDB; grid lists the staged moves |
@@ -164,6 +164,18 @@ wheel over the grid, moves the view 80 px a notch. The check column stays pinned
 the left, so rows can still be ticked while the rest of the row is off to the side,
 and the room for the vertical scroll bar is always kept, so the columns do not jump
 when a long plan adds that bar.
+
+**And when there are more rows than fit, a second scroll bar runs down its right
+edge** - the same bar, turned through a right angle. Its thumb is as tall as the
+part of the list you can see, so a 120-row plan over 20 visible rows gives a thumb
+a sixth of the track; it never shrinks below something you can grab, whatever the
+size of the plan. Three ways to move it: drag the thumb (the cursor becomes the
+up/down arrow over it), **click the track above or below the thumb** to page three
+quarters of the visible rows that way, or roll the wheel over the grid. Page clicks
+leave some rows in place, so you can tell how far you jumped. A click in that track
+belongs to the scroll bar and not to the row drawn underneath it: it never selects
+a row and never ticks a withdrawal box, which is the difference between a bar that
+moves the list and one that looks like it does nothing.
 
 One row does not move: on the **Dashboard** the **TOTAL** row stays at the bottom
 however the table is sorted, because it is the sum of the rows above it rather than
@@ -515,7 +527,8 @@ Run it dry-run first, like everything else:
 ```
 [QUARANTINE] 90 candidate(s) from 9478 row(s).
 [QUARANTINE] probe still failing: H:\...\Cinderfella - 1960 .avi (no video stream or zero duration (file corrupt?))
-[QUARANTINE] Probe failed: H:\...\broken.mkv -> quarantine/TV\File Corrupt
+[QUARANTINE] Probe failed: the file was probed again before moving and still could not be read (no video stream or zero duration (file corrupt?)): H:\...\broken.mkv -> quarantine/TV\File Corrupt
+[QUARANTINE] Unrecognized format: the extension .rmvb is on the unrecognized-format list, so the scan never probed it: H:\...\old.rmvb -> quarantine/UNKNOWN\Not a recognized file format
 DRY RUN: 90 file(s) would be quarantined, nothing was moved.
 ```
 
@@ -523,11 +536,36 @@ With the language rule switched on the same library plans far more:
 
 ```
 [QUARANTINE] 1307 candidate(s) from 9478 row(s).
-[QUARANTINE] Wrong audio language: H:\...\Anti-Magic Academy - S01E01 ... [JA]-YURI.mkv -> quarantine/TV\Wrong language
+[QUARANTINE] Wrong audio language: the audio is tagged [jpn], and neither the audio nor the subtitles (none) carry a preferred language: H:\...\Anti-Magic Academy - S01E01 ... [JA]-YURI.mkv -> quarantine/TV\Wrong language
 DRY RUN: 1307 file(s) would be quarantined, nothing was moved.
 ```
 
-Before applying, check the **reason** column. If a run looks too aggressive
+That sentence is also what the grid shows. The tab's table is the same seven
+columns before and after the button - **id | file | size | media type | action |
+quarantine reason | to** - whether it is holding the report a dry run wrote or the
+plan an apply run staged, because for this job both halves are about the same list
+of files. `quarantine reason` is the rule's whole sentence, in one cell: the rule
+that fired, then what it saw.
+
+| Row reads | which rule, and what it found |
+|---|---|
+| `Probe failed: the scan's probe of this file failed` | the row carries ffprobe's own error (`ffprobe error`) |
+| `Probe failed: the scan marked this file unreadable` | the row's stored verdict (`File Corrupt`), not re-probed in this run |
+| `Probe failed: the scan read no picture, no sound and no length from this file` | a probe that returned a stream-less file |
+| `Probe failed: the file was probed again before moving and still could not be read (no video stream or zero duration (file corrupt?))` | the re-probe this run did, with what ffprobe said |
+| `Unrecognized format: the extension .rmvb is on the unrecognized-format list, so the scan never probed it` | the extension, so the settings list can be checked against it |
+| `Unparseable filename: the name gives no title and no season or episode to file this by` | a name the parsers never resolved |
+| `Low-confidence parse: the name was read as "Big Bang" on a guess of 42%` | what was guessed, and how sure the guess was |
+| `Wrong audio language: the audio is tagged [jpn], and neither the audio nor the subtitles (none) carry a preferred language` | the tags that decided it, audio and subtitles |
+| `Junk file: temp/partial/backup extension (.tmp)` | the same table on the **Cleanup** tab: the junk rule and what it matched |
+
+`to` names the folder the file will actually be filed under -
+`<quarantine dir>\<TV\|Movies\|UNKNOWN>\<reason folder>\<name>` - rather than
+the quarantine root alone, so the plan shows where each row is going. A plan
+staged by an older version has no media type recorded for its rows and shows the
+root until the job is run again.
+
+Before applying, check the **quarantine reason** column. If a run looks too aggressive
 - `Unrecognized formats` and the audio language rule are the usual suspects,
 both off by default for a reason - turn that checkbox off, or leave the *Max
 share moved %* at 25: an apply plan that would move more than that share of
@@ -819,6 +857,19 @@ staged nothing, and telling you the switch to turn off to get them here as rows 
 withdraw and release one at a time. Plans an apply run already staged are untouched by
 the switch: they stay listed, and **Dry run** is what disables the release buttons.
 
+**The report and the staged plan are the same table on the Cleanup and Quarantine
+tabs**, because both halves of those jobs are about the same list of files: **id |
+file | size | media type | action | quarantine reason | to**, spelled the same way
+before you press the button as after. The explanation of a row is one cell - the rule
+that fired and what it saw - not a column that repeats itself, and `to` names the
+reason folder the file will be filed under. On the **Duplicates**, **TV** and **Movies**
+tabs the two tables are genuinely different things: a report row describes a duplicate
+group or a whole series, a staged row describes one file change (`action | file | to |
+why`). Both tables are kept, and the band says which one you are looking at -
+*"The grid is the staged plan, one row per change; that job's report was one row per
+duplicate group, not per file."* - so a header change is explained rather than left to
+be noticed.
+
 **A run that stopped with an error is described as an error.** The band then reads
 *"The last run stopped with an error: it staged nothing."* with the failure itself
 underneath - not advice to switch **Dry run** off, which would only send you back to
@@ -828,9 +879,12 @@ stopped, the grid still lists what it had decided, and the band says so.
 A plan of four thousand rows is only reviewable if you can move through it, so the
 grid sorts on a click of its header: **file** walks the plan in path order, **to**
 brings together everything that would land in one folder, **action** puts the
-season-directory renames next to each other, **why** groups the reasons. Click the
+season-directory renames next to each other, **why** and **quarantine reason** group
+the reasons. Click the
 header again for the reverse order, and drag the header borders - or double-click
-one - when a path is cut off. Sorting changes what you see, never what a release
+one - when a path is cut off. Rows beyond what fits get a scroll bar down the grid's
+right edge: drag its thumb, click the track above or below it to page, or roll the
+wheel. Sorting changes what you see, never what a release
 would do: the check box still withdraws the change drawn on that row.
 
 Then decide:

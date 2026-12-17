@@ -1,12 +1,17 @@
-// tests/test_grid_scroll.cpp - the grid's sideways scroll.
+// tests/test_grid_scroll.cpp - the grid's sideways scroll, the geometry of its
+// rows' bar, and the words it draws its column headers with.
 //
 // The grid used to have none: a column could only grow into the room the window
 // happened to have, and widths saved in a wide window were scaled back to fit a
 // narrow one, so a `file_path` column could never be wide enough to read a path in
 // one piece. The columns keep the widths they were given and the view scrolls
 // sideways instead, and gui/GridScroll.h holds that arithmetic so it can be checked
-// here without opening a window.
+// here without opening a window. The rows' bar (0.19) is the same arithmetic
+// turned through a right angle: a thumb that is a fraction of its track, and a
+// track whose area beside the thumb pages the view.
 #include "harness.h"
+#include "core/ReportColumns.h"
+#include "gui/ColumnTitles.h"
 #include "gui/GridScroll.h"
 
 #include <algorithm>
@@ -204,6 +209,107 @@ static void t_the_width_limits() {
     CHECK(gridDraggedWidth(200, 300, 300, 500, kGridMaxColumnWidth) == 700);
 }
 
+static void t_the_column_names() {
+    BEGIN_TEST("grid: the words a report column is drawn with");
+    // Two exceptions read better as one word than two; everything else is simply
+    // un-snake-cased, which is why a job can name a new column and still get an
+    // English header.
+    CHECK_W(displayColumnName(L"file_path"), L"file");
+    CHECK_W(displayColumnName(L"media_type"), L"media type");
+    CHECK_W(displayColumnName(L"quarantine_reason"), L"quarantine reason");
+    CHECK_W(displayColumnName(L"keep_score"), L"keep score");
+    CHECK_W(displayColumnName(L"plex_path"), L"plex path");
+    CHECK_W(displayColumnName(L"drive_root"), L"drive root");
+    CHECK_W(displayColumnName(L"why"), L"why");
+    CHECK_W(displayColumnName(L"cut points"), L"cut points");
+    CHECK(displayColumnName(L"").empty());
+    // Idempotent: the staged table and a report table can be compared by header,
+    // and a header is translated once when a job's table is adopted.
+    for (const auto& c : quarantinedFileColumns()) {
+        const std::wstring shown = displayColumnName(c);
+        CHECK_W(displayColumnName(shown), shown);
+        CHECK(shown.find(L'_') == std::wstring::npos);
+        CHECK(defaultColumnWidth(shown) >= 44);
+    }
+    // The sentence column is the wide one; the numbers are not.
+    CHECK(defaultColumnWidth(L"quarantine reason") > defaultColumnWidth(L"media type"));
+    CHECK(defaultColumnWidth(L"file") > defaultColumnWidth(L"size"));
+    CHECK(defaultColumnWidth(L"id") < defaultColumnWidth(L"size"));
+    // Both spellings of the path column - the report's and the staged plan's -
+    // start out wide enough to read a path.
+    CHECK(defaultColumnWidth(displayColumnName(L"file_path")) >= 400);
+    CHECK(defaultColumnWidth(L"to") >= 400);
+}
+
+static void t_the_rows_bar() {
+    BEGIN_TEST("grid: the rows' thumb, and the track beside it");
+    const int trackY = 30, trackH = 300;
+    // A thumb as tall as its track means nothing to scroll: the rows fit.
+    CHECK(gridVThumbHeight(trackH, 10, 20) == trackH);
+    CHECK(gridVThumbHeight(trackH, 20, 20) == trackH);
+    CHECK(gridVThumbHeight(0, 500, 20) == 0);
+    // Proportional otherwise, and never so small that there is nothing to grab.
+    CHECK(gridVThumbHeight(trackH, 300, 30) == 30);
+    CHECK(gridVThumbHeight(trackH, 100000, 30) == kGridMinThumb);
+    CHECK(gridMaxScrollY(10, 20) == 0);
+    CHECK(gridMaxScrollY(300, 30) == 270);
+
+    // The thumb stays inside its track at both ends and in between, for a spread
+    // of file sizes and scroll positions. (Sampled rather than exhaustive: the
+    // point is the shape of the curve, and a sweep of every row index would add
+    // twenty thousand checks to the suite to say it.)
+    for (int rows : {21, 30, 300, 5000}) {
+        const int visible = 20;
+        const int thumbH = gridVThumbHeight(trackH, rows, visible);
+        CHECK(thumbH >= kGridMinThumb);
+        CHECK(thumbH <= trackH);
+        int lastTop = -1;
+        const int range = gridMaxScrollY(rows, visible);
+        for (int step = 0; step <= 12; ++step) {
+            const int first = range * step / 12;
+            const int top = gridVThumbTop(trackY, trackH, thumbH, first, rows, visible);
+            CHECK(top >= trackY);
+            CHECK(top + thumbH <= trackY + trackH);
+            CHECK(top >= lastTop);   // scrolling down never moves the thumb up
+            lastTop = top;
+        }
+        // The bottom of the track is the last page, and the top is the first.
+        CHECK(gridVThumbTop(trackY, trackH, thumbH, gridMaxScrollY(rows, visible), rows,
+                            visible) == trackY + trackH - thumbH);
+        CHECK(gridVThumbTop(trackY, trackH, thumbH, 0, rows, visible) == trackY);
+        // Grabbing the thumb at the bottom of its track shows the last page: the
+        // thumb and the view agree at both ends, not just in the middle.
+        CHECK(gridVFirstFromThumb(trackH, thumbH, 0, rows, visible) == 0);
+        CHECK(gridVFirstFromThumb(trackH, thumbH, trackH - thumbH, rows, visible) ==
+              gridMaxScrollY(rows, visible));
+        // A pointer taken outside the track is clamped, not wrapped.
+        CHECK(gridVFirstFromThumb(trackH, thumbH, -40, rows, visible) == 0);
+        CHECK(gridVFirstFromThumb(trackH, thumbH, trackH + 40, rows, visible) ==
+              gridMaxScrollY(rows, visible));
+    }
+
+    // Clicking the track pages by most of a screen, so some rows stay in sight;
+    // and repeated page clicks walk to the end without overshooting into blanks.
+    CHECK(gridVPageStep(20) == 15);
+    CHECK(gridVPageStep(1) == 1);
+    CHECK(gridVPageStep(0) == 1);
+    int first = 0;
+    const int rows = 100, visible = 20;
+    for (int i = 0; i < 20; ++i) first = gridVPageFirst(first, rows, visible, false);
+    CHECK(first == gridMaxScrollY(rows, visible));
+    CHECK(gridVPageFirst(0, rows, visible, true) == 0);
+    CHECK(gridVPageFirst(5, rows, visible, true) == 0);   // never below the top
+    CHECK(gridVPageFirst(90, rows, visible, true) == 90 - gridVPageStep(visible));
+    CHECK(gridVPageFirst(95, rows, visible, true) == gridMaxScrollY(rows, visible));
+
+    // Half-open edges: the pixel between the thumb and the track beside it belongs
+    // to exactly one of them, so a click there cannot start two gestures.
+    CHECK(gridPointInRect(POINT{5, 10}, 0, 10, 10, 10));
+    CHECK(!gridPointInRect(POINT{5, 20}, 0, 10, 10, 10));
+    CHECK(!gridPointInRect(POINT{10, 15}, 0, 10, 10, 10));
+    CHECK(gridPointInRect(POINT{9, 19}, 0, 10, 10, 10));
+}
+
 void tests_grid_scroll() {
     t_the_area_and_the_bar();
     t_the_scroll_range();
@@ -211,4 +317,6 @@ void tests_grid_scroll() {
     t_dragging_inside_the_window();
     t_growing_past_the_right_edge();
     t_the_width_limits();
+    t_the_column_names();
+    t_the_rows_bar();
 }

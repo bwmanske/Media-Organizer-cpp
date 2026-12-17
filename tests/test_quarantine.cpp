@@ -4,7 +4,9 @@
 #include "core/Logger.h"
 #include "core/PlanActions.h"
 #include "core/Quarantine.h"
+#include "core/ReportColumns.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -811,9 +813,15 @@ static void t_job_language_moves() {
     const JobOutcome dry = jobQuarantine(ctx);
     CHECK(dry.ok);
     CHECK(ctx.plan.rows.size() == 1);
-    CHECK_W(ctx.plan.rows[0][4], kQuarantineCatLanguage);
-    CHECK_W(ctx.plan.rows[0][6], kQuarantineReasonLanguage);
-    CHECK(ctx.plan.rows[0][7].find(L"TV\\Wrong language") != std::wstring::npos);
+    // id, file, size, media type, action, quarantine reason, to - the same seven
+    // cells the staged plan will show for this file (core/ReportColumns.h). The
+    // rule and what it saw share one cell now: `reason` used to sit beside
+    // `quarantine_reason` and repeat it.
+    CHECK(ctx.plan.columns.size() == 7);
+    CHECK_W(ctx.plan.rows[0][4], L"quarantine");
+    CHECK(ctx.plan.rows[0][5].find(kQuarantineCatLanguage) != std::wstring::npos);
+    CHECK(ctx.plan.rows[0][5].find(L"jpn") != std::wstring::npos);
+    CHECK(ctx.plan.rows[0][6].find(L"TV\\Wrong language") != std::wstring::npos);
     CHECK(fs::exists(foreign) && fs::exists(withSubs) && fs::exists(dubbed));
     CHECK(!fs::exists(fs::path(cfg.quarantineDir) / L"TV\\Wrong language"));
 
@@ -830,6 +838,69 @@ static void t_job_language_moves() {
     CHECK(s.db.getFileById(1, m));
     CHECK_W(m.status, status::QUARANTINED);
     CHECK_W(m.quarantineReason, kQuarantineReasonLanguage);
+}
+
+// --- what the report says about each file -----------------------------------
+
+// The table's columns, and the sentence in its `quarantine_reason` cell. Both are
+// what a person reads after a run - and since 0.19 also what the staged plan
+// shows - so each rule has to name itself and what it saw. `reason` used to sit
+// beside `quarantine_reason` as a column of its own, repeating it.
+static void t_findings() {
+    BEGIN_TEST("quarantine: what each rule says about a file");
+    const std::vector<std::wstring>& cols = quarantinedFileColumns();
+    CHECK(cols.size() == 7);
+    CHECK(quarantinedFileColumnCount() == cols.size());
+    CHECK_W(cols[0], L"id");
+    CHECK_W(cols[1], L"file_path");
+    CHECK_W(cols[2], L"size");
+    CHECK_W(cols[3], L"media_type");
+    CHECK_W(cols[4], L"action");
+    CHECK_W(cols[5], L"quarantine_reason");
+    CHECK_W(cols[6], L"to");
+    CHECK(std::find(cols.begin(), cols.end(), L"reason") == cols.end());
+
+    std::vector<MediaFile> rows = {
+        row(1, L"H:\\Video\\probe-error.mkv", status::SCANNED, L"ffprobe error"),
+        row(2, L"H:\\Video\\no-data.mkv", status::SCANNED, L"", L"", 0, 0, 0.0),
+        row(3, L"H:\\Video\\movie.rmvb", status::SCANNED, L"Not a recognized file format"),
+        row(4, L"H:\\Video\\1080p.mkv", status::NEEDS_REVIEW, L"", L"Unparseable filename"),
+        row(5, L"H:\\Video\\guess.mkv", status::NEEDS_REVIEW, L"", L"Low-confidence parse"),
+    };
+    rows[4].parsedTitle = L"Big Bang";
+    rows[4].parseConfidence = 0.42;
+    Config cfg = testConfig();
+    cfg.preferredLanguages = { L"en" };
+    cfg.quarantineUnrecognized = true;   // off by default: this row needs it on
+    const auto sel = selectQuarantineCandidates(rows, cfg);
+    CHECK(sel.size() == 5);
+    // Every rule has something to say: an empty cell is the bug this checks for.
+    for (const auto& c : sel) CHECK(!c.finding.empty());
+
+    const auto text = [&sel](const std::wstring& path) {
+        for (const auto& c : sel)
+            if (c.filePath == path) return quarantineFinding(c);
+        return std::wstring(L"<not selected>");
+    };
+    CHECK(text(L"H:\\Video\\probe-error.mkv").find(kQuarantineCatProbeFailed) !=
+          std::wstring::npos);
+    CHECK(text(L"H:\\Video\\probe-error.mkv").find(L"probe of this file failed") !=
+          std::wstring::npos);
+    CHECK(text(L"H:\\Video\\no-data.mkv").find(L"no picture, no sound and no length") !=
+          std::wstring::npos);
+    // The extension, so the rule can be checked against the settings.
+    CHECK(text(L"H:\\Video\\movie.rmvb").find(L".rmvb") != std::wstring::npos);
+    CHECK(text(L"H:\\Video\\1080p.mkv").find(L"no season or episode") != std::wstring::npos);
+    // A low-confidence row says what was guessed and how sure the guess was.
+    CHECK(text(L"H:\\Video\\guess.mkv").find(L"Big Bang") != std::wstring::npos);
+    CHECK(text(L"H:\\Video\\guess.mkv").find(L"42%") != std::wstring::npos);
+    // Category first, then the finding: the cell reads as one sentence.
+    const std::wstring prefix = std::wstring(kQuarantineCatLowConfidence) + L": ";
+    CHECK(text(L"H:\\Video\\guess.mkv").rfind(prefix, 0) == 0);
+    // A candidate with nothing to add still says which rule fired.
+    QuarantineCandidate bare;
+    bare.category = kQuarantineCatLanguage;
+    CHECK_W(quarantineFinding(bare), std::wstring(kQuarantineCatLanguage));
 }
 
 } // namespace
@@ -850,4 +921,5 @@ void tests_quarantine() {
     t_precedence_and_order();
     t_probe_verdicts();
     t_share_cap();
+    t_findings();
 }

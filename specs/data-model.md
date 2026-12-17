@@ -95,6 +95,8 @@ and executed only when it is released (workflows §Review before applying):
 | `bytes` | size of that file, for the summary counts |
 | `dest_dir`, `new_name` | where it goes (`RENAME_DIR` stores the directory's new full path in `dest_dir`) |
 | `reason`, `group_key` | why, plus a job-specific key (quarantine reason folder, duplicate group) |
+| `media_type` | `TV` \| `MOVIE` \| `UNKNOWN` as the job classified the file (0.19). The quarantine mover needs it to name the destination folder, and the GUI needs it to show the same row the job's report showed |
+| `finding` | the sentence the job's rule produced for this file - which rule fired and what it saw (0.19), i.e. the report's `quarantine_reason` cell, kept so the staged plan can repeat it |
 | `status` | `pending` \| `done` \| `failed` |
 | `detail` | what went wrong, for a failed row |
 | `staged_at`, `applied_at` | ISO-8601 local |
@@ -106,6 +108,14 @@ same `(action, source_path)` stays `done` - a released change is not put back on
 the waiting list - and a row matching an exclusion is dropped. Released rows are
 deleted from `plan_actions` when they succeed; failures keep their row with
 `detail`. Indexes: `(script, status)`, `(source_path)`.
+
+The 0.19 pair (`media_type`, `finding`) is added by the same one-column-per-step
+`ALTER TABLE … ADD COLUMN` path the other additions use: an existing database
+opens unchanged and gains the two columns as empty text, which is how the GUI
+tells a plan staged before 0.19 from one that carries them. `PlanAction` reads
+them by position through `kPlanActionColumns`, the one list the INSERT, the
+SELECT and `readPlanActions` all follow, so a new column is one entry there
+rather than three edits that can disagree.
 
 ## `plan_exclusions` (durable, 0.8)
 

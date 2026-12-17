@@ -60,6 +60,7 @@ front ends share behavior exactly.
 | `FileOps` | safe move/copy with collision suffixes, quarantine, empty-dir removal |
 | `PlanActions` | the review step: stage a job's proposed changes in `plan_actions`, withdraw them (`plan_exclusions`), release one or all - the only path from a plan to the file system |
 | `Reports` | per-run CSV + JSON plan reports under `data/reports/` |
+| `ReportColumns` | the column names a job's report writes, in one header (`quarantinedFileColumns()` for the quarantine and junk tables), so the CSV, the job and the GUI's grid cannot name the same table three different ways |
 | `Jobs` | the seven jobs ported from Python, and their plan tables |
 | `Quarantine` | the eighth job (no Python counterpart): selects unusable/ambiguous inventory rows, re-probes them, applies the share cap, moves them aside |
 | `PlexCompare` | the ninth job (no Python counterpart): pairs uncurated rows with the curated Plex copy of the same title and scores both against the copy preferences; report-only |
@@ -175,7 +176,14 @@ the reference library are untouched by every later run.
   because a broken file makes the review reason irrelevant; the language
   question is last, because a file that cannot be named cannot be filed
   whatever language it is in) and the result is sorted by path, so two runs
-  produce the same plan.
+  produce the same plan. Each candidate also carries a `finding`: what *that* rule
+  saw, in words the report and the grid can show - the extension for the
+  unrecognized rule, the parsed title and `parse_confidence` for the
+  low-confidence one, the audio and subtitle tags for the language rule, which scan
+  verdict for the unusable one. `quarantineFinding(c)` renders it as
+  `<category>: <finding>`, or the bare category when a rule has nothing to add, so
+  the explanation is never blank and never a second column repeating the category.
+  The re-probe step overwrites it when the second probe is what changed the verdict.
 - `classifyProbeFailure(probe)` - `ProbeVerdict::Usable` / `Unusable` /
   `Unverified` / `ToolUnavailable`. Only a *file* failure may justify a move:
   `ffprobe not found on PATH`, `CreatePipe failed` and `ffprobe launch failed`
@@ -241,7 +249,10 @@ quarantined, `organize_tv` moved, and the only brake was `dry_run`. Reviewing
 that much movement after the fact is not reviewing. Now a planning job stops one
 step earlier - it writes its report, then **stages** its changes as rows in
 `plan_actions` (one per change, `MOVE` / `QUARANTINE` / `RENAME_DIR` /
-`DELETE_FILE`), and nothing is touched until a release is asked for.
+`DELETE_FILE`), and nothing is touched until a release is asked for. Since 0.19 a
+staged row also carries `media_type` and `finding` - what the job decided the file
+is, and the sentence its rule produced about it - which is what lets the review
+grid show the same row the job's report showed instead of a narrower one.
 
 `core/PlanActions.{h,cpp}` is the whole engine, and the GUI and the CLI are thin
 wrappers over it:
@@ -287,7 +298,9 @@ the pre-0.8 behaviour. It is one call at the end of each of the five planning
 jobs, so there is only ever one path from a plan to the file system.
 
 The GUI shows the plan instead of the job's last report on those five tabs, one
-row per change (action / file / to / why) with a check box meaning *withdrawn*,
+row per change (action / file / to / why, except Cleanup and Quarantine, whose
+staged rows carry the same seven columns as their report) with a check box
+meaning *withdrawn*,
 and a summary band above the grid: counts, one chip per action kind, and a bar of
 the waiting bytes per destination root. `Theme::kPlanSummaryHeight` (92 px) is
 carved out of the client area in `layoutWidgets`, and `drawPlanSummary` paints
@@ -311,10 +324,20 @@ the same rows as the CSV and JSON it writes), and that table is what the tab sho
 `showsRunReport` says when a plan tab is showing a report rather than a staged plan,
 and `buildPlanTable` then refuses to rebuild the table from the empty plan - which is
 what used to erase a couple of thousand proposal rows the moment the job finished. The
-band says which of the two is on screen, quoting the job's own outcome message, and
-`PostedDone` carries the mode the job ran in so the wording describes that run rather
-than wherever the **Dry run** switch sits now. A report table has no `planVisible_`
-behind it, so a header click sorts it directly.
+one thing that early return still does (0.19) is reset `planSummary_[tab]` and
+`planVisible_[tab]`: both describe the staged table, and carrying their old values into
+a report view left the band counting a plan that had been cleared away and a report row
+mapped to a staged action that no longer existed. The band says which of the two is on
+screen, quoting the job's own outcome message,
+and on the tabs where a report row and a staged row are about different things -
+`reportRowSubject` - it says what a report row stands for (*"one row per duplicate
+group, not per file"*). `PostedDone` carries the mode the job ran in so the wording
+describes that run rather than wherever the **Dry run** switch sits now. A report
+table has no `planVisible_`
+behind it, so a header click sorts it directly. The column names a job writes are its
+report names; `plans_[tab]` is stored with them translated for the screen by
+`displayColumnName` (`gui/ColumnTitles.h`), which is why a report header and a staged
+header on the same tab read identically.
 
 ### Long-path gotcha
 
@@ -883,8 +906,18 @@ tabs (`isPlanTab`) the table is built from `plan_actions` instead:
 `reloadPlanRows` reads every staged action once into `planRows_[]` keyed by
 tab, `buildPlanTable` filters out withdrawn rows unless **Show excluded** is
 on, marks the rest `Grid::dimmed` so they draw struck through, and fills
-`planSummary_[]` for the band above the grid. The check box in a plan row
-is the exclusion, not a selection: clicking it calls `togglePlanExclusion`,
+`planSummary_[]` for the band above the grid. The columns come from
+`planColumnsFor(tab)` and the cells from `planCellsFor(tab, row)`, which is where the
+0.19 split lives: Cleanup and Quarantine stage exactly the files their report listed,
+so both use the shared seven (`core/ReportColumns.h` through `displayColumnName`) and
+the tab shows one table whichever half of the job is in front; Duplicates, TV and
+Movies stage file changes on top of per-group / per-series reports, so those keep
+`action / file / to / why` and the band names the table on screen. A staged
+quarantine row's `to` is rebuilt with `quarantineDirFor(media_type, reason)` so the
+plan shows the reason folder, and its explanation is the staged `finding` - falling
+back to `detail`/`reason`, with the release outcome bracketed on a failed or withdrawn
+row, because that is where a person goes to read why a row is dimmed. The check box in
+a plan row is the exclusion, not a selection: clicking it calls `togglePlanExclusion`,
 which excludes or restores that one change and reloads.
 
 The Split Files tab is neither a plan tab nor an ordinary report tab: its rows come
@@ -1006,6 +1039,33 @@ growth and its exact return are checked without opening a window. Drawing follow
 same rule as the Settings block: the header band, the row band and the thumb band are
 each clipped with a `gp::Region`, so a column that has slid past the grid's edge
 cannot paint over the window beside it.
+
+The rows' bar (0.19) is that header's arithmetic turned through a right angle -
+`gridMaxScrollY`, `gridVThumbHeight` (proportional, floored at `kGridMinThumb` so a
+5,000-row plan still has something grabbable, equal to the track when the rows fit),
+`gridVThumbTop`, `gridVFirstFromThumb` (a clamped inverse, so a pointer dragged outside
+the track stops at the first/last page instead of wrapping), `gridVPageStep` (3/4 of the
+visible rows) and `gridVPageFirst`. `Grid` owns the geometry on top of it:
+`yTrackRect`, `thumbRect`, `thumbContains`, `yTrackContains`, `beginThumbDrag`,
+`dragThumbTo`, `pageScrollY` - which is what replaced the copy of the thumb maths that
+`MainWindow::onMouseMove` used to carry inline. Hit-test order is the behaviour:
+`onLButtonDown` tries the column borders, then the sideways thumb and track, then the
+vertical thumb and track, and only then `rowAt()`. The track lies over the grid, so a
+click there used to reach the row hit test - it selected or withdrew a row and left the
+view where it was, which is exactly how "the vertical scrollbar is not working" was
+reported. `gridPointInRect` is half-open on both edges for the same reason: the pixel
+between a thumb and its track must belong to one gesture, not two. `WM_SETCURSOR` gives
+the vertical thumb `IDC_SIZENS`, the hint that the strip at the right edge is a bar and
+not another column.
+
+Column *words* are in the same header-only spirit: `src/gui/ColumnTitles.h` maps a
+report column's name to the label the grid draws (`displayColumnName`: `file_path` →
+`file`, otherwise `_` → space, idempotent) and to its default width
+(`defaultColumnWidth`: 60 px for `id`, 430-460 px for the path and sentence columns),
+so `columnWidth()` has one source for the fallback and a job can add a column without
+touching the GUI. It is a header because `mo_tests` links `mo_core` and cannot reach
+`src/gui/Widgets.cpp`, and the mapping is worth checking: the staged table and the
+report table are only comparable by header if translating a header twice is a no-op.
 
 The edge growth is a **timer**, not a mouse handler, because a pointer parked at the
 edge of the window stops sending messages: `Grid::edgeScrollWant()` reports how far the

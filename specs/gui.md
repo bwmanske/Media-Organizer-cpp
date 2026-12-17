@@ -37,14 +37,30 @@ GDI+; any toolkit (Qt, wxWidgets, SwiftUI, web) can satisfy them.
     waits at the edge, since a parked pointer sends none - which is how a column
     becomes wider than the window in the first place. While the bar is shown the
     rows give up its 10 px of height.
+    More rows than fit the same grid get the **same bar turned through a right
+    angle**: a 10 px track down the grid's right edge, in a thumb whose height is
+    the fraction of the file that is on screen (never less than 24 px, so a
+    5,000-row plan still has something to grab). Drag the thumb, or click the
+    track above or below it to page **three quarters of the visible rows** that
+    way - some rows stay in sight, which is what makes a page click findable
+    rather than a jump. The wheel over the grid scrolls the rows a notch at a
+    time. Over the thumb the cursor turns into the vertical arrow, because the
+    track lies on top of the grid and a click in it has to be the bar's, not the
+    row drawn underneath: a track click that reaches the row hit test both moves
+    nothing and selects (or withdraws) a row nobody chose. Thumb and track are hit
+    tested half-open, so the pixel between them belongs to exactly one of them.
+    Both bars' arithmetic - thumb length, thumb position, the first row under a
+    thumb, a page step, the floor and ceiling on a dragged column - lives in
+    `gui/GridScroll.h` so the draw pass, the drag and the page click cannot each
+    hold their own copy, and so it is testable without a window.
     One row is not sorted with the rest: the Dashboard's **TOTAL** row stays last
     under any sort of any column, since it is the sum of the rows above it.
     The sort, the widths and the log height are window state and are written to
     `config.json` (`grid_views` keyed by tab name, `log_height`) as they change.
     On the four review tabs (**Cleanup, Duplicates, TV, Movies**) and
     **Quarantine** the grid lists the staged plan instead of the job's last
-    report: one row per proposed change, columns **action / file / to / why**,
-    one check box per row meaning *withdrawn* (a durable exclusion). A withdrawn
+    report: one row per proposed change, one check box per row meaning *withdrawn*
+    (a durable exclusion). A withdrawn
     row is drawn struck through and only listed while **Show excluded** is on, so
     the grid holds exactly what a release would do. Above the grid those tabs show
     a **summary band**: a counts line ("Planned changes: N waiting, SIZE, M failed,
@@ -53,13 +69,43 @@ GDI+; any toolkit (Qt, wxWidgets, SwiftUI, web) can satisfy them.
     waiting bytes split by destination root - the configured TV / Movies /
     Quarantine root the change lands in, so the size moving into each destination
     is visible at a glance.
+    Which columns those staged rows carry depends on whether the job's report and
+    its staged plan describe the same thing (0.19):
+    - **Cleanup** and **Quarantine** list the same files in both halves of the job,
+      so both halves are one table: **id / file / size / media type / action /
+      quarantine reason / to**. The names come from one place,
+      `core/ReportColumns.h`, and the grid spells them with `gui/ColumnTitles.h`
+      (a header reads `quarantine reason`, not `quarantine_reason`; `file_path`
+      reads `file`), which is what keeps the header row from changing the moment
+      the button is pressed. The CSV and JSON reports keep the snake_case names the
+      specs and saved reports quote.
+      `quarantine reason` is one sentence per row - the rule that fired and what it
+      saw, e.g. `Wrong audio language: the audio is tagged [jpn], which is not in
+      the preferred-language list` or `Junk file: temp/partial/backup extension
+      (.tmp)` - never a second column repeating it. `to` names the folder the
+      mover will use (`<quarantine root>\<TV|Movies|UNKNOWN>\<reason folder>`),
+      taken from the staged row's `media_type` and `reason`; a plan staged before
+      0.19 has neither, and falls back to the quarantine root. A row that was
+      released and failed, or withdrawn, keeps that outcome in the same cell in
+      brackets, where a person reads why the row is dimmed.
+    - **Duplicates, TV and Movies** genuinely have two tables - a report row
+      describes a duplicate group or a series, a staged row describes one file
+      change - so the staged rows stay **action / file / to / why**, the report
+      keeps its own columns, and the band says which one is on screen:
+      *"The grid is the staged plan, one row per change; that job's report was one
+      row per duplicate group, not per file."* The header change is announced
+      rather than left to be noticed.
   - A **dry run stages no plan** - it reports what it would do and changes nothing -
     so on those tabs the grid then keeps the **report the run produced** (its own
     columns, the same rows as the CSV/JSON in `data\reports`) instead of going blank,
     and the band says which of the two is on screen: *"Report from a dry run: this is
     what the job would have done, and nothing is staged to release."*, followed by the
-    job's own outcome, the number of rows listed below, and the switch that turns them
-    into rows that can be released. The mode the finished job ran in travels with its
+    job's own outcome, the number of rows listed below and what one of those rows
+    stands for, and the switch that turns them into rows that can be released.
+    Showing a report also clears the band's counts and the grid-row-to-staged-action
+    map: they describe the staged table, and keeping their old values left the band
+    counting a plan that had been cleared while the grid listed a report.
+    The mode the finished job ran in travels with its
     result, so the wording describes that run and not wherever **Dry run** sits now.
     A run that ended in an error is described as one (*"The last run stopped with an
     error: it staged nothing."* and the failure itself below it) rather than being

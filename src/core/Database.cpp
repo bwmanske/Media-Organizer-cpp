@@ -98,6 +98,8 @@ static const char* kSchemaSql = R"SQL(
             new_name TEXT,
             reason TEXT,
             group_key TEXT,
+            media_type TEXT,
+            finding TEXT,
             status TEXT,
             detail TEXT,
             staged_at TEXT,
@@ -208,6 +210,11 @@ static const AddedColumn kAddedColumns[] = {
 // anything a later build adds to it.
 static const AddedColumn kPlanActionColumns[] = {
     { "fields_json", "fields_json TEXT" },
+    // 0.19: the staged plan shows the same columns as the report that staged it, so
+    // it needs the file's media type and the job's own explanation of it. `finding`
+    // is what the rule saw; `detail`, which is older, is what happened on release.
+    { "media_type", "media_type TEXT" },
+    { "finding", "finding TEXT" },
 };
 
 static std::wstring colText(sqlite3_stmt* st, int col) {
@@ -592,7 +599,8 @@ bool Database::replacePlanActions(const std::wstring& script,
         sqlite3_stmt* ins = nullptr;
         if (prepare("INSERT INTO plan_actions (script, action, source_path, file_id,"
                     " bytes, dest_dir, new_name, reason, group_key, status, detail,"
-                    " staged_at, applied_at, fields_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    " staged_at, applied_at, fields_json, media_type, finding)"
+                    " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     &ins, errorOut)) {
             const std::string staged = nowIso();
             int carried = 0, dropped = 0;
@@ -611,6 +619,7 @@ bool Database::replacePlanActions(const std::wstring& script,
                     SqlValue::fromStr(out.detail),
                     SqlValue::of(wideFromUtf8(staged)), SqlValue::fromStr(out.appliedAt),
                     SqlValue::fromStr(out.fieldsJson),
+                    SqlValue::fromStr(out.mediaType), SqlValue::fromStr(out.finding),
                 });
                 if (sqlite3_step(ins) != SQLITE_DONE) ok = false;
                 sqlite3_reset(ins);
@@ -647,6 +656,8 @@ static std::vector<PlanAction> readPlanActions(sqlite3_stmt* st) {
         a.stagedAt = colText(st, 12);
         a.appliedAt = colText(st, 13);
         a.fieldsJson = colText(st, 14);
+        a.mediaType = colText(st, 15);
+        a.finding = colText(st, 16);
         out.push_back(std::move(a));
     }
     return out;
@@ -658,7 +669,7 @@ std::vector<PlanAction> Database::planActions(const std::wstring& script,
     if (!db_) return out;
     std::string sql = "SELECT id, script, action, source_path, file_id, bytes, dest_dir,"
                       " new_name, reason, group_key, status, detail, staged_at, applied_at,"
-                      " fields_json"
+                      " fields_json, media_type, finding"
                       " FROM plan_actions WHERE 1=1";
     std::vector<SqlValue> params;
     if (!script.empty()) { sql += " AND script = ?"; params.push_back(SqlValue::of(script)); }
@@ -769,7 +780,8 @@ bool Database::planActionById(long long id, PlanAction& out) {
     StmtGuard g;
     if (!prepare("SELECT id, script, action, source_path, file_id, bytes, dest_dir,"
                  " new_name, reason, group_key, status, detail, staged_at, applied_at,"
-                 " fields_json FROM plan_actions WHERE id = ?", &g.stmt, nullptr))
+                 " fields_json, media_type, finding FROM plan_actions WHERE id = ?",
+                 &g.stmt, nullptr))
         return false;
     sqlite3_bind_int64(g.stmt, 1, id);
     // readPlanActions does the stepping: a second step here would skip the row.

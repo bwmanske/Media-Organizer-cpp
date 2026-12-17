@@ -49,6 +49,13 @@ inline bool gridNeedsXScroll(int areaWidth, int listWidth) {
     return listWidth > areaWidth;
 }
 
+// Is the point inside this rect? Half-open on both edges, which is how every hit
+// test here works: a thumb and the track beside it must not both claim the pixel
+// between them, or a click there starts two gestures and finishes neither.
+inline bool gridPointInRect(POINT p, int x, int y, int width, int height) {
+    return p.x >= x && p.x < x + width && p.y >= y && p.y < y + height;
+}
+
 // The rows' part of the grid - what is left of the height once the header row and,
 // when there is a sideways bar, its track are off the bottom.
 inline int gridBodyHeight(int gridHeight, bool xScrolling) {
@@ -97,6 +104,64 @@ inline int gridDraggedWidth(int startWidth, int pointerX, int startPointerX,
     const int want = startWidth + (pointerX - startPointerX) + scrolledDuringDrag;
     const int ceiling = std::max(kGridMinColumnWidth, cap);
     return std::clamp(want, kGridMinColumnWidth, ceiling);
+}
+
+// ---------------------------------------------------------------------------
+// The rows' bar: the thumb down the right edge.
+//
+// Same arithmetic as the sideways bar, and as of 0.19 the same three gestures:
+// drag the thumb, click the track beside it to page, and turn the wheel. The
+// middle one used to be missing, which made the track look like part of the
+// scrollbar and behave like part of the grid - a click below the thumb selected
+// whatever row was behind it instead of moving the view. The arithmetic lives
+// here because the thumb's shape and the page step both have to agree with what
+// is drawn, and a window cannot be opened in a test.
+
+// How far the view may scroll down: the rows it cannot show.
+inline int gridMaxScrollY(int rows, int visibleRows) {
+    return std::max(0, rows - visibleRows);
+}
+
+// The thumb is as much of the track as the visible rows are of all of them.
+inline int gridVThumbHeight(int trackHeight, int rows, int visibleRows) {
+    if (trackHeight <= 0) return 0;
+    if (rows <= visibleRows) return trackHeight;
+    return std::max(kGridMinThumb,
+                    static_cast<int>(trackHeight * (double(visibleRows) / double(rows))));
+}
+
+// ... and it sits along the track as far down as the first visible row is
+// through the scroll range.
+inline int gridVThumbTop(int trackY, int trackHeight, int thumbHeight, int firstVisible,
+                         int rows, int visibleRows) {
+    const int range = gridMaxScrollY(rows, visibleRows);
+    const int room = std::max(0, trackHeight - thumbHeight);
+    if (range <= 0 || room <= 0) return trackY;
+    return trackY + static_cast<int>((double(firstVisible) / double(range)) * room + 0.5);
+}
+
+// Dragging the thumb `thumbTopInTrack` px down its track shows rows starting at...
+inline int gridVFirstFromThumb(int trackHeight, int thumbHeight, int thumbTopInTrack,
+                               int rows, int visibleRows) {
+    const int range = gridMaxScrollY(rows, visibleRows);
+    const int room = std::max(0, trackHeight - thumbHeight);
+    if (range <= 0 || room <= 0) return 0;
+    const int offset = std::clamp(thumbTopInTrack, 0, room);
+    return static_cast<int>((double(offset) / double(room)) * range + 0.5);
+}
+
+// A click on the track moves the view most of a screen that way: most, so some
+// rows stay in sight and the place you were reading is not lost between clicks.
+inline int gridVPageStep(int visibleRows) {
+    return std::max(1, visibleRows * 3 / 4);
+}
+
+// ... and never past the last page, which is what lets a page click land on the
+// bottom row instead of leaving a screen of nothing above it.
+inline int gridVPageFirst(int firstVisible, int rows, int visibleRows, bool backward) {
+    const int target = firstVisible + (backward ? -gridVPageStep(visibleRows)
+                                                : gridVPageStep(visibleRows));
+    return std::clamp(target, 0, gridMaxScrollY(rows, visibleRows));
 }
 
 } // namespace mo

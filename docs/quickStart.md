@@ -107,7 +107,9 @@ again to reverse**, drag the border between two headers to widen a column, and
 double-click a border to fit a column to its content. A column may be wider than the
 window: hold its border at the right edge of the grid and the view scrolls with it,
 and a bar along the bottom of the grid then moves the columns back - drag its thumb,
-click the track beside it, or use a tilt wheel or **Shift** + wheel. Each tab keeps
+click the track beside it, or use a tilt wheel or **Shift** + wheel. More rows than
+fit get the same bar down the grid's right edge: drag its thumb, click the track
+above or below it to page most of a screen, or roll the wheel. Each tab keeps
 its own sort and its own widths, and the Dashboard's **TOTAL** row stays last however
 the table is sorted. The line between the grid and the log is a handle too: **drag
 it** to make the log taller or shorter, **double-click it** to go back to the
@@ -137,7 +139,10 @@ Each tab has one button. Click through them in this order, still in dry run:
 6. **Quarantine → Quarantine Files.** Files ffprobe cannot read (each confirmed
    by a second probe; a probe that runs out of the time the file's size and source
    allow names that file in the log and leaves it exactly where it is) and names
-   that can never be worked out. Two further
+   that can never be worked out. Every row says which rule fired and what it
+   saw - `Low-confidence parse: the name was read as "Big Bang" on a guess of 42%`,
+   `Unrecognized format: the extension .rmvb is on the unrecognized-format list, so
+   the scan never probed it` - and which folder it would be filed under. Two further
    categories - exotic containers, and audio in a language outside your
    `preferred_languages` - are off until you switch them on under
    Settings → Advanced.
@@ -184,7 +189,9 @@ whole map.
 Once the reports look right: untick **Dry run** (or pass `--apply` on the
 command line) and run the job again. That still does not touch the library: an
 apply run **stages** what it wants to change, and the job's tab then shows the
-plan one row per change - what kind, the file, where it would go, why - with a
+plan one row per change - on the Cleanup and Quarantine tabs, the file's id, path,
+size, media type, the action, the rule's own sentence and the folder it would be
+filed under; on the others, what kind, the file, where it would go, why - with a
 count of what is waiting, how much data it is, and a bar of how much would land
 in each destination folder. Nothing moves until you say so:
 

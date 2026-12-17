@@ -42,8 +42,18 @@ struct QuarantineCandidate {
     long long fileSize = 0;
     std::wstring category;         // why it was selected ("Probe failed", ...)
     std::wstring quarantineReason; // must be one of config.quarantineReasons
+    // What the rule actually saw, in words: "the scan recorded no picture, sound
+    // or length", "audio is spa and no preferred language appears in the file".
+    // Filled in by selectQuarantineCandidates and carried into the plan, so the
+    // grid and the CSV can explain the file without a second column beside it.
+    std::wstring finding;
     bool verify = false;           // re-probe before moving
 };
+
+// The sentence the `quarantine_reason` column shows: the rule that fired and what
+// it saw. The folder label is not in it, because the `to` column already spells
+// out the folder - and one cell that explains the file is worth two that label it.
+std::wstring quarantineFinding(const QuarantineCandidate& c);
 
 // Categories (plan/CSV column values).
 extern const wchar_t* const kQuarantineCatProbeFailed;
