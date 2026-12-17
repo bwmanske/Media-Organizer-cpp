@@ -42,13 +42,13 @@ private:
         ID_APPLY, ID_OPEN_DATA, ID_REFRESH, ID_SAVE_SETTINGS, ID_TEST_LLM,
         ID_TEST_TVDB, ID_TEST_TMDB, ID_CANCEL, ID_DRYRUN, ID_REFRESH_ALL, ID_LLMFALLBACK,
         ID_EDIT_DRIVES, ID_EDIT_PLEX_DRIVES, ID_BROWSE_DATA,
-        ID_QUARANTINE, ID_PLEX,
+        ID_QUARANTINE, ID_PLEX, ID_PRUNE_ROWS,
         // The staged plan (0.8): release one action, withdraw one, apply all.
         ID_APPLY_ALL, ID_RELEASE_ONE, ID_EXCLUDE_ONE, ID_SHOW_EXCLUDED,
         // Settings > Advanced (the "advanced" block of config.json)
         ID_ADV_SPLIT_TITLES, ID_ADV_FOLDER_SERIES, ID_ADV_RAW_FIRST,
         ID_ADV_DUPES_SERIES, ID_ADV_FOLDER_SEASONS, ID_ADV_LOOSE_DIRS, ID_ADV_TV_RETRY, ID_ADV_REMOVE_EMPTY,
-        ID_ADV_PARTIAL_SEASONS, ID_ADV_NORMALIZE, ID_ADV_REVIEW_PLAN,
+        ID_ADV_PARTIAL_SEASONS, ID_ADV_NORMALIZE, ID_ADV_REVIEW_PLAN, ID_ADV_PRUNE_ROWS,
         // Settings > Advanced, quarantine rules
         ID_ADV_QUAR_UNUSABLE, ID_ADV_QUAR_UNRECOGNIZED, ID_ADV_QUAR_NAMES,
         ID_ADV_QUAR_LOWCONF, ID_ADV_QUAR_VERIFY,
@@ -152,6 +152,7 @@ private:
     bool partialSeasons_ = false;
     bool normalizePaths_ = true;   // one canonical spelling per library path
     bool reviewPlan_ = true;       // a job's plan waits for review before anything moves
+    bool pruneRows_ = false;       // forget inventory rows for a source that is gone
     // Settings > Advanced: the quarantine job's rules
     bool quarUnusable_ = true;      // ffprobe could not read the file
     bool quarUnrecognized_ = false; // exotic containers, if ffprobe also fails

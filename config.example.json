@@ -69,6 +69,9 @@
     "_tv_retry_comment": "A TV row the tv job could not resolve sits in review forever: no later tv run looks at it again, so a parser improvement never reaches the rows already parked there. Turning this on retries 'No metadata match' and 'Ambiguous metadata match' rows too. It costs one TVDB search per series name again, and TheTVDB usually refuses the same name twice, which is why it is off by default. Rows parked with 'No TVDB API key' are always retried.",
     "tv_retry_unmatched": false,
 
+    "_prune_rows_comment": "An inventory row remembers the root it was crawled from. Take a share out of source_drives and its rows stay behind: still counted as the library, still offered to Quarantine, and never looked at by a scan again. The Inventory tab's 'Remove Rows for Missing Sources' forgets those rows - rows only, never files, and every deletion is written to the actions log. Off by default, because a mistyped source list would otherwise forget the library; a dry run only writes the list (data\\reports) and deletes nothing.",
+    "prune_missing_source_rows": false,
+
     "_quarantine_comment": "The 'quarantine' job: which files may leave the library. 'unusable' is a file ffprobe could not read (it is re-probed first, and only moved if it still fails); 'unrecognized' is an exotic container, off by default because ffprobe usually reads those; the last two are files whose names could not be worked out. quarantine_max_share_percent refuses an apply run that would move more than that share of the inventory (0 disables it).",
     "quarantine_unusable": true,
     "quarantine_unrecognized": false,

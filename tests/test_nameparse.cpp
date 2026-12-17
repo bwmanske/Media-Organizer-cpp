@@ -31,6 +31,44 @@ static void t_tv_patterns() {
     CHECK_W(p.title, L"Show Name");
 }
 
+static void t_season_episode_spellings() {
+    BEGIN_TEST("rule parse: season/episode spellings");
+    // Anime releases spell the episode marker out: "... S01EP11 ...". The
+    // season and the episode both have to survive, or the file is filed as
+    // unparseable even though the name says exactly where it goes.
+    auto p = ruleParse(L"No Longer Allowed in Another World S01EP11 I Cannot Die "
+                       L"Until I've Finished Writing Your Story 1080p AMZN WEB-DL "
+                       L"Multi-Audio DDP2.0 H.264-TBMovies.mkv");
+    CHECK_W(p.mediaType, L"TV");
+    CHECK(p.season == 1 && p.episode == 11);
+    CHECK_W(p.title, L"No Longer Allowed in Another World I Cannot Die Until "
+                     L"I've Finished Writing Your Story");
+    CHECK(!p.needsReview);
+
+    p = ruleParse(L"Some Show S01 EP 04.mkv");
+    CHECK_W(p.mediaType, L"TV");
+    CHECK(p.season == 1 && p.episode == 4);
+    CHECK_W(p.title, L"Some Show");
+
+    // Cartoon shorts are catalogued by the year the short came out, so the
+    // season slot holds a 4-digit year: "S1950E01" is the 1950 set, episode 1.
+    p = ruleParse(L"Tom.And.Jerry.S1950E01.Little.Quacker.1080p.BluRay.10bit."
+                  L"EAC3.1.0.x265-iVy.mkv");
+    CHECK_W(p.mediaType, L"TV");
+    CHECK(p.season == 1950 && p.episode == 1);
+    CHECK_W(p.title, L"Tom And Jerry Little Quacker");
+    CHECK(!p.needsReview);
+
+    p = ruleParse(L"Looney Tunes S2024 EP12.mkv");
+    CHECK(p.season == 2024 && p.episode == 12);
+
+    // Only a plausible year is accepted as a 4-digit season, so a stray
+    // 4-digit number is not turned into one.
+    p = ruleParse(L"Some Show S1234E01.mkv");
+    CHECK(!p.season.has_value() && !p.episode.has_value());
+    CHECK_W(p.mediaType, L"UNKNOWN");
+}
+
 static void t_movie_patterns() {
     BEGIN_TEST("rule parse: movie patterns");
     auto p = ruleParse(L"The Matrix (1999) 1080p BluRay x264.mkv");
@@ -309,6 +347,7 @@ static void t_cache_json() {
 
 void tests_nameparse() {
     t_tv_patterns();
+    t_season_episode_spellings();
     t_movie_patterns();
     t_release_scrub();
     t_title_edges();

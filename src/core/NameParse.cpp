@@ -113,9 +113,16 @@ ParsedName ruleParse(const std::wstring& filename) {
     const std::wstring lower = toLowerAscii(work);
 
     // `v2` / `v3` version suffixes are common in scene/anime encodes
-    // ("S01E21v2"), so they must not break the SxxExx match.
-    static const std::wregex seRe(LR"(\bs(\d{1,2})[\s._\-]*e(\d{1,3})(?:v\d{1,2})?\b)",
-                                  std::regex::icase);
+    // ("S01E21v2"), so they must not break the SxxExx match. Two more shapes
+    // the library needs, both read as season + episode:
+    //   - the episode marker spelled out: "S01EP11", "S01 EP 11";
+    //   - a season that is really the year the season first aired, so 4 digits
+    //     instead of a small number: "S1950E01" (cartoon shorts are catalogued
+    //     this way). Only a plausible year is accepted, so "S1234E01" stays
+    //     unparseable rather than inventing season 1234.
+    static const std::wregex seRe(
+        LR"(\bs(\d{1,2}|(?:19|20)\d{2})[\s._\-]*e(?:p[\s._\-]*)?(\d{1,3})(?:v\d{1,2})?\b)",
+        std::regex::icase);
     static const std::wregex xyRe(LR"(\b(\d{1,2})x(\d{2,3})\b)", std::regex::icase);
     static const std::wregex seasonWordRe(LR"(\bseason[\s.\-]*(\d{1,2})\b)", std::regex::icase);
     static const std::wregex episodeWordRe(LR"(\b(?:episode|ep)[\s.\-]*(\d{1,3})\b)", std::regex::icase);

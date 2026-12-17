@@ -63,6 +63,7 @@ front ends share behavior exactly.
 | `Jobs` | the seven jobs ported from Python, and their plan tables |
 | `Quarantine` | the eighth job (no Python counterpart): selects unusable/ambiguous inventory rows, re-probes them, applies the share cap, moves them aside |
 | `PlexCompare` | the ninth job (no Python counterpart): pairs uncurated rows with the curated Plex copy of the same title and scores both against the copy preferences; report-only |
+| `StaleRows` | the tenth job (no Python counterpart): the inventory rows whose stored root no configured root covers. `libraryRoots` (sources + Plex roots + the three write roots), `stalePathRows`, `staleRootCounts`, and `jobPruneStaleRows`, which names them in a dry run and deletes rows - never files - in an apply run |
 
 Paths in C++ are UTF-16 (`std::wstring`) end to end; JSON, HTTP payloads
 and the database use UTF-8. This mirrors the Python original's Unicode
@@ -78,6 +79,11 @@ inventory of 9,478 rows without `--refresh`. Two guards matter:
 
 - `--refresh` (or `--cli scan --refresh`) re-probes everything, which is
   still what a ffprobe/hash change needs.
+- A row is skipped only when the new parse agrees with the stored one *and* the
+  stored parse was already decisive: `parseIsStale` calls a row stale when its type
+  is `UNKNOWN`, its `parse_source` is `NONE` or its confidence is under 0.5. That is
+  what lets a parser change reach the rows it can now resolve - on the live library,
+  2,382 rows sit at `NONE` - without rewriting the 79,114 that are already right.
 - Only rows in `SCANNED`, `PARSED` or `NEEDS_REVIEW` may be re-parsed.
   Re-parsing a `PLANNED`/`MOVED`/`QUARANTINED` row would push a file that
   already went through a plan/apply cycle back into the queue, so those
@@ -285,6 +291,15 @@ carved out of the client area in `layoutWidgets`, and `drawPlanSummary` paints
 it. Chip widths are measured with a wide layout box (`MeasureString` against
 `(0,0)` reports the *tightest* box it can squeeze the text into, which wraps).
 
+The toolbar flow is one running `x` over `buttons_`, wrapping at
+`W - sharedChecks`. A checkbox that belongs *between* two buttons - Inventory's
+**Re-scan existing rows**, which follows **Scan Inventory** - has to be measured in
+that same loop, because a button laid out at `x` after it would otherwise be drawn
+over the label: the first cut of the Inventory **Remove Rows for Missing Sources**
+button did exactly that, and the checkbox disappeared without a trace in the screenshot.
+Its width is therefore taken out of `x` after the button it follows, and it wraps to the
+next row with the buttons (`layoutWidgets`, `flowCheckW`/`flowCheckRc`).
+
 A **dry run stages nothing** - `stageJobActions` returns before writing, because the
 staged plan is what **Release Selected** and **Exclude Selected** act on and a preview
 row must not be releasable - but the run still builds its report table (`ctx.plan`,
@@ -381,6 +396,45 @@ engine canonicalizes instead of asking the user to be consistent:
 The switch is `normalize_paths` (default on, shown as **Canonical share paths** in
 Settings > Advanced). Off, both passes return immediately and the log says so, which
 restores the 0.5.2 behaviour exactly.
+
+### Rows a retired source leaves behind
+
+The scan writes the root it crawled a file from into `drive_root`, and nothing ever
+re-guesses it (see *One spelling per library*: inventing provenance is worse than an
+old spelling). That is why the inventory outlives the source list. Measured on the
+live library: taking one share out of `source_drives` left 5,678 rows behind, and the
+next quarantine run offered 342 of them for moving - rows no crawl will ever reach
+again, because every crawl starts from the roots the config names.
+
+`src/core/StaleRows.cpp` answers "which rows belong to nothing you pointed the app
+at". The row set comes from `Database::allPathRows()` (id, path, root, status, size -
+light enough for a whole library), and a row is stale when its root matches no known
+root. The known set is `libraryRoots(cfg)`: `sourceDrives` **plus** `plexDrives`
+**plus** the roots the jobs write to (`tvDestinationRoot`, `movieDestinationRoot`,
+`quarantineDir`, `tmpWorkDir`) - a moved row is stored under where it went, so
+leaving the write roots out would call every organized file stale. The comparison is
+Quarantine's `pathUnderAny` (case-insensitive, `/` and `\` equal, `\\?\` prefix and a
+trailing separator ignored) applied in **both** directions: a stored root inside a
+configured root is live, and a configured root *deeper* than the stored root is live
+too, because a config narrowed from `H:\Media` to `H:\Media\TV` still reaches those
+files. A row with no root stored is judged by the folder its own path names. Roots
+are decided once each and cached in a map, so the per-row cost is a lookup, not a
+string walk.
+
+Three guards. `advanced.prune_missing_source_rows` is off by default and the job
+refuses when it is. With no root configured at all, `stalePathRows` returns nothing -
+a broken config must not empty the library. And only `media_files` rows are deleted,
+never a file: `deleteFileRow` per row inside one `BEGIN`/`COMMIT`, each deletion
+written to `actions_log` as `DROP_ROW` with the root that made it stale, so a wrong
+row can be found again by path. Both modes write the list first (`Reports::writePlan`,
+`prune_stale_rows_stale_<stamp>.csv/.json`); a dry run deletes nothing.
+
+Wired as a job, not a menu: `jobPruneStaleRows`, `ID_PRUNE_ROWS` on the Inventory tab
+(danger-styled, disabled while any job runs), the **Forget rows for missing sources**
+checkbox in the first Advanced column (`ID_ADV_PRUNE_ROWS`, which `advColumn` keeps in
+column 0 by id range), and `prune-rows` in `--cli`. Its `PlanTable` goes to the
+Inventory grid through `applyJobPlan` - the tab is not a plan tab, so nothing waits to
+be released there, the grid just shows what the run named.
 
 ### The program's own files: home folder and data folder
 
@@ -738,7 +792,9 @@ MSVC and the call blocks.
 - **guessit**: the Python version leans on the `guessit` library for
   arbitrary release names. It is not ported. `NameParse` implements the
   deterministic rules that cover the overwhelming majority of names
-  (`SxxExx` anywhere, `(19xx|20xx)` year detection, delimiter
+  (`SxxExx` anywhere, the episode marker spelled out as `S01EP11`, a 4-digit
+  season that is really the year the season first aired (`S1950E01`, how
+  cartoon shorts get catalogued), `(19xx|20xx)` year detection, delimiter
   normalization, scene dot-underscore patterns). Anything it cannot
   resolve confidently goes to the LLM fallback (when enabled) and
   otherwise into the review queue — the same escape hatches the Python

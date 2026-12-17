@@ -59,6 +59,7 @@ void tests_ffprobe();
 void tests_plex();
 void tests_config();
 void tests_quarantine();
+void tests_stale_rows();
 void tests_plan();
 void tests_tvdb();
 void tests_logview();

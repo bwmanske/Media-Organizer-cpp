@@ -136,9 +136,9 @@ void tests_settings_layout() {
     // with the ten numbers stacked under the column they belong to. One column
     // takes everything; two puts the Plex scanning switches with matching and the
     // copy rules with quarantine.
-    const AdvancedRows three[3] = { { 11, 0, 6 }, { 11, 1, 4 }, { 10, 0, 2 } };
-    const AdvancedRows two[3]   = { { 16, 1, 8 }, { 16, 2, 4 }, {} };
-    const AdvancedRows one[3]   = { { 32, 2, 10 }, {}, {} };
+    const AdvancedRows three[3] = { { 12, 0, 6 }, { 11, 1, 4 }, { 10, 0, 2 } };
+    const AdvancedRows two[3]   = { { 17, 1, 8 }, { 16, 2, 4 }, {} };
+    const AdvancedRows one[3]   = { { 33, 2, 10 }, {}, {} };
     {
         // Room to spare: the wide pitch, and the tallest column still fits.
         CHECK(advPitchFor(800, three, 3, mo::kAdvWidePitch) == mo::kAdvWidePitch);
@@ -162,11 +162,11 @@ void tests_settings_layout() {
               advHeightNeed(three, 3, mo::kAdvMinPitch));
         CHECK(advHeightNeed(one, 1, mo::kAdvMinPitch) >
               advHeightNeed(two, 2, mo::kAdvMinPitch));
-        // A single column of thirty-two switches: no window's log pane leaves that
+        // A single column of thirty-three switches: no window's log pane leaves that
         // much room, so at that width the Settings tab is always scrolled.
         CHECK(advHeightNeed(one, 1, mo::kAdvMinPitch) ==
               mo::kAdvHeading + 2 * mo::kAdvCaptionRow + 10 * mo::kAdvNumberRow +
-                  mo::kAdvTailPad + 32 * mo::kAdvMinPitch);
+                  mo::kAdvTailPad + 33 * mo::kAdvMinPitch);
     }
 
     // The log leaves the block room at the window the app opens at (1400x820:

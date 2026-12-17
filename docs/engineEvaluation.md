@@ -931,6 +931,84 @@ SQLite's locking is what keeps them apart, and two runs at once against one inve
 were not measured; opening the same library in two windows at the same time is not
 what the change is for.
 
+## The names that stay unresolved, and the rows a retired share leaves (v0.15.0)
+
+Two measurements from the same 2026-12-16 evening, both from the live library: 81,496
+rows, four source roots (`H:\Overflow\Video`, `Q:\Video`,
+`\\bmanske-plex-pc\Plex-H\Overflow`, `\\bmanske-plex-pc\Plex-J\Overflow`) and four
+curated roots (`F:\Video\TV`, `F:\Video\Movies`, `F:\Video\Cartoon Shorts`,
+`G:\Video\TV 2`).
+
+### How many unresolved names are really parser gaps
+
+A quarantine dry run (21:42) named **2,992 candidates out of 23,509 `source`-kind
+rows**, and the log carried **1,557** `Unparseable filename` lines - up from 801 in
+the run before `\\bmanske-plex-pc\Plex-J\Overflow` was added to the source list.
+**756** of the 1,557 come from that one new share, so the count went up mostly because
+the library got bigger, not because the engine got worse.
+
+The whole set was then run through the parser offline - a throwaway `nameprobe.exe`
+linking `build/Release/mo_core.lib`, no network, no database - to separate "the parser
+missed this" from "the name says nothing". Result on the 1,557:
+
+| after widening the season/episode rule | rows |
+|---|---|
+| now parse as `TV` (`S01EP11`, `S1950E01`) | 126 |
+| still unresolved | 1,431 |
+
+126 of 1,557 is 8% - the gap is small, and every one of them is a name that was
+already complete: `No Longer Allowed in Another World S01EP01 - A Extraordinarily
+High School.txt` (the season, then `EP`, then the episode) and
+`Tom.And.Jerry.S1950E01.The.Pet.Pup.1950.H264.WEB-DL` (the season slot holding the
+year that season first aired, which is how the cartoon shorts here are catalogued).
+Nothing else in the 1,431 was touched on purpose: a bare trailing `Show 01` with no
+dash, `Episode 7` with no `Season` word outside a season folder, and the movies in
+`Encode HD` folders whose name carries no year are all still unresolved, and still
+parked as `Unresolved` in the review queue.
+
+Library-wide the parse has never been the mystery: 79,114 of 81,496 rows report
+`parse_source=RULE` and 2,382 report `NONE` - and 2,274 of those still carry a
+title, so they reached the review queue as a name without an episode number, not as
+unreadable files. Because a `NONE` row counts as stale to the scan, those 126 rows
+needed no repair: the next **Scan Inventory** re-parsed them in place.
+
+### The rows a source that left the list keeps behind
+
+`\\bmanske-plex-pc\Plex-K\Overflow` is no longer in `source_drives`. It still owns
+**5,678 inventory rows**, and 342 of them were offered for moving in the 21:42
+quarantine run above - rows no scan will ever reach again, because every crawl starts
+from the roots the source list names. (The same run's `Plex-H\Overflow` root does not
+exist on the server: the scan logged `Path not found, skipping` and stored 0 rows, so
+a dead share costs nothing but a log line while a retired one keeps costing rows.)
+
+The prune job, run against a **copy** of the live database and a copy of the live
+config with only `prune_missing_source_rows: true` added - the live inventory was
+never opened, and no file anywhere was touched:
+
+| run | log line |
+|---|---|
+| dry run | `5678 row(s) of 81496 belong to a root the config no longer names`, then `\\bmanske-plex-pc\Plex-K\Overflow: 5678 row(s), 5.3 TB`, then `DRY RUN: ... no row was deleted and no file was touched` |
+| apply | `5678 inventory row(s) forgotten from 1 root(s) the source list no longer names. The files themselves were not touched.` |
+| apply again | `0 row(s) of 75818 belong to a root the config no longer names` |
+
+One run named exactly the retired share and nothing else: every row under `H:`, `Q:`,
+`Plex-J`, the four curated roots and the TV/Movies/Quarantine write roots stayed.
+After the apply, `actions_log` holds 5,678 successful `DROP_ROW` entries (each naming
+the root that made the row stale), the database holds 75,818 rows, and the remaining
+`drive_root` values are exactly the seven roots the config names. The dry run wrote
+5,678 rows to `prune_stale_rows_stale_<stamp>.csv/.json` before deciding anything,
+which is the only reason the number could be checked before the decision was made.
+
+The GUI path was checked on the live configuration, where the switch is off: the
+Inventory tab's **Remove Rows for Missing Sources** button runs the job, the log says
+`Removing rows for missing sources is switched off (Settings > Advanced)`, and the
+inventory is unchanged at 81,496 rows.
+
+One file stayed flaky in that run and was left alone, as designed:
+`\\bmanske-plex-pc\Plex-K\Overflow\Anime Series (unsorted)\My Hero Academia (2016)
+S08E11\My Hero Academia S08E01-Toshinori Yagi Rising-Origin 1080p.mkv` timed out at
+the 180 s floor and was reported as `Unverified`.
+
 ## How to re-run this evaluation
 
 See the "Real-library dry run" section of `docs/tests.md` (process

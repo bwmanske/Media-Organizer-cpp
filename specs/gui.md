@@ -94,6 +94,13 @@ GDI+; any toolkit (Qt, wxWidgets, SwiftUI, web) can satisfy them.
     line jumps it back to the bottom.
 - A global **Dry run** checkbox in the toolbar area, persisted to
   `config.json` immediately on change.
+- Inventory tab, toolbar: **Scan Inventory** with its **Re-scan existing rows**
+  checkbox, and **Remove Rows for Missing Sources** - the rows the inventory holds
+  for a root the source list no longer names. It is a job like any other, so dry
+  run reports it (grid, log and a CSV/JSON list) and only an apply run deletes, and
+  it needs the **Forget rows for missing sources** switch under Settings > Advanced
+  to do even that. What it removes is rows, never files, and the log names each
+  root with its row count.
 - Settings tab: form for the non-secret config keys (paths, flags,
   weights, templates, extension/junk lists) with Save. One field, **Data folder
   (database, logs)**, shows where the inventory, logs, reports and queues go; the
@@ -112,7 +119,8 @@ GDI+; any toolkit (Qt, wxWidgets, SwiftUI, web) can satisfy them.
   titles, folder series, raw title first, duplicates key, season
   folders, loose season folder names, retry unmatched TV rows, remove
   empty source dirs, organize
-  partial seasons, canonical share paths, review plan before applying), *Quarantine rules* (unusable files, unrecognized formats, unparseable
+  partial seasons, canonical share paths, review plan before applying, forget
+   rows for missing sources), *Quarantine rules* (unusable files, unrecognized formats, unparseable
   names, low-confidence parses, re-probe before moving, then the audio
   language rule under its own sub-caption: wrong audio language,
   preferred subs count, no audio language tag, untagged subs = none,

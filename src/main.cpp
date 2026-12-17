@@ -27,6 +27,7 @@
 #include "core/PlexCompare.h"
 #include "core/PlanActions.h"
 #include "core/Quarantine.h"
+#include "core/StaleRows.h"
 #include "gui/MainWindow.h"
 
 // Common Controls v6: required for the modern folder-tree picker
@@ -55,6 +56,8 @@ namespace fs = std::filesystem;
         L"  apply       execute decisions.json\n"
         L"  quarantine  move unusable (ffprobe failed) and ambiguous files aside\n"
         L"  plex        compare uncurated files with the curated Plex library (report only)\n"
+        L"  prune-rows  forget inventory rows for a root the config no longer names\n"
+        L"                (rows only, never files; needs advanced.prune_missing_source_rows)\n"
         L"  plan        list the staged actions and the changes you excluded\n"
         L"  apply-plan  release the staged actions (this is what changes files)\n"
         L"  exclude     withdraw one staged change for good, until you restore it\n"
@@ -255,6 +258,9 @@ static int runCli(int argc, wchar_t** argv) {
     } else if (job == L"plex") {
         script = L"plex_compare";
         fn = [](JobContext& c) { return jobComparePlex(c); };
+    } else if (job == L"prune-rows") {
+        script = L"prune_stale_rows";
+        fn = [](JobContext& c) { return jobPruneStaleRows(c); };
     } else {
         std::wcout << L"Unknown job: " << job << L"\n";
         cliUsage();

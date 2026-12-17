@@ -230,9 +230,36 @@ library rather keep, according to the rules in configuration §12.
    plex_subs, plex_score, new_id, new_path, new_video, new_audio, new_subs,
    new_score, verdict, why`; report `plex_compare_comparison_*.{csv,json}`.
 
+## prune-rows (rows for a source the config no longer names)
+
+Neither a planning job nor a file job: it deletes **inventory rows** and never
+touches a file, so it stages nothing for review in either mode.
+
+1. Needs `prune_missing_source_rows` (off). Switch off: the job fails with the
+   instruction to change it, in both modes.
+2. Known roots = `source_drives` + `plex_drives` + `tv_destination_root` +
+   `movie_destination_root` + `quarantine_dir` + `tmp_work_dir`. Empty: the job
+   fails, because with nothing configured every row would look stale.
+3. Read every row's `id, file_path, drive_root, status, file_size`; a row is
+   stale when the root it stores (its `drive_root`, or the parent folder of its
+   path when none is stored) is neither inside a known root nor an ancestor of
+   one - a config narrowed from `H:\Media` to `H:\Media\TV` keeps the wider rows.
+   Path/root comparison is the quarantine job's (`pathUnderAny`). See
+   [core-algorithms.md](core-algorithms.md) section 9.
+4. Plan columns: `id, file_path, drive_root, status, size`; report
+   `prune_stale_rows_stale_*.{csv,json}`, written in both modes. The log names
+   each stale root with its row count and bytes.
+5. DRY RUN: no row is deleted; one `actions_log` row (`REPORT`) records the run.
+   APPLY: delete per stale id inside one transaction, each deletion logged as
+   `DROP_ROW` with the root that made it stale; Cancel stops after the current
+   row and the summary says how many are left. The plan table goes to the
+   Inventory grid for display, it is not staged for review.
+
 ## Recommended run order
 
 scan (source drives, then Plex drives) → cleanup → duplicates → tv → movies →
 review → (human edits decisions.json) → apply → quarantine, with
 `plex` any time after both kinds of scan have finished. All first passes in dry
-run.
+run. `prune-rows` belongs right after a source list changes: dry run it first and
+read the list, because what it forgets for those files is the parse, the hash and
+any review entry.

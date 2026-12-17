@@ -72,8 +72,12 @@ SCANNED ──parse ok──> PARSED ──plan──> PLANNED ──apply──
 
 `(id, timestamp, script, mode, action, file_path, detail, success)`
 where `script` is the job name, `mode` is `DRY_RUN`/`APPLY`, `action` is
-`move`/`copy`/`quarantine`/`delete`/`mkdir`/`rename`, `detail` carries
-source→target or reason. DRY_RUN actions are logged too, with
+`move`/`copy`/`quarantine`/`delete`/`mkdir`/`rename` (plus `*_FAILED` variants for
+what went wrong), `detail` carries
+source→target or reason. Two actions change no file at all: `DROP_ROW` is the
+prune job forgetting one inventory row (`detail` names the root that made it
+stale), and `REPORT` records that a run wrote a list without deleting anything.
+DRY_RUN actions are logged too, with
 `success=1`, so plans are diffable across runs.
 
 ## `plan_actions` (staged proposals, 0.8)

@@ -159,6 +159,9 @@ Config ConfigManager::load(std::wstring* errorOut) const {
             cfg.parseFolderSeasons = getBool(adv, "parse_folder_seasons", cfg.parseFolderSeasons);
             cfg.looseSeasonDirs = getBool(adv, "loose_season_dirs", cfg.looseSeasonDirs);
             cfg.tvRetryUnmatched = getBool(adv, "tv_retry_unmatched", cfg.tvRetryUnmatched);
+            // Inventory maintenance: forgetting rows for a source that is gone.
+            cfg.pruneMissingSourceRows = getBool(adv, "prune_missing_source_rows",
+                                                 cfg.pruneMissingSourceRows);
 
             cfg.quarantineUnusable   = getBool(adv, "quarantine_unusable", cfg.quarantineUnusable);
             cfg.quarantineUnrecognized = getBool(adv, "quarantine_unrecognized", cfg.quarantineUnrecognized);
@@ -340,6 +343,7 @@ bool ConfigManager::save(const Config& cfg, std::wstring* errorOut) const {
         { "parse_folder_seasons", cfg.parseFolderSeasons },
         { "loose_season_dirs", cfg.looseSeasonDirs },
         { "tv_retry_unmatched", cfg.tvRetryUnmatched },
+        { "prune_missing_source_rows", cfg.pruneMissingSourceRows },
         { "quarantine_unusable",  cfg.quarantineUnusable },
         { "quarantine_unrecognized", cfg.quarantineUnrecognized },
         { "quarantine_unparseable_names", cfg.quarantineUnparseable },

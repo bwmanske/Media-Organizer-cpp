@@ -17,6 +17,7 @@
 #include "core/PlexCompare.h"
 #include "core/PlanActions.h"
 #include "core/Quarantine.h"
+#include "core/StaleRows.h"
 #include "core/TmdbClient.h"
 #include "core/TvdbClient.h"
 #include "gui/DrivesDialog.h"
@@ -174,6 +175,9 @@ void MainWindow::buildToolbar() {
     case TAB_INVENTORY:
         btn(ID_SCAN, L"Scan Inventory", true);
         chk(ID_REFRESH_ALL, L"Re-scan existing rows", &refreshAll_);
+        // The inventory outlives the source list: a share that leaves Settings
+        // leaves its rows behind. This forgets those rows, never the files.
+        btn(ID_PRUNE_ROWS, L"Remove Rows for Missing Sources", false, true);
         break;
     case TAB_CLEANUP:
         btn(ID_CLEANUP, L"Clean Junk", true);
@@ -236,6 +240,7 @@ void MainWindow::buildToolbar() {
         chk(ID_ADV_PARTIAL_SEASONS, L"Organize partial seasons", &partialSeasons_);
         chk(ID_ADV_NORMALIZE, L"Canonical share paths", &normalizePaths_);
         chk(ID_ADV_REVIEW_PLAN, L"Review plan before applying", &reviewPlan_);
+        chk(ID_ADV_PRUNE_ROWS, L"Forget rows for missing sources", &pruneRows_);
         // Quarantine rules (the "quarantine" job).
         chk(ID_ADV_QUAR_UNUSABLE, L"Unusable files", &quarUnusable_);
         chk(ID_ADV_QUAR_UNRECOGNIZED, L"Unrecognized formats", &quarUnrecognized_);
@@ -275,6 +280,7 @@ void MainWindow::setJobButtonsEnabled(bool enabled) {
         const bool jobBtn = b.id == ID_SCAN || b.id == ID_CLEANUP || b.id == ID_DUPES ||
                             b.id == ID_TV || b.id == ID_MOVIES || b.id == ID_REVIEW ||
                             b.id == ID_APPLY || b.id == ID_QUARANTINE || b.id == ID_PLEX ||
+                            b.id == ID_PRUNE_ROWS ||
                             b.id == ID_TEST_LLM || b.id == ID_TEST_TVDB ||
                             b.id == ID_TEST_TMDB ||
                             b.id == ID_SAVE_SETTINGS || b.id == ID_APPLY_ALL ||
@@ -301,11 +307,26 @@ void MainWindow::layoutWidgets(RECT client) {
         sharedChecks += 34 + 8 * static_cast<int>(c.label.size()) + 10;
     }
     const int rightLimit = std::max(240, W - sharedChecks);
+    // Inventory keeps its "Re-scan existing rows" box in the button flow, right
+    // after **Scan Inventory**. It is part of the flow, so the buttons that come
+    // after it have to step over it: measure it first and take its width out of
+    // the same running x the buttons use.
+    int flowCheckW = 0;
+    for (const auto& c : checks_)
+        if (c.id == ID_REFRESH_ALL && tab_ == TAB_INVENTORY)
+            flowCheckW = 34 + 8 * static_cast<int>(c.label.size());
+    gp::Rect flowCheckRc(0, 0, 0, 0);
     for (auto& b : buttons_) {
         const int w = 20 + 8 * static_cast<int>(b.label.size());
         if (x + w > rightLimit) { x = 10; ++row; }
         b.rc = gp::Rect(x, Theme::kTabHeight + 6 + row * Theme::kToolbarHeight, w, 28);
         x += w + 8;
+        if (b.id == ID_SCAN && flowCheckW) {
+            if (x + flowCheckW > rightLimit) { x = 10; ++row; }
+            flowCheckRc = gp::Rect(x, Theme::kTabHeight + 6 + row * Theme::kToolbarHeight,
+                                   flowCheckW, 28);
+            x += flowCheckW + 8;
+        }
     }
     const int toolbarRows = buttons_.empty() ? 1 : row + 1;
     // Shared checkbox at the right of the toolbar.
@@ -317,17 +338,10 @@ void MainWindow::layoutWidgets(RECT client) {
         c.rc = gp::Rect(std::max(10, cx - w), Theme::kTabHeight + 6, w, 28);
         cx -= w + 10;
     }
-    // Inventory's refresh-all checkbox follows its button.
-    for (auto& c : checks_) {
-        if (c.id == ID_REFRESH_ALL && tab_ == TAB_INVENTORY) {
-            for (const auto& b : buttons_) {
-                if (b.id == ID_SCAN) {
-                    const int w = 34 + 8 * static_cast<int>(c.label.size());
-                    c.rc = gp::Rect(b.rc.X + b.rc.Width + 16, b.rc.Y, w, 28);
-                }
-            }
-        }
-    }
+    // Inventory's refresh-all checkbox sits in that flow, where the loop above
+    // left room for it.
+    for (auto& c : checks_)
+        if (c.id == ID_REFRESH_ALL && tab_ == TAB_INVENTORY) c.rc = flowCheckRc;
 
     const int contentTop = Theme::kTabHeight + 6 + toolbarRows * Theme::kToolbarHeight;
     statusRc_ = gp::Rect(client.left, contentTop, W, Theme::kStatusHeight);
@@ -843,6 +857,9 @@ void MainWindow::applyJobPlan(const std::wstring& script) {
     else if (script == L"apply_decisions") tab = TAB_APPLY;
     else if (script == L"quarantine") tab = TAB_QUARANTINE;
     else if (script == L"plex_compare") tab = TAB_PLEX;
+    // The rows a prune run named - stale or dropped - are worth seeing on the
+    // tab whose button starts it. It is not a plan tab: nothing is waiting.
+    else if (script == L"prune_stale_rows") tab = TAB_INVENTORY;
     if (tab >= 0 && !runner_->lastPlan.columns.empty()) {
         plans_[tab] = runner_->lastPlan;
         reportScript_[tab] = script;
@@ -1640,6 +1657,7 @@ void MainWindow::loadSettingsForm() {
     partialSeasons_ = cfg.organizePartialSeasons;
     normalizePaths_ = cfg.normalizePaths;
     reviewPlan_ = cfg.reviewPlannedChanges;
+    pruneRows_ = cfg.pruneMissingSourceRows;
     quarUnusable_ = cfg.quarantineUnusable;
     quarUnrecognized_ = cfg.quarantineUnrecognized;
     quarNames_ = cfg.quarantineUnparseable;
@@ -1738,6 +1756,7 @@ void MainWindow::saveSettingsForm() {
     cfg.organizePartialSeasons = partialSeasons_;
     cfg.normalizePaths = normalizePaths_;
     cfg.reviewPlannedChanges = reviewPlan_;
+    cfg.pruneMissingSourceRows = pruneRows_;
     cfg.quarantineUnusable = quarUnusable_;
     cfg.quarantineUnrecognized = quarUnrecognized_;
     cfg.quarantineUnparseable = quarNames_;
@@ -2242,6 +2261,11 @@ void MainWindow::onCommand(WPARAM wParam) {
     case ID_PLEX:
         runJob(L"plex_compare", [](JobContext& ctx) {
             return jobComparePlex(ctx);
+        });
+        break;
+    case ID_PRUNE_ROWS:
+        runJob(L"prune_stale_rows", [](JobContext& ctx) {
+            return jobPruneStaleRows(ctx);
         });
         break;
     case ID_SAVE_SETTINGS:

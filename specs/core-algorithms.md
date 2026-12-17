@@ -24,7 +24,12 @@ Input: file stem. `.` and `_` are normalized to spaces first.
 
 1. Season/episode — first match wins, matched text is removed:
    - `S01E02` / `s1e2` / `S01 E02` / `S01-E02`:
-     `\bs(\d{1,2})[\s._\-]*e(\d{1,3})\b`
+     `\bs(\d{1,2}|(?:19|20)\d{2})[\s._\-]*e(?:p[\s._\-]*)?(\d{1,3})\b`
+   - the episode marker spelled out: `S01EP11` / `S01 EP 11` (anime releases);
+   - a 4-digit season, which is the year that season first aired:
+     `S1950E01` → season 1950, episode 1 (cartoon shorts are catalogued
+     this way). Only `19xx`/`20xx` is accepted, so `S1234E01` stays
+     unresolved rather than inventing season 1234;
    - `1x02`: `\b(\d{1,2})x(\d{2,3})\b`
    - `Season 1` + `Episode|Ep 2` word forms (both required)
 2. Year:
@@ -288,3 +293,29 @@ both video strings, both track lists, both scores, the verdict
 notes that explain the difference. Rows follow the duplicates job's group order
 (content groups first, then title keys in sort order), so a re-run is
 reproducible. No apply path exists for this job.
+
+## 9. Inventory rows for a source that is gone (the prune job)
+
+An inventory row remembers the root it was crawled from. Take a share out of
+`source_drives` and the rows stay: they are counted as the library, offered to
+Quarantine (measured: one retired share left 5,678 rows, 342 of them candidates on
+the next run), and no crawl will look at them again, because every crawl starts
+from the roots the config names.
+
+**Which rows.** A row is stale when the root it stores belongs to none of the
+roots the app knows: `source_drives`, `plex_drives`, `tv_destination_root`,
+`movie_destination_root`, `quarantine_dir` and `tmp_work_dir`. The write
+roots are part of the list because a moved row is stored under where it went -
+leaving them out would call every organized file stale. Roots compare the way
+Quarantine compares paths (case-insensitive, `/` and `\` the same, a `\\?\`
+prefix and a trailing separator ignored), and a root counts as known when it is
+inside a known root **or contains one**: a config narrowed from `H:\Media` to
+`H:\Media\TV` does not make the wider rows stale. A row with no root stored is
+judged by the folder its own path names.
+
+**Guards.** `advanced.prune_missing_source_rows` is off by default, and the job
+refuses when it is: forgetting files the app was never told about is not a default.
+With no root configured at all, nothing is stale - a broken config must not empty
+the library. Only rows are deleted, never files, every deletion goes to
+`actions_log` (`DROP_ROW`, with the root that made it stale), and both modes
+write the list as a CSV/JSON report first. A dry run deletes nothing.

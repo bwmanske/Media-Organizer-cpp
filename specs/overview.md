@@ -55,6 +55,12 @@ real change.
   track is the default, and the anime rules about on-screen-text subtitles. It
   scores no colour information: an HDR or pixel-format difference is reported as
   something to judge by eye.
+- FR13 — Inventory provenance: every row keeps the root it was crawled from, so the
+  app can tell which rows belong to a source the configuration no longer names -
+  rows that are still counted and still offered to quarantine, while no scan reaches
+  them any more. A job lists them (report in both modes) and, in an apply run,
+  deletes those rows and never their files, each deletion audited. Off by default; a
+  configuration that names no root makes no row stale.
 
 ## Non-functional requirements
 

@@ -160,6 +160,20 @@ static void t_advanced_section() {
         CHECK(ConfigManager(tmp.wstring()).load().tvRetryUnmatched);
     }
     {
+        // Forgetting rows for a source that left the source list: off by default,
+        // because it deletes the app's memory of files it was never told about.
+        std::error_code ec;
+        fs::remove(tmp / "config.json", ec);
+        CHECK(!ConfigManager(tmp.wstring()).load().pruneMissingSourceRows);
+        std::ofstream(tmp / "config.json", std::ios::binary)
+            << R"({ "advanced": { "prune_missing_source_rows": true } })";
+        CHECK(ConfigManager(tmp.wstring()).load().pruneMissingSourceRows);
+        Config cfg;
+        cfg.pruneMissingSourceRows = true;
+        CHECK(ConfigManager(tmp.wstring()).save(cfg));
+        CHECK(ConfigManager(tmp.wstring()).load().pruneMissingSourceRows);
+    }
+    {
         // Loose season-directory matching: on by default, and it survives a save.
         std::error_code ec;
         fs::remove(tmp / "config.json", ec);

@@ -18,7 +18,10 @@ a scriptable CLI.
 - **Smart parsing** — rule-based release-name parser that derives the TV
   series name from the `Show - Episode` split and the folder chain
   (switchable under Settings → Advanced), optional LLM fallback
-  (OpenAI-compatible), and a human review queue for everything else.
+  (OpenAI-compatible), and a human review queue for everything else. The
+  season/episode rules cover the spellings real names use: `S01E02`, `1x02`,
+  `S01EP11`, and a 4-digit season that is really the year that season first
+  aired (`S1950E01`, how cartoon shorts get catalogued).
 - **Real data** - ffprobe quality metadata, SHA-256 duplicate
   detection with quality-ranked keep decisions, TVDB v4 and TMDB
   lookups with persistent caches.
@@ -29,6 +32,12 @@ a scriptable CLI.
   one name - the share under its machine's name - so the same folder written by
   address, by DNS-suffixed name or by a mapped drive letter is inventoried once
   rather than as copies of itself (switchable under Settings → Advanced).
+- **A source you stop organizing** — every row remembers the root it was crawled
+  from, so a share taken out of `source_drives` keeps being counted as the library
+  and offered to Quarantine while no scan reaches it again. **Remove Rows for
+  Missing Sources** (Inventory tab) lists those rows in a dry run and forgets them
+  in an apply run - rows only, never files, each deletion logged - and is off until
+  you switch it on under Settings → Advanced.
 - **Quarantine** - a switch per category: files ffprobe cannot read (each
   confirmed by a second probe, each given the time its own size and source
   warrant; a file whose read never comes back is named in
@@ -96,6 +105,7 @@ MediaOrganizer.exe --cli review
 MediaOrganizer.exe --cli apply      # executes data\decisions.json
 MediaOrganizer.exe --cli quarantine # unusable, unnameable (+ wrong-language, if switched on)
 MediaOrganizer.exe --cli plex       # compare uncurated files with the curated copies (report only)
+MediaOrganizer.exe --cli prune-rows # rows left by a source you removed (needs the Advanced switch; rows only)
 MediaOrganizer.exe --cli plan       # what the jobs staged for review, and what you excluded
 MediaOrganizer.exe --cli apply-plan # release the staged changes: this is what moves files
 MediaOrganizer.exe --cli paths      # where the config, database, logs and reports are
@@ -120,7 +130,7 @@ scratch run. None of it is in git.
 - `docs/tests.md` — test suite
 - `docs/engineEvaluation.md` - measured behaviour on a real library (9,601
   unorganized files plus a 57,987-file curated Plex library, dry runs)
-- `docs/history.md` - version history (current: **0.14.0**)
+- `docs/history.md` - version history (current: **0.15.0**)
 - `specs/` — platform-independent specifications (porting target)
 
 ## Repository layout

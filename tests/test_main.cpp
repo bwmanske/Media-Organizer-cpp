@@ -28,6 +28,7 @@ int main() {
     tests_plex();
     tests_config();
     tests_quarantine();
+    tests_stale_rows();
     tests_plan();
     tests_tvdb();
     tests_logview();

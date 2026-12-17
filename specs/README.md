@@ -11,7 +11,7 @@ the Windows source. They define *what* the program does;
 | [configuration.md](configuration.md) | Every configuration key, defaults, secret precedence |
 | [data-model.md](data-model.md) | Database schema, statuses, output files, decisions format |
 | [core-algorithms.md](core-algorithms.md) | Name parsing, junk rules, duplicate ranking, path safety, title matching |
-| [workflows.md](workflows.md) | The seven jobs, their preconditions, effects, and plan tables |
+| [workflows.md](workflows.md) | The jobs, their preconditions, effects, and plan tables |
 | [integrations.md](integrations.md) | ffprobe, TVDB v4, TMDB v3, OpenAI-compatible LLM contracts and caches |
 | [gui.md](gui.md) | Toolkit-independent UI requirements |
 | [porting.md](porting.md) | Windows-specific facilities and their portable replacements |

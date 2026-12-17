@@ -60,6 +60,15 @@ struct Config {
     // 0.8. The plan is written either way, so the reports and the log say the
     // same thing; a dry run still changes nothing.
     bool reviewPlannedChanges = true;
+    // A source that leaves the source list leaves its inventory rows behind: they
+    // are still counted as the library and still offered to Quarantine, while no
+    // crawl will ever look at them again (measured: one share taken out of the
+    // list left 5,678 rows, 342 of them offered for quarantine on the next run).
+    // "Remove Rows for Missing Sources" forgets them. Off by default, because a
+    // mistyped source list would otherwise forget the library: the job only names
+    // the rows until dry run is switched off, deletes rows and never files, and
+    // writes every deletion to actions_log.
+    bool pruneMissingSourceRows = false;
 
     // --- 2b. Advanced matching (Settings tab > "Advanced") -------------------
     // How the TV job builds the series name it sends to TheTVDB, and how TV

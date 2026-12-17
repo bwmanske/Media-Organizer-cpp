@@ -127,7 +127,7 @@ global and persists immediately.
 | Tab | Purpose |
 |---|---|
 | Dashboard | inventory summary counts by type/status; **Refresh** re-reads the database; **Apply All** releases every planned change that is waiting |
-| Inventory | **Scan Inventory** crawls source drives (probe + parse); files unchanged since the last scan keep their probe data but their name is re-parsed; grid lists every file |
+| Inventory | **Scan Inventory** crawls source drives (probe + parse); files unchanged since the last scan keep their probe data but their name is re-parsed; grid lists every file. **Remove Rows for Missing Sources** lists - and in an apply run deletes - the rows the inventory holds for a share or folder that is no longer in the source list; rows only, never files |
 | Cleanup | finds junk (`.tmp`, samples, `thumbs.db`, tiny files, fake extensions); grid lists each proposed change, one row per file |
 | Duplicates | hashes files, groups exact duplicates and same-series/same-episode candidates; grid lists the copy that would be quarantined and why |
 | TV | plans renames of parsed TV episodes using TVDB; grid lists the staged moves and season-directory renames |
@@ -218,6 +218,33 @@ stored until **Save Settings**, and the database and job logs are only reopened 
 the next start, so a move needs a restart - and the files themselves are not moved
 for you.
 
+### A share you stopped organizing
+
+An inventory row remembers the root it was crawled from, and that outlives the
+source list. Take `\\server\Media-K\Overflow` out of **Source drives** and its
+rows stay: they are still counted as the library on the Dashboard, they are still
+offered to **Quarantine Files**, and no scan will look at them again, because every
+scan starts from the roots the source list names. That is what the Inventory tab's
+**Remove Rows for Missing Sources** button is for.
+
+Run it with **Dry run** on, as everything else here defaults to, and it changes
+nothing: the log names each root it found rows for with its row count, and the grid
+and a CSV/JSON report in `data\reports` list the rows themselves. Turn dry run off
+and the same run deletes those rows - rows only, never files - and writes each
+deletion to the actions log, with the root that made it stale. It needs the
+**Forget rows for missing sources** checkbox under Settings > Advanced to delete
+anything at all, and off it stops and says so; a config that names no source at all
+makes nothing stale, so a broken source list cannot empty the library.
+
+Two things are deliberately not treated as stale: rows the organizing jobs moved
+(they are stored under the TV/Movies/Quarantine root they landed in), and rows whose
+root is merely *wider* than a configured one - narrowing a source from `H:\Media` to
+`H:\Media\TV` leaves the wider rows alone. And a source that is simply offline
+today keeps its rows: the decision is what the source list says, not what the
+network answers. Put the share back in the list and **Scan Inventory** rebuilds the
+rows from scratch; what you lose in between is the app's memory of them - the parse,
+the hash and anything parked in review.
+
 ### Advanced options (Settings tab)
 
 The right-hand side of the Settings tab holds the **Advanced** block in captioned
@@ -245,6 +272,7 @@ plain checkbox.
 | Remove empty source dirs | `remove_empty_source_dirs` | on | prune source folders emptied by a move |
 | Organize partial seasons | `organize_partial_seasons` | off | plan a season even when episodes are missing |
 | Canonical share paths | `normalize_paths` | on | one spelling per library: the machine name of a share is lower-cased, its DNS suffix dropped, an address replaced by the name it resolves to and a mapped drive letter expanded to the share it points at; roots that name one folder are crawled once and stored rows are re-keyed to the current spelling (see *A drive on another computer*) |
+| Forget rows for missing sources | `prune_missing_source_rows` | off | lets the Inventory tab's **Remove Rows for Missing Sources** delete the inventory rows of a share or folder you have taken out of the source list. Off, that button stops and says so. Dry run always only writes the list |
 | Unusable files | `quarantine_unusable` | on | quarantine files ffprobe could not read |
 | Unrecognized formats | `quarantine_unrecognized` | off | also quarantine `.vob`/`.rmvb`-style containers (usually ffprobe reads them fine) |
 | Unparseable names | `quarantine_unparseable_names` | on | quarantine files whose name never produced a title |
@@ -572,6 +600,7 @@ MediaOrganizer.exe --cli review
 MediaOrganizer.exe --cli apply
 MediaOrganizer.exe --cli quarantine
 MediaOrganizer.exe --cli plex       # compare uncurated files with the curated Plex copies
+MediaOrganizer.exe --cli prune-rows # rows left behind by a source the config no longer names (needs the switch)
 MediaOrganizer.exe --cli plan [--script=tv] [--clear]
 MediaOrganizer.exe --cli apply-plan [--script=cleanup]
 MediaOrganizer.exe --cli exclude --action=QUARANTINE --path=Q:\Video\Thumbs.db

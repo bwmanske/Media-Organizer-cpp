@@ -1,5 +1,66 @@
 # Version History
 
+## 0.15.0 - 2026-12-16 (two ways a season and episode get written, and what a retired share leaves behind)
+
+Two things the live library reported, in one release.
+
+- **Two season/episode spellings the rule parser did not know.** A quarantine dry
+  run named 1,557 rows as `Unparseable filename`, and an offline check of every one
+  of them against the parser said 126 of them are catalogued in a shape the rules
+  simply do not cover - not damaged names, not review-worthy names, just two
+  spellings:
+  - **the episode marker written out**: `S01EP11`, `S01 EP 04` (common in anime
+    releases) - the season, then `E` or `EP`, then the episode number;
+  - **a 4-digit season, which is not a season number at all**: `S1950E01` is the
+    year that season first aired, then the episode number - how cartoon shorts get
+    catalogued (`Tom.And.Jerry.S1950E01...`). It goes in the season slot, because
+    that is what groups and orders the files; the `year` still comes from the name
+    or the `(YYYY)` folder. Only `19xx`/`20xx` is accepted, so `S1234E01` stays
+    unresolved instead of inventing season 1234.
+  Both are one widened rule in `ruleParse`, not a second parser, so they behave like
+  every other season/episode rule: first match wins, matched text is removed from
+  the title, and the parse is marked decisive rather than review-flagged. Those 126
+  rows needed no special repair - a normal **Scan Inventory** re-parses them,
+  because a row whose `parse_source` is `NONE` already counts as stale to the scan.
+  What was *not* touched is the rest of the list: a bare trailing `Show 01` with no
+  dash, `Episode 7` with no `Season` word outside a season folder, and movies whose
+  name carries no year stay as they were, for another day. The 756 new candidates
+  under `\\bmanske-plex-pc\Plex-J\Overflow` also stayed: that share is new to the
+  source list and mostly holds the same names, seen below.
+
+- **A share you stopped organizing keeps its inventory rows, and they keep being
+  acted on.** Dropping `\\bmanske-plex-pc\Plex-K\Overflow` from **Source drives**
+  left 5,678 rows in the database. The next quarantine run offered 342 of them for
+  moving. Nothing will ever look at those rows again - every scan starts from the
+  roots the config names - yet they are counted as the library and quarantined from.
+  The Inventory tab now has **Remove Rows for Missing Sources**, backed by a tenth
+  job (`src/core/StaleRows.cpp`, `prune_stale_rows`) and
+  `advanced.prune_missing_source_rows` (**off** by default, shown as **Forget rows
+  for missing sources**):
+  - a row is stale when the root it was crawled from belongs to no root the app
+    knows: the source drives, the Plex drives, and the TV / Movies / Quarantine /
+    temp roots - the write roots included because a moved row is stored under where
+    it went, so leaving them out would call every organized file stale;
+  - roots compare the way Quarantine compares paths (case, `/` vs `\`, `\\?\`
+    prefix, trailing separator), and a root counts as known when it is inside a
+    known root **or contains one** - narrowing a source from `H:\Media` to
+    `H:\Media\TV` leaves the wider rows alone;
+  - it **only ever deletes rows, never files**, both modes write the list as a
+    CSV/JSON report first, a dry run deletes nothing, and every deletion is
+    recorded in `actions_log` as `DROP_ROW` with the root that made it stale;
+  - a config that names no root at all makes nothing stale, so a broken source
+    list cannot empty the library, and with the switch off the button stops and
+    says why. Also `--cli prune-rows`.
+
+  Deliberately not stale: a source that is simply offline today keeps its rows -
+  the decision is what the source list says, not what the network answers. Put the
+  share back and **Scan Inventory** rebuilds them.
+
+The offline comparison of 1,557 unresolved names against the parser (a throwaway
+`nameprobe.exe` linking `mo_core.lib`) is what separated "the parser missed this"
+from "the name says nothing", and it is how the 126 were counted before any rule was
+changed. Test suite: **13444 checks** (was 13364).
+
 ## 0.14.0 - 2026-12-10 (one timeout for every file was the wrong number)
 
 - **A fixed probe timeout cannot fit a library this mixed.** 0.13.0 put the

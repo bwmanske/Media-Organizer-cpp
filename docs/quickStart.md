@@ -200,6 +200,7 @@ MediaOrganizer.exe --cli review
 MediaOrganizer.exe --cli quarantine
 MediaOrganizer.exe --cli apply      # executes data\decisions.json
 MediaOrganizer.exe --cli plex       # report only, see below
+MediaOrganizer.exe --cli prune-rows # rows left behind by a source you removed (rows only)
 MediaOrganizer.exe --cli plan       # what is staged for review, and what you excluded
 MediaOrganizer.exe --cli apply-plan # release it: this is what changes files
 MediaOrganizer.exe --cli exclude --action=QUARANTINE --path=Q:\Video\Thumbs.db

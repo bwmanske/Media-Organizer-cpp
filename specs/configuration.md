@@ -340,7 +340,27 @@ the reason for the verdict. Colour differences are not scored at all: whether a
 conversion threw away HDR or introduced banding is a judgement only a viewer can
 make, so the report says "check by eye" and leaves the choice there.
 
-## 13. Window state
+## 13. Advanced: inventory rows for a source that is gone
+
+| key | default | meaning |
+|---|---|---|
+| `prune_missing_source_rows` | `false` | let **Remove Rows for Missing Sources** (Inventory tab) delete inventory rows whose root the config no longer names |
+
+A row remembers the root it was crawled from. Retire a share from
+`source_drives` and its rows stay behind: they are still counted as the library
+and still offered to Quarantine, while no crawl reaches them again (measured: one
+retired share left 5,678 rows, 342 of them quarantine candidates). The switch lets
+the app forget those rows; see [core-algorithms.md](core-algorithms.md) section 9
+for which rows count and what protects them.
+
+It defaults off because the job deletes the app's memory of files it was never
+told about, and a mistyped source list would otherwise empty the library. The
+Inventory tab's button therefore names the rows and writes the list (CSV + JSON)
+until dry run is switched off, only rows are ever deleted - never files - and
+every deletion is recorded in `actions_log` with the root that made it stale.
+Re-adding the source and scanning rebuilds the rows.
+
+## 14. Window state
 
 Two keys belong to the window rather than to the library: they say how the grid and
 the log were left, not what the program thinks about the files. The window reads
