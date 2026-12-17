@@ -5,7 +5,7 @@
 # -----------------------------------------------------------------------------
 cmake_minimum_required(VERSION 3.21)
 project(MediaOrganizer
-        VERSION 0.19.1
+        VERSION 0.20.0
         DESCRIPTION "Windows media library organizer (Win32 + GDI+ GUI)"
         LANGUAGES C CXX)
 
@@ -40,12 +40,36 @@ set(SQLITE3_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/sqlite3)
 set(SQLITE3_SOURCES ${SQLITE3_DIR}/sqlite3.c ${SQLITE3_DIR}/sqlite3.h)
 
 # -----------------------------------------------------------------------------
+# Generated on every build: the build date/time the About box prints, and the
+# application artwork (assets/app.png) as bytes inside the executable.
+#
+# A custom target with no OUTPUT, so MSBuild runs the step on *every* build:
+# the stamp is this compile's start time, not cmake's configure time, and a
+# build where nothing but the PNG changed still produces both a fresh stamp and
+# the new picture. The script re-writes app_art.cpp only when the PNG's bytes
+# differ, so an unchanged PNG does not cost a recompile.
+# -----------------------------------------------------------------------------
+set(MO_GENERATED_DIR ${CMAKE_BINARY_DIR}/generated)
+add_custom_target(mo_build_art ALL
+    COMMAND ${CMAKE_COMMAND}
+            -DOUT_DIR=${MO_GENERATED_DIR}
+            -DASSET=${CMAKE_CURRENT_SOURCE_DIR}/assets/app.png
+            -DVERSION=${PROJECT_VERSION}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/WriteBuildInfo.cmake
+    BYPRODUCTS ${MO_GENERATED_DIR}/mo_build_stamp.h
+               ${MO_GENERATED_DIR}/mo_version.h
+               ${MO_GENERATED_DIR}/app_art.cpp
+    COMMENT "Writing this build's date and re-embedding assets/app.png"
+)
+
+# -----------------------------------------------------------------------------
 # Core library: configuration, inventory DB, ffprobe, hashing, parsing,
 # metadata clients, file operations and the job pipeline. No GUI here so the
 # logic stays testable (and portable, see specs/).
 # -----------------------------------------------------------------------------
 add_library(mo_core STATIC
     src/core/common.cpp
+    src/core/BuildInfo.cpp
     src/core/Config.cpp
     src/core/Logger.cpp
     src/core/Database.cpp
@@ -69,12 +93,21 @@ add_library(mo_core STATIC
     src/core/RunTool.cpp
     src/core/SplitFiles.cpp
     src/core/SplitEncode.cpp
+    # The two headless halves of the settings UI: what a page's rows are, and how
+    # a field's text becomes a Config value. They name no window, so the suite
+    # checks the eight pages and their fields directly (tests/test_settings_pages.cpp).
+    src/gui/SettingsForm.cpp
+    src/gui/SettingsPages.cpp
     ${SQLITE3_SOURCES}
 )
 target_include_directories(mo_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party
+    ${MO_GENERATED_DIR}   # mo_build_stamp.h / mo_version.h, regenerated each build
 )
+# The stamp header is rewritten before core compiles, so BuildInfo.cpp sees this
+# build's time, not the last configure's.
+add_dependencies(mo_core mo_build_art)
 set_source_files_properties(${SQLITE3_SOURCES} PROPERTIES
     LANGUAGE C
     COMPILE_DEFINITIONS "SQLITE_THREADSAFE=1;SQLITE_OMIT_LOAD_EXTENSION;SQLITE_DEFAULT_MEMSTATUS=0"
@@ -97,7 +130,14 @@ add_executable(MediaOrganizer WIN32
     src/gui/MainWindow.cpp
     src/gui/DrivesDialog.cpp
     src/gui/JobRunner.cpp
+    src/gui/AppArt.cpp
+    src/gui/AppMenu.cpp
+    src/gui/AboutDialog.cpp
+    src/gui/SettingsDialog.cpp
+    src/gui/FolderPick.cpp
+    ${MO_GENERATED_DIR}/app_art.cpp   # assets/app.png, re-embedded on every build
 )
+add_dependencies(MediaOrganizer mo_build_art)
 target_link_libraries(MediaOrganizer PRIVATE
     mo_core
     gdiplus user32 gdi32 dwmapi comdlg32 comctl32
@@ -131,7 +171,7 @@ tests/test_plex.cpp
     tests/test_tvdb.cpp
     tests/test_logview.cpp
     tests/test_progress.cpp
-    tests/test_settings_layout.cpp
+    tests/test_settings_pages.cpp
     tests/test_grid_scroll.cpp
     tests/test_split_files.cpp
     tests/test_split_encode.cpp

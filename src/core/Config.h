@@ -70,7 +70,7 @@ struct Config {
     // writes every deletion to actions_log.
     bool pruneMissingSourceRows = false;
 
-    // --- 2b. Advanced matching (Settings tab > "Advanced") -------------------
+    // --- 2b. Advanced matching (File > Settings > Name matching) -------------
     // How the TV job builds the series name it sends to TheTVDB, and how TV
     // duplicates are grouped. Measured on the real library
     // (docs/engineEvaluation.md): looking the whole parsed title up matched
@@ -113,7 +113,7 @@ struct Config {
     // leaves the retry for after a parser change.
     bool tvRetryUnmatched = false;
 
-    // --- 2c. Quarantine job (Settings tab > "Advanced") ---------------------
+    // --- 2c. Quarantine job (File > Settings > Quarantine rules) ------------
     // What the quarantine job may move. Three independent rules - unusable
     // files, ambiguous names, and the language rule below - each behind its own
     // switch. Every run also caps how much it moves: one run may never
@@ -142,7 +142,7 @@ struct Config {
     int probeSpinUpSeconds = 30;     // a spinning disk starting up
     int quarantineMaxSharePercent = 25;
 
-    // --- 2d. The language rule (Settings tab > "Advanced") -------------------
+    // --- 2d. The language rule (File > Settings > Quarantine rules) ---------
     // Off by default. The other quarantine rules ask "is this file broken or
     // unfileable", which is a fact about the file; this one asks "can I watch
     // this", which is not. A row is only selected when it positively knows its
@@ -178,7 +178,7 @@ struct Config {
     // only the user knows which titles in their library have no dialogue.
     std::vector<std::wstring> languageNoDialogueTitles;
 
-    // --- 2e. Plex library (Settings tab > "Advanced") ------------------------
+    // --- 2e. Plex library (File > Settings > Plex library) -----------------
     // What the scan records for files found under the Plex drives. The rows
     // are still inventory rows: they get probed, hashed and parsed like any
     // other file, and no job ever moves them.
@@ -207,7 +207,7 @@ struct Config {
     int plexMovieHeight = 1080;  // the size a movie should be
     int plexTvHeight = 720;      //   ... and a TV episode
 
-    // --- 2f. Split-file encodes (Settings tab > "Advanced") -----------------
+    // --- 2f. Split-file encodes (File > Settings > Encoding) ----------------
     // One file holding two (or three) episodes - "S01E29E30", "S01E01-E02" - is
     // not one episode. The name says it, the duration says it (two 11-minute
     // episodes arrive as a 26-minute file), and the ordinary TV job would rename

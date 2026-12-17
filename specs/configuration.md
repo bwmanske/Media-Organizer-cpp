@@ -32,15 +32,15 @@ is never refilled. `--cli paths` prints every resolved location.
 |---|---|---|---|
 | `source_drives` | string[] | — | roots to crawl (also used by cleanup/duplicates). A root may be a local folder, a mapped drive letter or a network share (`\\server\share\folder`); with `normalize_paths` on, each root is canonicalized before it is crawled - a mapped letter becomes the share it points at, an address becomes the name it resolves to, the host is lower-cased and its local DNS suffix dropped - and roots that name one folder are crawled once |
 | `plex_drives` | string[] | - | roots of the **already curated** library (the folders a Plex server serves). Scanned into the same inventory, but marked `source_kind='plex'` and left out of the organizing jobs |
-| `split_roots` | string[] | - | roots that hold **split-file encodes**: one file holding two or three episodes (`S01E29E30`). These are not source drives - the files stay where they are and episode files are copied *out of* them, so this list is crawled only by the Split Files job and never by scan/cleanup/duplicates/tv/movies. Set from the Settings field **Split-encode folders (;)**, which has the same list editor as the two drive lists. A multi-episode file found under a source drive is still noticed, through its name, without being listed here |
-| `split_output_root` | string | "" | where the per-episode files go. `""` means beside the source: each `split_roots` entry gets a sibling folder named `<root> - Output`, with the source's path under the root mirrored inside it, so one batch of outputs sits alongside the folder it came from and a re-run finds what it already made. Anything else is that folder instead, still mirroring the relative path. Set from the Settings field **Split encode output folder**, which has the same folder picker as the data folder |
-| `split_handbrake_path` | string | "" | the HandBrakeCLI executable used by **Encode Episodes**; `""` means find it (see §14). Settings field **HandBrakeCLI path**, with a file picker that starts at the last one that was found |
-| `split_preset` | string | `BHP-720p` | the name of a preset in your own HandBrake **GUI** preset list, which is what the encode batch uses. Settings field **Encode preset** (see §14) |
+| `split_roots` | string[] | - | roots that hold **split-file encodes**: one file holding two or three episodes (`S01E29E30`). These are not source drives - the files stay where they are and episode files are copied *out of* them, so this list is crawled only by the Split Files job and never by scan/cleanup/duplicates/tv/movies. Set from the **Split-encode folders** row of the Encoding dialog (**File > Settings > Encoding**), which has the same list editor as the two drive lists. A multi-episode file found under a source drive is still noticed, through its name, without being listed here |
+| `split_output_root` | string | "" | where the per-episode files go. `""` means beside the source: each `split_roots` entry gets a sibling folder named `<root> - Output`, with the source's path under the root mirrored inside it, so one batch of outputs sits alongside the folder it came from and a re-run finds what it already made. Anything else is that folder instead, still mirroring the relative path. Set from the **Split-encode output** row of that dialog, which has the same folder picker as the data folder |
+| `split_handbrake_path` | string | "" | the HandBrakeCLI executable used by **Encode Episodes**; `""` means find it (see §14). The Encoding dialog's **HandBrakeCLI path** row, with a file picker that starts at the last one that was found |
+| `split_preset` | string | `BHP-720p` | the name of a preset in your own HandBrake **GUI** preset list, which is what the encode batch uses. the Encoding dialog's **Encode preset** row (see §14) |
 | `tv_destination_root` | string | — | destination for organized TV |
 | `movie_destination_root` | string | — | destination for organized movies |
 | `quarantine_dir` | string | — | quarantine destination |
 | `tmp_work_dir` | string | "" | optional scratch dir for moves (empty = direct move) |
-| `data_dir` | string | "" | where the program's own working files go: `""` means `<home>\data`, anything else is that folder instead. Set from the Settings field **Data folder (database, logs)**, which shows the resolved path and stores nothing when it equals the default. The config file itself always stays in the home. Trailing separators are trimmed and a value of only separators falls back to the default |
+| `data_dir` | string | "" | where the program's own working files go: `""` means `<home>\data`, anything else is that folder instead. Set from the **Data folder** row of the Library paths dialog, which shows the resolved path and stores nothing when it equals the default. The config file itself always stays in the home. Trailing separators are trimmed and a value of only separators falls back to the default |
 
 Derived anchors: `data_dir` (or `<home>/data`) holds
 `media_inventory.db`, `logs/`, `reports/`, `review_queue.json`,
@@ -55,7 +55,7 @@ prints each one with the row count of the database it opens.
 | `dry_run` | `true` | plan-only for all destructive jobs |
 | `remove_empty_source_dirs` | `true` | prune source dirs emptied by moves |
 | `organize_partial_seasons` | `false` | organize a season even when not all episodes are present |
-| `review_planned_changes` | `true` | an apply run stages its changes for review (Settings > Advanced **Review plan before applying**); off, the job applies them at once, as before 0.8. `--cli --no-review` for one invocation. See [workflows.md](workflows.md) |
+| `review_planned_changes` | `true` | an apply run stages its changes for review (the Job limits dialog's **Review plan before applying**); off, the job applies them at once, as before 0.8. `--cli --no-review` for one invocation. See [workflows.md](workflows.md) |
 
 ## 3. Media & scoring
 
@@ -124,7 +124,7 @@ Only the credentials are configured — `TVDB_API_KEY`, `TVDB_PIN`,
 
 Keys live in the nested `"advanced"` object; the same names are also read at
 the top level, so a hand-edited file keeps working. Every one of them is a
-checkbox in the Settings tab.
+checkbox in one of the dialogs under **File > Settings**.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -193,7 +193,7 @@ context (`series_candidates`) when a group needs review.
 ## 10. Advanced: what the quarantine job may move
 
 Same nested `"advanced"` object, same flat-key fallback, and the same
-checkboxes in the Settings tab. They only affect the `quarantine` job: nothing
+checkboxes in the **Quarantine rules** dialog. They only affect the `quarantine` job: nothing
 here lets a job write in dry run.
 
 | Key | Default | Meaning |
@@ -417,8 +417,8 @@ rather than the whole 45 minutes). Full contracts and the arithmetic are in
 | `split_encode_timeout_seconds` | 7200 | how long one chunk's encode may run before HandBrakeCLI is killed and the chunk is `failed` (clamped 60..86400). A two-pass 720p half-hour episode is a few minutes; a film's part can be most of an hour. Settings label: **Encode max (s)** |
 | `split_encode_passes` | 3 | how many times the batch goes back over the chunks that failed (clamped 1..10). Each extra pass pauses 15 s and checks the output folder answers first, which is what recovers a chunk that died on a share hiccup rather than a bad plan. Settings label: **Retry passes** |
 
-The encode pass also reads two ordinary Settings fields, which are not Advanced
-because they are set once and then forgotten:
+The encode pass also reads two ordinary rows of the Encoding dialog, which are not in
+the `"advanced"` block because they are set once and then forgotten:
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -429,7 +429,7 @@ The looser second pass, used when a file cuts on a soft fade that never reaches
 the strict threshold, has its thresholds fixed (`d=1.0`, `pix_th=0.25`, windows of
 330 s at the head and 280 s at the tail, a seam at most 130 s from its target):
 they are the values the reference pipeline settled on over 800 files, and four
-more numbers in the Settings form would not make them easier to choose.
+more numbers in a settings dialog would not make them easier to choose.
 
 ## 15. Window state
 

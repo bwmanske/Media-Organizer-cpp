@@ -46,6 +46,9 @@ struct Impl {
     HFONT font = nullptr;
     HBRUSH bkgBrush = nullptr, panelBrush = nullptr, selBrush = nullptr;
     std::vector<std::wstring> items;
+    // What this list is called, for the caption and the prompts: the same editor
+    // answers for the source drives, the Plex drives and the split-encode folders.
+    std::wstring title = L"Source Drives";
     std::vector<Button> buttons;
     int sel = -1;
     bool accepted = false;
@@ -128,7 +131,8 @@ struct Impl {
             sel >= 0 ? items[sel] : (items.empty() ? std::wstring() : items.back());
         BROWSEINFOW bi{};
         bi.hwndOwner = hwnd;
-        bi.lpszTitle = L"Pick a source drive folder to add:";
+        const std::wstring prompt = L"Pick a folder to add to " + title + L":";
+        bi.lpszTitle = prompt.c_str();
         bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE | BIF_EDITBOX;
         bi.lpfn = BrowseCallbackProc;
         bi.lParam = reinterpret_cast<LPARAM>(initial.c_str());
@@ -282,20 +286,29 @@ struct Impl {
         HDC hdc = BeginPaint(hwnd, &ps);
         RECT rc;
         GetClientRect(hwnd, &rc);
+        // Double buffered, like every other window here: the buttons' hover state
+        // repaints the whole client on each mouse-over.
+        HDC mem = CreateCompatibleDC(hdc);
+        HBITMAP bmp = CreateCompatibleBitmap(hdc, rc.right, rc.bottom);
+        HBITMAP oldBmp = static_cast<HBITMAP>(SelectObject(mem, bmp));
         {
-            gp::Graphics g(hdc);
+            gp::Graphics g(mem);
             g.SetTextRenderingHint(gp::TextRenderingHintClearTypeGridFit);
             gp::SolidBrush bkg(Theme::kBkg);
             g.FillRectangle(&bkg, 0, 0, rc.right, rc.bottom);
             const gp::Font* f = makeFont(g, 12.0f, false);
-            drawText(g, gp::Rect(12, 8, 640, 20),
-                     L"Source drive roots - one entry per line. Select a line to edit it.",
-                     *f, Theme::kTextDim);
+            const std::wstring header =
+                title + L" - one entry per line. Select a line to edit it.";
+            drawText(g, gp::Rect(12, 8, 640, 20), header, *f, Theme::kTextDim);
             drawText(g, gp::Rect(12, 392, 442, 18),
                      L"Current entry (Enter applies it to the selected line):",
                      *f, Theme::kTextDim);
             for (const auto& b : buttons) b.draw(g, mouse);
         }
+        BitBlt(hdc, 0, 0, rc.right, rc.bottom, mem, 0, 0, SRCCOPY);
+        SelectObject(mem, oldBmp);
+        DeleteObject(bmp);
+        DeleteDC(mem);
         EndPaint(hwnd, &ps);
     }
 };
@@ -377,11 +390,13 @@ bool ensureClassRegistered(HINSTANCE instance) {
 } // namespace
 
 // static
-bool DrivesDialog::edit(HWND parent, HINSTANCE instance, std::vector<std::wstring>& drives) {
+bool DrivesDialog::edit(HWND parent, HINSTANCE instance,
+                        std::vector<std::wstring>& drives, const wchar_t* title) {
     if (!ensureClassRegistered(instance)) return false;
 
     Impl impl;
     impl.items = drives;
+    impl.title = title;
 
     // SHBrowseForFolder needs COM; tolerate an existing apartment.
     const HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
@@ -399,8 +414,9 @@ bool DrivesDialog::edit(HWND parent, HINSTANCE instance, std::vector<std::wstrin
         x = std::max(0, x);
         y = std::max(0, y);
     }
+    const std::wstring caption = std::wstring(L"Edit ") + title;
     impl.hwnd = CreateWindowExW(
-        0, kClassName, L"Edit Source Drives",
+        0, kClassName, caption.c_str(),
         WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN, x, y, W, H,
         parent, nullptr, instance, &impl);
     if (!impl.hwnd) {

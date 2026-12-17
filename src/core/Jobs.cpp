@@ -49,10 +49,11 @@ static int stageJobActions(JobContext& ctx, const std::wstring& script,
     return static_cast<int>(actions.size() - suppressed.size());
 }
 
-// "Review before applying" (Settings > Advanced) switched off: the job releases the
-// plan it just staged, which is how an apply run behaved before 0.8. Only an apply
-// run gets here - a dry run still writes nothing - and a staged delete is still
-// refused, because a delete has to be confirmed on the Apply Decisions tab.
+// "Review before applying" (File > Settings > Job limits) switched off: the job
+// releases the plan it just staged, which is how an apply run behaved before 0.8.
+// Only an apply run gets here - a dry run still writes nothing - and a staged
+// delete is still refused, because a delete has to be confirmed on the Apply
+// Decisions tab.
 void releasePlanWithoutReview(JobContext& ctx, const std::wstring& script) {
     if (ctx.mode != runmode::APPLY || ctx.cfg.reviewPlannedChanges) return;
     ctx.log->info(L"[PLAN] Review before applying is switched off: releasing what " +

@@ -49,7 +49,7 @@ keyed by `(action, source_path)` and independent of the job that proposed it, so
 it is durable: the change is dropped from every job's plan now, and no later run
 proposes it again until `--cli restore` (or clearing the check box) removes it.
 
-`review_planned_changes` (Settings > Advanced **Review plan before applying**,
+`review_planned_changes` (the Job limits dialog's **Review plan before applying**,
 configuration §2) is the escape hatch: switched off, a job releases the plan it
 just staged, which is the behaviour before 0.8. A dry run still writes nothing,
 and a staged delete is still refused.

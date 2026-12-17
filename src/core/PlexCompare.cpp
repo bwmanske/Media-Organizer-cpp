@@ -497,8 +497,8 @@ JobOutcome jobComparePlex(JobContext& ctx) {
 
     if (cfg.plexDrives.empty()) {
         const std::wstring msg =
-            L"No Plex drives are set. Add the folders the Plex library serves "
-            L"under Settings > Plex drives, then run Scan Inventory.";
+            L"No Plex drives are set. Add the folders the Plex library serves under "
+            L"File > Settings > Library paths, then run Scan Inventory.";
         log.warning(L"[PLEX] " + msg);
         return { false, msg };
     }
@@ -512,8 +512,8 @@ JobOutcome jobComparePlex(JobContext& ctx) {
         if (r.isPlex()) ++plexRows;
     if (plexRows == 0) {
         const std::wstring msg =
-            L"Nothing in the inventory came from a Plex drive. Set Settings > "
-            L"Plex drives and run Scan Inventory first.";
+            L"Nothing in the inventory came from a Plex drive. Set the Plex drives "
+            L"under File > Settings > Library paths and run Scan Inventory first.";
         log.warning(L"[PLEX] " + msg);
         return { false, msg };
     }

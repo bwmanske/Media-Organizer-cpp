@@ -466,7 +466,7 @@ JobOutcome jobQuarantine(JobContext& ctx) {
         !cfg.quarantineUnparseable && !cfg.quarantineLowConfidence &&
         !cfg.quarantineWrongAudioLanguage) {
         const std::wstring msg =
-            L"Every quarantine rule is switched off (Settings > Advanced).";
+            L"Every quarantine rule is switched off (File > Settings > Quarantine rules).";
         log.warning(L"[QUARANTINE] " + msg);
         return { false, msg };
     }

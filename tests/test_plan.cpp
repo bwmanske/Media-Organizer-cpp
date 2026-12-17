@@ -455,7 +455,7 @@ static void t_review_switch_off_applies_at_once() {
     CHECK(s.db.planActionCount(planstatus::PENDING) == 1);
     CHECK(keep.summary == L"Planned: 1");
 
-    // Switched off (Settings > Advanced, or --no-review): the same job run
+    // Switched off (File > Settings > Job limits, or --no-review): the same job run
     // releases what it staged, in the job.
     JobContext go = s.ctx(runmode::APPLY);
     go.cfg.reviewPlannedChanges = false;

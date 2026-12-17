@@ -118,7 +118,7 @@ JobOutcome jobPruneStaleRows(JobContext& ctx) {
 
     if (!cfg.pruneMissingSourceRows) {
         const std::wstring msg =
-            L"Removing rows for missing sources is switched off (Settings > Advanced).";
+            L"Removing rows for missing sources is switched off (File > Settings > Job limits).";
         log.warning(L"[PRUNE] " + msg);
         return { false, msg };
     }

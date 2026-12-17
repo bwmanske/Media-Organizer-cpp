@@ -33,7 +33,7 @@ int main() {
     tests_tvdb();
     tests_logview();
     tests_progress();
-    tests_settings_layout();
+    tests_settings_pages();
     tests_grid_scroll();
     tests_split_files();
     tests_split_encode();

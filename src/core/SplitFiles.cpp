@@ -1162,7 +1162,7 @@ JobOutcome jobSplitDetect(JobContext& ctx) {
         out.ok = true;
         out.message = cfg.splitRoots.empty()
             ? L"No multi-episode files: no split-encode folders are configured "
-              L"(Settings > Split-encode folders), and no inventory row names two episodes in one file."
+              L"(File > Settings > Encoding), and no inventory row names two episodes in one file."
             : L"No multi-episode files in the configured split-encode folders.";
         return out;
     }

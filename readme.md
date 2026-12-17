@@ -68,7 +68,7 @@ a scriptable CLI.
   curated copy: encode, resolution, audio and subtitle tracks (including the
   anime rules about signs/songs subtitles and which track is the default), with
   colour differences flagged for the eye rather than scored.
-- **Native GUI** — single window, dark theme, custom-drawn grid/log/
+- **Native GUI** — single window, menu bar, dark theme, custom-drawn grid/log/
   progress, jobs on a worker thread. Grid headers are controls: click one to
   sort by that column (again to reverse), drag its border to resize,
   double-click the border to fit it to the content. A column can be wider than
@@ -80,9 +80,10 @@ a scriptable CLI.
   complete` - and a tree crawl counts the files first so the percent is real.
   Sorts, column widths and
   the log pane's height (its divider drags) are remembered per tab in
-  `config.json`, the Dashboard's **TOTAL** row stays last in any sort, and the
-  Settings tab scrolls - wheel or a thumb at its right edge - so every switch is
-  reachable at the smallest window.
+   `config.json`, the Dashboard's **TOTAL** row stays last in any sort, and what was
+   the Settings tab is now one dialog per subject under **File > Settings**, each as
+   tall as its own page and scrolling when the page is longer than the screen, so
+   every switch is reachable without a giant window.
 
 ## Build
 
@@ -101,7 +102,7 @@ Runtime requirements: `ffprobe.exe` (ffmpeg) on `PATH` for the scan,
 `ffmpeg.exe` as well for the Split Files job, which reads a file's frames to find
 where one episode ends and the next begins, and `HandBrakeCLI.exe` for the Encode
 Episodes pass - the CLI build of the HandBrake release you already have, found in
-`Program Files\HandBrake` or pointed at from Settings → **HandBrakeCLI path**.
+`Program Files\HandBrake` or pointed at from **File > Settings > Encoding** → **HandBrakeCLI path**.
 
 ## Quick start
 
@@ -127,7 +128,7 @@ MediaOrganizer.exe --cli review
 MediaOrganizer.exe --cli apply      # executes data\decisions.json
 MediaOrganizer.exe --cli quarantine # unusable, unnameable (+ wrong-language, if switched on)
 MediaOrganizer.exe --cli plex       # compare uncurated files with the curated copies (report only)
-MediaOrganizer.exe --cli prune-rows # rows left by a source you removed (needs the Advanced switch; rows only)
+MediaOrganizer.exe --cli prune-rows # rows left by a source you removed (needs the Job limits switch; rows only)
 MediaOrganizer.exe --cli split      # files holding two or three episodes: cut points + one output per episode
 MediaOrganizer.exe --cli split-encode # encode those planned episode files with HandBrakeCLI
 MediaOrganizer.exe --cli plan       # what the jobs staged for review, and what you excluded
@@ -142,7 +143,7 @@ Add `--apply` to actually move files, `--dry-run` to force plan-only,
 The program's own files — `config.json`, `config_local.json` and the `data\`
 folder with the SQLite DB, logs, reports and review queue — live in
 `%APPDATA%\MediaOrganizer`, so they belong to the user rather than to whichever
-build folder the exe was started from. `Settings > Data folder (database, logs)`
+build folder the exe was started from. the **Data folder** row of the Library paths dialog
 moves the working files, and `MEDIAORGANIZER_HOME` moves the whole home for a
 scratch run. None of it is in git.
 
@@ -154,7 +155,7 @@ scratch run. None of it is in git.
 - `docs/tests.md` — test suite
 - `docs/engineEvaluation.md` - measured behaviour on a real library (9,601
   unorganized files plus a 57,987-file curated Plex library, dry runs)
-- `docs/history.md` - version history (current: **0.19.1**)
+- `docs/history.md` - version history (current: **0.20.0**)
 - `specs/` — platform-independent specifications (porting target)
 
 ## Repository layout
@@ -164,6 +165,7 @@ src/core/    portable engine (mo_core static library)
 src/gui/     Win32 + GDI+ interface
 src/main.cpp GUI + --cli entry point
 tests/       unit tests (CTest)
+assets/      the program's own artwork and the script that makes it
 third_party/ SQLite amalgamation, nlohmann/json
 Starter Files/  original Python scripts (reference)
 ```

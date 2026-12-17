@@ -5,7 +5,9 @@
 ```
 CMakeLists.txt          CMake >= 3.21, C++17, MSVC on Windows
 src/core/               mo_core static library: all portable logic, no GUI
-src/gui/                Win32 + GDI+ interface (MainWindow, Widgets, Theme, JobRunner)
+src/gui/                Win32 + GDI+ interface (MainWindow, Widgets, Theme, JobRunner,
+                        AppMenu, SettingsDialog / SettingsPages / SettingsForm,
+                        AboutDialog, DrivesDialog)
 src/main.cpp            wWinMain: GUI startup, --cli mode, GDI+ init/shutdown
 tests/                  mo_tests console executable (CTest) + probe_network.cpp
                         (mo_probe_network: manual live-endpoint check, not in CTest)
@@ -48,7 +50,7 @@ front ends share behavior exactly.
 | `common` | UTF-8 ↔ UTF-16 conversion, exe directory, timestamp stamps, natural (numeric-aware) text compare for the grid's column sort |
 | `Config` | `config.json` + `config_local.json` load/save; env-var secrets; the home folder (default, override, first-run copy) and every derived path |
 | `Database` | SQLite wrapper, schema, upserts, caches, actions log |
-| `Ffprobe` | `ffprobe -print_format json` subprocess + stream parsing; stdout is drained on a helper thread while the process is awaited, because a multi-stream probe JSON (30-100 KB) overflows the default pipe buffer and would otherwise deadlock until the timeout. The probe is bounded by an allowance worked out from the file itself: `probeBudgetSeconds` divides the size taken from the directory listing by `advanced.probe_local_mb_per_second` or `probe_share_mb_per_second` - chosen by `pathOnShare`, which calls a UNC path, a `\\?\UNC\` path or a volume Windows reports as `DRIVE_REMOTE` (a mapped network drive) a share - adds `probe_margin_percent` and `probe_spinup_seconds`, floors at `probe_timeout_seconds` and caps at one day, all five in Settings > Advanced. Giving up on that allowance is allowed to *finish*: the process is killed, the reader's pending read is cancelled, and the reader owns its own handle and string so the job thread never waits on a file that cannot be read. The failure text quotes its own arithmetic (`ffprobe timed out after 93s (1470.3 MB read at 30 MB/s on a share, +25%)`) so a log line can be checked against the file it came from. Call sites pass the `Config` (`ffprobeInspect(path, cfg)`); `ffprobeInspectSeconds` stays for tests |
+| `Ffprobe` | `ffprobe -print_format json` subprocess + stream parsing; stdout is drained on a helper thread while the process is awaited, because a multi-stream probe JSON (30-100 KB) overflows the default pipe buffer and would otherwise deadlock until the timeout. The probe is bounded by an allowance worked out from the file itself: `probeBudgetSeconds` divides the size taken from the directory listing by `advanced.probe_local_mb_per_second` or `probe_share_mb_per_second` - chosen by `pathOnShare`, which calls a UNC path, a `\\?\UNC\` path or a volume Windows reports as `DRIVE_REMOTE` (a mapped network drive) a share - adds `probe_margin_percent` and `probe_spinup_seconds`, floors at `probe_timeout_seconds` and caps at one day, all five under **File > Settings > Probe and scanning**. Giving up on that allowance is allowed to *finish*: the process is killed, the reader's pending read is cancelled, and the reader owns its own handle and string so the job thread never waits on a file that cannot be read. The failure text quotes its own arithmetic (`ffprobe timed out after 93s (1470.3 MB read at 30 MB/s on a share, +25%)`) so a log line can be checked against the file it came from. Call sites pass the `Config` (`ffprobeInspect(path, cfg)`); `ffprobeInspectSeconds` stays for tests |
 | `Hashing` | SHA-256 over files (hand-written, no OpenSSL) |
 | `Http` | minimal WinHTTP GET/POST with header/auth support |
 | `TvdbClient` / `TmdbClient` | TVDB v4 login/series/episode, TMDB search; both cache responses in SQLite |
@@ -328,7 +330,7 @@ release that succeeds deletes its row - the outcome lives in `actions_log`; a
 failure leaves the row with `status=failed` and the reason in `detail` so it is
 still visible.
 
-`review_planned_changes` (Settings > Advanced) is the escape hatch: with it off,
+`review_planned_changes` (**File > Settings > Job limits**) is the escape hatch: with it off,
 `releasePlanWithoutReview` makes a job release the plan it just staged, which is
 the pre-0.8 behaviour. It is one call at the end of each of the five planning
 jobs, so there is only ever one path from a plan to the file system.
@@ -456,7 +458,7 @@ engine canonicalizes instead of asking the user to be consistent:
   with no network and no particular machine.
 
 The switch is `normalize_paths` (default on, shown as **Canonical share paths** in
-Settings > Advanced). Off, both passes return immediately and the log says so, which
+the Job limits dialog). Off, both passes return immediately and the log says so, which
 restores the 0.5.2 behaviour exactly.
 
 ### Rows a retired source leaves behind
@@ -740,7 +742,7 @@ makes a re-run after a finished batch cost nothing: *nothing to encode: all N pl
 episode file(s) are already done*. `encoderPath` resolves the tool once: a configured
 `split_handbrake_path` is the whole answer (a configured build that cannot be opened is
 reported, not searched around - encoding the batch with a different encoder than the one
-on the settings screen is the failure mode worth refusing), and an empty one means
+named on the Encoding dialog is the failure mode worth refusing), and an empty one means
 `PATH`, then `Program Files[(x86)]\HandBrake`. An empty answer stops the job with one
 message naming what was looked for, and touches nothing. **Dry run** reports
 the count, the minutes of media, the flagged count and the already-done count, writes
@@ -803,7 +805,8 @@ resolves a **home** instead.
 - The GUI opens the database and the job logs at startup, so a data-folder change
   takes effect at the next start. `MainWindow` therefore keeps `dataDir_` = the
   folder the *open* database belongs to: the status line and **Open Data Folder**
-  use it, while the Settings field shows the configured value, so the interface
+  use it, while the **Data folder** row in the Library paths dialog shows the
+  configured value, so the interface
   cannot claim a folder it is not writing to.
 - `--cli paths` prints the resolved map together with the row count of the database
   it opens, and `mo_probe_network.exe` reads the same home. A scratch run sets
@@ -917,46 +920,62 @@ sets `QUARANTINED` and records the reason (`Duplicate`, `File Corrupt`,
 
 ## GUI
 
-One top-level window, no child windows except the Settings EDIT controls
-(native, colored dark via `WM_CTLCOLOREDIT`). Everything else is
-custom-painted with GDI+ onto a memory DC (manual double buffering) and
-`BitBlt`ed in `WM_PAINT`, so there is no flicker and no control z-order
-problems. The Settings tab paints its field labels itself and lays the
-edits out from `layoutSettingsForm`; the **Advanced** block (the
-`advanced` config block - series-name switches, quarantine rules, the
-split-file cut search and the Plex library rules) is a
-second area to the right of the path/key fields, and drops below them when
-the client is narrower than 820 px or the fields would be squeezed under
-220 px. Inside that area `advColumn(id)` splits the switches into two
-captioned columns - *TV series names* and *Quarantine rules* - each with
-its numeric fields underneath, stacked by `numericFields()` and
-`numericColumn(i, columns)`: the left column carries `match_folder_levels`
-with the five numbers the probe allowance is built from
-(`probe_timeout_seconds`, `probe_local_mb_per_second`,
-`probe_share_mb_per_second`, `probe_margin_percent`,
-`probe_spinup_seconds`), the next carries `quarantine_max_share_percent`,
-`language_silent_year_before` and the five numbers the split-file cut search
-works with (`split_black_seconds`, `split_black_pixel_percent`,
-`split_scan_window_seconds`, `split_scan_timeout_seconds`, `split_max_parts`),
-and the two Plex target heights go in a
-third column when there is one and in the right column when there are two;
-at one column all fifteen stack in id order. `advColumnsFor` adds a column only
-when it really fits beside a still-usable form column, so the block
-collapses back to one stacked column when the window is too narrow. Width comes from `advLabelWidth()`,
-which measures the checkbox labels with the same 12 px Segoe UI the
-widgets draw with - a fixed 8 px-per-character estimate clipped
-`Split 'Show - Episode' titles` at the minimum window size. Because the
-form has 17 field rows and the Advanced block wants three columns of switches
-and fifteen numbers (~1000 px at that pitch),
-`WM_GETMINMAXINFO` keeps the window at 1000x740: that is the width where
-the path fields, all their numbers and the Plex column are still all
-visible, so those are never clipped. The Advanced block does not fit at
-that width - it collapses to one stacked column, and its tail scrolls
-rather than disappearing under the log; at the 1200x780 default the block
-is two columns beside the fields, and at ~1380 px it is three. The same
-`advOrigin_`/`advCol2X_`/`advCol3X_`/`advColumns_`/`advFieldY_`
-anchors are used by the paint pass and the layout pass so they cannot
-drift apart.
+One top-level window, with a real Win32 menu bar over it (`CreateMenu` /
+`AppendMenuW` / `SetMenu` in `gui/AppMenu.cpp`): its entries carry command ids, its
+mnemonics and keyboard navigation come from the window manager, and its clicks
+arrive as ordinary `WM_COMMAND` messages beside the toolbar's - which is also how
+they had to be added, since `MainWindow::handleMessage` had no `WM_COMMAND` case
+until the menu needed one. Settings are no longer inside that window: each page
+under **File > Settings** opens a window of its own (`gui/SettingsDialog.cpp`), as
+do Help > **About Media Organizer** (`gui/AboutDialog.cpp`) and a drive or folder
+list edit (`gui/DrivesDialog.cpp`). A dialog disables the main window and runs its
+own `GetMessageW` / `IsDialogMessageW` loop, so Tab and Enter move through it the
+way they should in a dialog, while no job can be started from the window behind it.
+
+A settings window is drawn from a table rather than from code.
+`gui/SettingsPages.cpp` holds the eight page tables: `SettingItem` rows, each
+naming its setting through a `Config` member pointer, so a page reads as a list of
+settings and there is no second list of field names to keep in step.
+`gui/SettingsForm.h` / `.cpp` holds what a page needs in order to be drawn and
+stored, with no window in it - `rowHeight`, `contentHeight`, `itemText` /
+`applyItemText`, the list join and split, a row's buttons (`rowButtonsFor`,
+`rowButtonLabel`) and the scroll arithmetic (`settingsMaxScroll`, `settingsThumb`,
+`kSettingsWheelStep`) - which is what makes all of it testable head first
+(`tests/test_settings_pages.cpp`). `SettingsDialog`'s `buildRows` walks that table
+once and derives everything from it: the child controls, the row rectangles, the
+page height the window sizes itself by, and the width of the label column, measured
+with a GDI copy of the 11 px label font and clamped to 150-280 px
+(`labelW = clamp(widest + 6, 150, 280)`, then `ctrlX = kLabelX + labelW + 16`). A
+fixed label column was tried first and clipped `Movie height (px)`; a fixed width
+also wastes half a page on a page of short labels. Note rows are measured the same
+way instead of being given a height, so a note that wraps to four lines gets four
+lines and the window is tall enough for them. The client is 620 px wide, one column
+of rows, a status line that names the row that refused OK, and a foot of OK and
+Cancel; the height is `contentHeight` plus the foot, capped by the work area, and
+only when the rows do not fit does the dialog draw its 8 px thumb track.
+
+Everything else is custom-painted with GDI+ onto a memory DC (manual double
+buffering) and `BitBlt`ed in `WM_PAINT`, so there is no flicker and no control
+z-order problems; the dialogs are painted the same way and carry `WS_CLIPCHILDREN`
+so their child controls stay out of it. The only child windows anywhere in the
+program are native `EDIT` controls, colored dark through `WM_CTLCOLOREDIT` and
+`WM_CTLCOLORSTATIC` - every check box is `mo::CheckBox`, because a native check box
+cannot be dark-themed. A number row's `-` and `+` are drawn controls, and what they
+write is `std::clamp(cur + dir * step, lo, hi)` into the staged `Config`, so a
+stepper cannot leave the range its row declared; a typed value goes through the
+same clamp `Config.cpp` applies when it loads the file, so what the dialog shows
+back is what the loader would have kept. The staged `Config` is why Cancel costs
+nothing: a dialog edits its own copy and only OK writes it out, keys through
+`ConfigManager::saveSecrets` (which is the only thing that touches
+`config_local.json`) and everything else through `save`.
+
+`WM_GETMINMAXINFO` keeps the main window at 980x600: the eleven tabs need 946 px of
+client and a frame costs 16, and the strip, two rows of toolbar buttons, a plan
+tab's summary band, the grid and the log at their floors come to a little over 400
+px. The number that used to sit here, 1000x740, was the width at which the old
+Settings tab could show its path fields, all fifteen of their numbers and the Plex
+column at once; with the settings in dialogs of their own, the main window no longer
+carries that demand.
 Widgets (`src/gui/Widgets.*`): tab strip, buttons, checkbox,
 grid (fixed header that sorts on a click and resizes on a border drag, pixel
 scrollbar drag, column widths per tab and field name),
@@ -1047,38 +1066,23 @@ and the `IDC_SIZENS` cursor in `WM_SETCURSOR`. `onMouseMove` moves the divider
 (dragging down shrinks the log), `onLButtonUp` writes the height out, and
 double-click calls `resetLogHeight` to go back to `Theme::kLogHeight`.
 
-The Settings tab has no grid to protect, and its form is painted straight onto the
-window, one row under the next - so a log pane dragged up simply covered the last
-rows, and the two sets of text read as one mixed block. `settingsSplit()`
-(`gui/SettingsLayout.h`) splits that height in one place, and `layoutWidgets` uses its
-two answers on that tab only: `logHeight` is what is left after the form has had room
-for `kFormRows` (19) rows at `kFormMinPitch` (28 px, the height of the edit boxes plus
-a gap), and `rowPitch` is what the rows get from the room that is then left, capped at
-`kFormPitch` (32 px). The log gives way first; only a window too short for both starts
-packing the rows, and neither floor is crossed. The Advanced block is measured into
-the same split (`advHeightNeed` over the `AdvancedRows` the block is drawn from), so
-the log also leaves room for the columns of switches, and `advPitchFor` packs those
-rows down to `kAdvMinPitch` (18 px) before anything is given up on. `logHeight_`
-itself is never rewritten
-by the tab: the Settings tab draws less of the log, the tabs that have room draw the
-height the user set. The split is a free function over plain integers so
-`tests/test_settings_layout.cpp` can sweep it.
-
-What still hangs below the band scrolls, and it is the **content** that moves, not the
-widgets: `settingsScrollMax(viewH, contentH)` says how far the block may go and
-`clampSettingsScroll` keeps it there, `setSettingsScroll` stores that as
-`settingsOffView_` (negative, added to the y of every Advanced widget in the layout
-pass, to the same offset in the paint pass, and inside `advHitTest` so a click can
-only reach what is on screen), and hides the numeric edits whose row left the band -
-the checkboxes under them only move, but the band decides whether they can be
-clicked. `onPaint` clips the block to the band, so it can never be drawn over the tab
-strip or the log. Input: `onWheel` scrolls the tab while the cursor is inside the
-band (the log keeps its own wheel behaviour, and so do the grid tabs), a click on the
-bare track pages by a screenful, and `settingsThumb` - a 10 px track with a thumb that
-never shrinks below 28 px, reserved out of the content width by `kAdvScrollBar`, drawn
-only when there is something to scroll - drags through `onLButtonDown`/`onMouseMove`/
-`onLButtonUp`, with the hit box grown to the cursor so the thumb can be grabbed at the
-bottom of its travel. Entering the tab resets the scroll to the top.
+Scrolling is the dialogs' business now, not the main window's: a settings page is a
+window whose height comes from `contentHeight`, capped by the work area, and when the
+cap bites `settingsMaxScroll(pageH, bodyH)` says how far the rows may go while
+`settingsThumb` says where the thumb sits in the 8 px track at the right edge and how
+tall it is - `kSettingsThumbMin` (30 px) whatever the overflow, so a page four screens
+deep still has something grabbable. The dialog's `onWheel` moves it 40 px a notch
+(`kSettingsWheelStep`); a thumb drag and a click on the bare track go through the same
+`setScroll`, which clamps to the range and calls `positionControls`; and
+`positionControls` is the only thing that knows where a child window is, moving each
+`EDIT` with `SetWindowPos` and hiding the ones outside the body with `SW_HIDE` and
+showing them again with `SW_SHOWNA` - not `SW_SHOW`, because re-showing a field the
+user is typing in must not take the focus back. The same offset goes into the paint
+pass, so a row cannot be drawn where its control is not. That arithmetic is in
+`gui/SettingsForm.h` rather than in the window procedure for the same reason
+`GridScroll.h` exists: `mo_tests` links `mo_core` and cannot reach a window, and a
+setting that becomes unreachable on a short screen is a bug nobody would see until a
+page grew.
 
 Widths that were saved in a wide window are trusted, not rescaled: `layoutWidgets`
 re-reads every column's width from `columnWidth()` (the width the user set, or the
@@ -1093,11 +1097,15 @@ untouched 430 px `why`.) All of the sideways arithmetic - the column area (the g
 less the vertical track, whose 10 px is always reserved so a layout does not move when
 a bar appears), whether the bar is needed, the body height it costs, the scroll range,
 the thumb's width and place, and how far a dragged border has left the view - lives in
-`src/gui/GridScroll.h`, header-only like `SettingsLayout.h`, because `mo_tests` links
-`mo_core` and cannot reach `src/gui/Widgets.cpp`. `tests/test_grid_scroll.cpp` drives
+`src/gui/GridScroll.h`, header-only, because `mo_tests` links `mo_core` and cannot
+reach `src/gui/Widgets.cpp` - which is also why `src/gui/SettingsForm.cpp` and
+`src/gui/SettingsPages.cpp` are built into `mo_core` rather than into the window
+target: a settings page can be checked, and its heights and scroll measured, without
+a window. `tests/test_grid_scroll.cpp` drives
 that header, including a copy of `Grid::dragColumnTo`'s loop so the past-the-edge
 growth and its exact return are checked without opening a window. Drawing follows the
-same rule as the Settings block: the header band, the row band and the thumb band are
+same rule the settings dialogs follow: the header band, the row band and the thumb
+band are
 each clipped with a `gp::Region`, so a column that has slid past the grid's edge
 cannot paint over the window beside it.
 

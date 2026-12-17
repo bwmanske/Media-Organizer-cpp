@@ -50,7 +50,7 @@ static void t_roundtrip() {
     cfg.matchRawTitleFirst = true;
     cfg.matchFolderLevels = 3;
     cfg.matchFolderSeries = false;
-    cfg.normalizePaths = false;         // settings > advanced: paths kept verbatim
+    cfg.normalizePaths = false;         // File > Settings > Job limits: paths kept verbatim
     CHECK(mgr.save(cfg));
 
     const Config back = mgr.load();

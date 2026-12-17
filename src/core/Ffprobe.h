@@ -101,7 +101,7 @@ struct ProbeLimits {
 // longer than a day.
 constexpr int kProbeBudgetMaxSeconds = 24 * 60 * 60;
 
-// The limits as configured under Settings > Advanced.
+// The limits as configured under File > Settings > Probe and scanning.
 ProbeLimits probeLimitsFrom(const Config& cfg);
 
 // The allowance for one file, in seconds. `sizeBytes` <= 0 (a file whose size

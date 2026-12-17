@@ -3,8 +3,6 @@
 #include <windowsx.h>
 
 #include <shellapi.h>
-#include <shlobj.h>   // SHBrowseForFolder, for the data-folder picker
-#include <commdlg.h>  // GetOpenFileName, for the encoder picker
 
 #include <algorithm>
 #include <cmath>
@@ -15,6 +13,7 @@
 #include <sstream>
 
 #include "core/LlmClient.h"
+#include "core/BuildInfo.h"
 #include "core/FileOps.h"
 #include "core/PlexCompare.h"
 #include "core/PlanActions.h"
@@ -25,8 +24,13 @@
 #include "core/StaleRows.h"
 #include "core/TmdbClient.h"
 #include "core/TvdbClient.h"
+#include "gui/AboutDialog.h"
+#include "gui/AppArt.h"
+#include "gui/AppMenu.h"
 #include "gui/ColumnTitles.h"
 #include "gui/DrivesDialog.h"
+#include "gui/SettingsDialog.h"
+#include "gui/SettingsPages.h"
 #include "gui/Theme.h"
 #include "gui/Widgets.h"
 
@@ -61,21 +65,30 @@ bool MainWindow::create(HINSTANCE instance, int showCmd) {
     wc.hInstance = instance;
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     wc.hbrBackground = nullptr; // fully double-buffered
+    // The embedded artwork is the icon too (assets/app.png, see gui/AppArt.h), so
+    // the taskbar and Alt+Tab show the same picture as Help > About.
+    wc.hIcon = AppArt::icon(32);
+    wc.hIconSm = AppArt::icon(16);
     wc.lpszClassName = kClassName;
     if (!RegisterClassExW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
         return false;
 
     auto* self = new MainWindow(instance);
-    const wchar_t* title = L"Media Organizer";
-    // Wide enough that the Advanced area shows three captioned columns; a
-    // narrower window reflows it to two (see layoutSettingsForm).
+    // The version comes from CMakeLists.txt and the build time from this compile
+    // (core/BuildInfo.h), so the title bar cannot disagree with Help > About.
+    const std::wstring title = BuildInfo::title();
+    // 1400 x 820 is the starting size, not a limit: a wider grid shows more of each
+    // row, and the size a window is dragged to is remembered per tab.
     HWND hwnd = CreateWindowExW(
-        0, kClassName, title, WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
+        0, kClassName, title.c_str(), WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
         1400, 820, nullptr, nullptr, instance, self);
     if (!hwnd) {
         delete self;
         return false;
     }
+    // File / UseCase / Help. The client area shrinks by the menu bar's height,
+    // which the layout pass already accounts for: it works from GetClientRect.
+    SetMenu(hwnd, buildMenuBar());
     ShowWindow(hwnd, showCmd);
     UpdateWindow(hwnd);
     return true;
@@ -85,51 +98,16 @@ const wchar_t* MainWindow::tabName(int tab) {
     static const wchar_t* names[TAB_COUNT] = {L"Dashboard", L"Inventory", L"Cleanup",
                                               L"Duplicates", L"TV",        L"Movies",
                                               L"Review",     L"Apply",     L"Quarantine",
-                                              L"Plex",       L"Split Files",
-                                              L"Settings"};
+                                              L"Plex",       L"Split Files"};
     return names[tab];
 }
 
 // ------------------------------------------------------------------ lifecycle
 
-// static
-const wchar_t* const* MainWindow::fieldLabels() {
-    static const wchar_t* const labels[kFieldCount] = {
-        L"Source drives (;)", L"TV destination root", L"Movies destination root",
-        L"Quarantine directory", L"LLM base URL", L"LLM model", L"LLM API key",
-        L"TVDB API key", L"TVDB PIN", L"TMDB API key", L"Max path length",
-        L"Max name length", L"No-dialogue titles (;)", L"Series folder levels",
-        L"Max share moved %", L"Silent year <", L"Plex drives (;)",
-        L"Movie height p", L"TV height p", L"Data folder (database, logs)",
-        L"Probe min (s)", L"Local MB/s", L"Share MB/s",
-        L"Probe margin %", L"Spin-up (s)",
-        // The split-file cut search, in the Advanced column it belongs to: the
-        // last four are numbers, the folders list is a row of its own.
-        L"Split-encode folders (;)", L"Black seam (s)", L"Black pixels %",
-        L"Scan window (s)", L"Scan max (s)", L"Max parts",
-        // The encode pass: the two settings on rows of their own, then the two
-        // numbers that stack under the split switches.
-        L"Split encode output folder", L"HandBrakeCLI path", L"Encode preset",
-        L"Encode max (s)", L"Retry passes"};
-    return labels;
-}
-
 void MainWindow::onCreate() {
     // Create the worker first so Cancel/progress messages route cleanly.
     runner_ = std::make_unique<JobRunner>(hwnd_, cfgMgr_, db_);
 
-    uiFont_ = CreateFontW(-12, 0, 0, 0, FW_REGULAR, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
-                          OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
-                          DEFAULT_GUI_FONT, L"Segoe UI");
-    editBrush_ = CreateSolidBrush(RGB(0x25, 0x25, 0x26));
-
-    // Native EDIT controls for the Settings tab (hidden until that tab opens).
-    for (int i = 0; i < kFieldCount; ++i) {
-        edits_[i] = CreateWindowExW(
-            WS_EX_CLIENTEDGE, L"EDIT", L"", WS_CHILD | ES_AUTOHSCROLL, 0, 0, 10, 10,
-            hwnd_, nullptr, instance_, nullptr);
-        SendMessageW(edits_[i], WM_SETFONT, reinterpret_cast<WPARAM>(uiFont_), TRUE);
-    }
 
     // Open the database.
     std::wstring cfgErr;
@@ -147,7 +125,6 @@ void MainWindow::onCreate() {
         addLocalLog(3, L"Could not create schema: " + err);
     }
     dryRun_ = cfg.dryRun;
-    llmFallback_ = cfg.useLlmFallback;
     dataDir_ = cfg.dataDir;
     applyWindowSettings(cfg);   // the log height and every tab's grid view
     for (const auto& note : homeSetup_.notes) addLocalLog(2, note);
@@ -158,7 +135,6 @@ void MainWindow::onCreate() {
     reloadPlanRows();
     if (isPlanTab(tab_)) buildPlanTable(tab_);
     refreshGrid();
-    loadSettingsForm();
     buildToolbar();
     syncPlanButtons();
 }
@@ -201,8 +177,9 @@ void MainWindow::buildToolbar() {
     case TAB_INVENTORY:
         btn(ID_SCAN, L"Scan Inventory", true);
         chk(ID_REFRESH_ALL, L"Re-scan existing rows", &refreshAll_);
-        // The inventory outlives the source list: a share that leaves Settings
-        // leaves its rows behind. This forgets those rows, never the files.
+        // The inventory outlives the source list: a share that leaves the list under
+        // File > Settings leaves its rows behind. This forgets those rows, never
+        // the files.
         btn(ID_PRUNE_ROWS, L"Remove Rows for Missing Sources", false, true);
         break;
     case TAB_CLEANUP:
@@ -244,12 +221,6 @@ void MainWindow::buildToolbar() {
         if (!splitRunTable_.rows.empty())
             chk(ID_SHOW_SPLIT_RUN, L"Show encode run", &splitRunView_);
         break;
-    case TAB_SETTINGS:
-        btn(ID_SAVE_SETTINGS, L"Save Settings", true);
-        btn(ID_TEST_LLM, L"Test LLM");
-        btn(ID_TEST_TVDB, L"Test TVDB");
-        btn(ID_TEST_TMDB, L"Test TMDB");
-        break;
     }
     // The plan tabs review a staged proposal row by row: one row is released or
     // withdrawn at a time with these, the checkbox adds back what you withdrew.
@@ -258,82 +229,8 @@ void MainWindow::buildToolbar() {
         btn(ID_EXCLUDE_ONE, L"Exclude Selected");
         chk(ID_SHOW_EXCLUDED, L"Show excluded", &showExcluded_);
     }
-    // Pencil buttons beside the two drive-list fields (positioned by
-    // layoutSettingsForm, drawn/hit-tested with the toolbar buttons).
-    if (tab_ == TAB_SETTINGS) {
-        btn(ID_EDIT_DRIVES, L"");
-        buttons_.back().icon = Button::kIconPencil;
-        btn(ID_EDIT_PLEX_DRIVES, L"");
-        buttons_.back().icon = Button::kIconPencil;
-        // The split-encode folders are a list of folders too, so they get the
-        // same editor rather than a longer field to type into.
-        btn(ID_EDIT_SPLIT_ROOTS, L"");
-        buttons_.back().icon = Button::kIconPencil;
-        // The data folder is one path, so a shell folder picker is the quicker
-        // way to point at it than typing it - and the same for the folder the
-        // split-file episode outputs go in.
-        btn(ID_BROWSE_DATA, L"...");
-        btn(ID_BROWSE_SPLIT_OUT, L"...");
-        // The encoder is one program, so a file picker pointed at *.exe is the
-        // shortest way to name it - and the field may be left empty, in which case
-        // the job looks for HandBrakeCLI itself.
-        btn(ID_BROWSE_HANDBRAKE, L"...");
-        // Advanced switches: drawn in the form body, positioned by
-        // layoutSettingsForm, saved by "Save Settings".
-        chk(ID_ADV_SPLIT_TITLES, L"Split 'Show - Episode' titles", &splitTitles_);
-        chk(ID_ADV_FOLDER_SERIES, L"Use folder name as series", &folderSeries_);
-        chk(ID_ADV_RAW_FIRST, L"Query raw title first", &rawTitleFirst_);
-        chk(ID_ADV_DUPES_SERIES, L"Duplicates key = series", &dupesSeries_);
-        chk(ID_ADV_FOLDER_SEASONS, L"Season from season folders", &folderSeasons_);
-        chk(ID_ADV_MOVIE_FOLDERS, L"Movie folders mean movies", &movieFolders_);
-        chk(ID_ADV_LOOSE_DIRS, L"Loose season folder names", &looseDirs_);
-        chk(ID_ADV_TV_RETRY, L"Retry unmatched TV rows", &tvRetry_);
-        chk(ID_ADV_REMOVE_EMPTY, L"Remove empty source dirs", &removeEmptyDirs_);
-        chk(ID_ADV_PARTIAL_SEASONS, L"Organize partial seasons", &partialSeasons_);
-        chk(ID_ADV_NORMALIZE, L"Canonical share paths", &normalizePaths_);
-        chk(ID_ADV_REVIEW_PLAN, L"Review plan before applying", &reviewPlan_);
-        chk(ID_ADV_PRUNE_ROWS, L"Forget rows for missing sources", &pruneRows_);
-        // Quarantine rules (the "quarantine" job).
-        chk(ID_ADV_QUAR_UNUSABLE, L"Unusable files", &quarUnusable_);
-        chk(ID_ADV_QUAR_UNRECOGNIZED, L"Unrecognized formats", &quarUnrecognized_);
-        chk(ID_ADV_QUAR_NAMES, L"Unparseable names", &quarNames_);
-        chk(ID_ADV_QUAR_LOWCONF, L"Low-confidence parses", &quarLowConf_);
-        chk(ID_ADV_QUAR_VERIFY, L"Re-probe before moving", &quarVerify_);
-        // The language rule: audio in no preferred language, no subtitles to
-        // rescue it. Its switches sit under the rules they belong to.
-        chk(ID_ADV_LANG, L"Wrong audio language", &langRule_);
-        chk(ID_ADV_LANG_SUBS, L"Preferred subs count", &langSubs_);
-        chk(ID_ADV_LANG_UNKNOWN_AUDIO, L"No audio language tag", &langUnknownAudio_);
-        chk(ID_ADV_LANG_UNKNOWN_SUBS, L"Untagged subs = none", &langUnknownSubs_);
-        chk(ID_ADV_LANG_ALIASES, L"Fold language aliases", &langAliases_);
-        chk(ID_ADV_LANG_NO_DIALOGUE, L"No-dialogue exempt", &langNoDialogue_);
-        // Files that hold two or three episodes in one file (S01E29E30): left to
-        // the Split Files tab, and how that tab finds the cuts.
-        chk(ID_ADV_SPLIT_MULTI, L"Split files to tab", &splitMulti_);
-        chk(ID_ADV_SPLIT_CUTS, L"Find cuts in media", &splitCuts_);
-        chk(ID_ADV_SPLIT_TVDB, L"TVDB lengths guide", &splitTvdb_);
-        chk(ID_ADV_SPLIT_EST, L"Estimated cuts allowed", &splitEst_);
-        // The encode pass. Off by default, because an estimated cut can run a few
-        // seconds into an episode and an hour of encoding is the wrong way to find
-        // that out: the plan lists those rows flagged, and this says when to burn
-        // the time anyway.
-        chk(ID_ADV_SPLIT_ENC_FLAG, L"Encode estimated cuts", &splitEncFlag_);
-        // The Plex library: what the scan records for the curated copies.
-        chk(ID_ADV_PLEX_MARK, L"Plex rows = curated", &plexMark_);
-        chk(ID_ADV_PLEX_HASH, L"Hash Plex files", &plexHash_);
-        chk(ID_ADV_PLEX_DETAIL, L"Refresh probe detail", &plexDetail_);
-        chk(ID_ADV_PLEX_PROBE, L"Re-probe when comparing", &plexProbe_);
-        chk(ID_ADV_PLEX_PROCESS, L"Jobs may move Plex rows", &plexProcess_);
-        // What makes one copy of a title better than the other.
-        chk(ID_ADV_PLEX_CODEC, L"Prefer H.264 High 4.1", &plexCodec_);
-        chk(ID_ADV_PLEX_SIZE, L"Prefer target size", &plexSize_);
-        chk(ID_ADV_PLEX_AUDIO, L"Prefer English audio", &plexAudio_);
-        chk(ID_ADV_PLEX_SUBS, L"Prefer English subtitle set", &plexSubs_);
-        chk(ID_ADV_PLEX_ANIME, L"Look up anime on TMDB", &plexAnime_);
-    }
     // Shared state indicators (drawn after the tab buttons).
     chk(ID_DRYRUN, L"Dry run", &dryRun_);
-    if (tab_ == TAB_SETTINGS) chk(ID_LLMFALLBACK, L"Use LLM fallback", &llmFallback_);
 
     if (runner_ && runner_->busy()) setJobButtonsEnabled(false);
 }
@@ -345,9 +242,7 @@ void MainWindow::setJobButtonsEnabled(bool enabled) {
                             b.id == ID_APPLY || b.id == ID_QUARANTINE || b.id == ID_PLEX ||
                             b.id == ID_PRUNE_ROWS || b.id == ID_SPLIT_DETECT ||
                             b.id == ID_SPLIT_ENCODE ||
-                            b.id == ID_TEST_LLM || b.id == ID_TEST_TVDB ||
-                            b.id == ID_TEST_TMDB ||
-                            b.id == ID_SAVE_SETTINGS || b.id == ID_APPLY_ALL ||
+                            b.id == ID_APPLY_ALL ||
                             b.id == ID_RELEASE_ONE || b.id == ID_EXCLUDE_ONE;
         if (jobBtn) b.enabled = enabled;
     }
@@ -366,7 +261,6 @@ void MainWindow::layoutWidgets(RECT client) {
     int sharedChecks = 120;
     for (const auto& c : checks_) {
         if (c.id == ID_REFRESH_ALL && tab_ == TAB_INVENTORY) continue; // in button flow
-        if (c.id >= ID_ADV_SPLIT_TITLES) continue;                     // Settings form
         if (c.id == ID_DRYRUN) continue;                               // in the 120
         sharedChecks += 34 + 8 * static_cast<int>(c.label.size()) + 10;
     }
@@ -397,7 +291,6 @@ void MainWindow::layoutWidgets(RECT client) {
     int cx = W - 120;
     for (auto& c : checks_) {
         if (c.id == ID_REFRESH_ALL && tab_ == TAB_INVENTORY) continue; // in button flow
-        if (c.id >= ID_ADV_SPLIT_TITLES) continue; // Settings > Advanced column
         const int w = 34 + 8 * static_cast<int>(c.label.size());
         c.rc = gp::Rect(std::max(10, cx - w), Theme::kTabHeight + 6, w, 28);
         cx -= w + 10;
@@ -425,40 +318,10 @@ void MainWindow::layoutWidgets(RECT client) {
                              H - Theme::kProgressHeight - Theme::kLogGripHeight -
                                  gridTop - 6 - Theme::kMinGridHeight);
     logHeight_ = std::clamp(logHeight_, Theme::kMinLogHeight, logHeightMax_);
-    // The Settings tab has no grid to keep legible: its form and its Advanced
-    // columns are painted straight on the window, top down, and the log panel
-    // paints over whatever falls below them. So there the log gives way to the
-    // taller of the two blocks - it shows only as much of itself as the room under
-    // the last row allows, and the height the user set stays in force on the tabs
-    // that have room for it. The Advanced block is measured here rather than in the
-    // layout pass, because the layout pass needs the divider's position to know how
-    // much room it has.
-    const int advW = advLabelWidth();
-    const int gridX = client.left + 8;
-    const int gridW = W - 16;
-    const int advColumns = advColumnsFor(gridX, gridW, advW);
-    AdvancedRows advRows[3];
-    advancedCounts(advColumns, advRows);
-    // Stacked, the block starts under the last form row and both heights count;
-    // beside the fields, only the taller of the two competes with the log.
-    const int advHeight = tab_ != TAB_SETTINGS
-                              ? 0
-                              : advHeightNeed(advRows, advColumns, kAdvMinPitch) +
-                                    (advSideBySide(gridX, gridW, advW)
-                                         ? 0 : kFormRows * kFormMinPitch + 8);
-    const SettingsSplit split = settingsSplit(H, gridTop, logHeight_, advHeight);
-    const int shownLogH = tab_ == TAB_SETTINGS ? split.logHeight : logHeight_;
-    settingsLogCap_ = tab_ == TAB_SETTINGS
-                          ? std::max(split.logMax, Theme::kMinLogHeight)
-                          : 0;
-    const int bottom = H - Theme::kProgressHeight - shownLogH;
+    const int bottom = H - Theme::kProgressHeight - logHeight_;
     grid_.rc = gp::Rect(client.left + 8, gridTop, W - 16,
                         std::max(Theme::kMinGridHeight,
                                  bottom - Theme::kLogGripHeight - (gridTop + 6)));
-    // Settings again: the rows step down by whatever pitch fits the room above the
-    // divider, so a window that is short for fifteen rows of settings still shows
-    // all of them instead of burying the last.
-    formPitch_ = tab_ == TAB_SETTINGS ? split.rowPitch : kFormPitch;
     // Widths come from what the user set for this tab, not from the last window's
     // fit: dragging a `file` column wide and then widening the window shows the
     // wide column again instead of keeping the shrunken one. A narrower window no
@@ -468,7 +331,7 @@ void MainWindow::layoutWidgets(RECT client) {
     grid_.clampScrollX();
     logGrip_ = gp::Rect(client.left + 8, bottom - Theme::kLogGripHeight, W - 16,
                         Theme::kLogGripHeight);
-    log_.rc = gp::Rect(client.left, bottom, W, shownLogH);
+    log_.rc = gp::Rect(client.left, bottom, W, logHeight_);
     progress_.rc = gp::Rect(8, H - Theme::kProgressHeight + 2,
                             W - 8 - 96 - 12, Theme::kProgressHeight - 4);
 }
@@ -498,9 +361,6 @@ void MainWindow::onPaint() {
         g.SetSmoothingMode(gp::SmoothingModeNone);
 
         layoutWidgets(client);
-        // Settings edits (and the drives pencil button) ride on grid_.rc, so
-        // position them before anything is drawn.
-        if (tab_ == TAB_SETTINGS) layoutSettingsForm();
 
         gp::SolidBrush bkg(Theme::kBkg);
         g.FillRectangle(&bkg, 0, 0, w, h);
@@ -534,60 +394,15 @@ void MainWindow::onPaint() {
 
         // Toolbar.
         for (const auto& b : buttons_) b.draw(g, mouse_);
-        // On the Settings tab the Advanced switches belong to the scrolled area, so
-        // the band they live in is clipped to them: a column scrolled past the top
-        // or bottom of it stops at the edge instead of painting over the toolbars,
-        // the status line or the log. The tab's own toolbar checkboxes sit above
-        // that band and are drawn without the clip.
-        const gp::Rect advBand = tab_ == TAB_SETTINGS ? settingsBand() : gp::Rect(0, 0, 0, 0);
-        for (const auto& c : checks_) {
-            const bool inBand = tab_ == TAB_SETTINGS && c.id >= ID_ADV_SPLIT_TITLES;
-            if (inBand) g.SetClip(advBand);
-            c.draw(g, mouse_);
-            if (inBand) g.ResetClip();
-        }
+        for (const auto& c : checks_) c.draw(g, mouse_);
 
         // Status line.
         drawText(g, statusRc_, statusLine(), *fUi, Theme::kTextDim);
 
-        // Grid or Settings form.
-        if (tab_ == TAB_SETTINGS) {
-            g.SetClip(advBand);      // reset at the end of this block
-            const wchar_t* const* labels = fieldLabels();
-            for (int i = 0; i < kFieldCount; ++i) {
-                // The Advanced numbers carry their own labels, in their column.
-                if (isNumericField(i)) continue;
-                const int y = formY0_ + fieldRow(i) * formPitch_;
-                const gp::Rect lr(grid_.rc.X + 4, y, 220, 24);
-                drawText(g, lr, labels[i], *fUi, Theme::kText);
-            }
-            // Advanced section: heading and column captions; layoutSettingsForm
-            // positions the widgets themselves.
-            const int advSpan = advColumns_ == 3 ? 3 * advWidth_ + 48
-                            : advColumns_ == 2 ? 2 * advWidth_ + 24 : advWidth_;
-            drawText(g, gp::Rect(advOrigin_.X, advOrigin_.Y, advSpan, 22), L"Advanced",
-                     *fBold, Theme::kText);
-            gp::Pen sep(Theme::kGridline);
-            const int ruleEnd = std::min(advOrigin_.X + std::max(advSpan, 320) - 4, w - 8);
-            g.DrawLine(&sep, advOrigin_.X, advOrigin_.Y + 22, ruleEnd, advOrigin_.Y + 22);
-            const int capW = advColumns_ == 1 ? std::max(advSpan, 320) : advWidth_;
-            drawText(g, gp::Rect(advOrigin_.X, advOrigin_.Y + 25, capW, 20),
-                     L"Matching & general", *fUi, Theme::kTextDim);
-            if (advColumns_ >= 2)
-                drawText(g, gp::Rect(advCol2X_, advOrigin_.Y + 25, capW, 20),
-                         L"Quarantine rules", *fUi, Theme::kTextDim);
-            if (advColumns_ >= 3)
-                drawText(g, gp::Rect(advCol3X_, advOrigin_.Y + 25, capW, 20),
-                         L"Plex library", *fUi, Theme::kTextDim);
-            for (const auto& cap : advCaptions_)
-                drawText(g, cap.first, cap.second.c_str(), *fUi, Theme::kTextDim);
-            g.ResetClip();
-        } else {
-            // On a plan tabs the summary band (counts, action chips, destination
-            // bars) sits above the grid, so it is painted first.
-            if (isPlanTab(tab_)) drawPlanSummary(g, *fUi, *fBold);
-            grid_.draw(g, mouse_, *fUi, *fBold);
-        }
+        // The grid. On a plan tab the summary band (counts, action chips,
+        // destination bars) sits above it, so it is painted first.
+        if (isPlanTab(tab_)) drawPlanSummary(g, *fUi, *fBold);
+        grid_.draw(g, mouse_, *fUi, *fBold);
 
         // Log + progress + cancel.
         log_.draw(g, *fMono);
@@ -605,38 +420,6 @@ void MainWindow::onPaint() {
                 g.DrawLine(&mark, mid + d - 5, y, mid + d + 5, y);
         }
         progress_.draw(g, *fBar);
-        if (tab_ == TAB_SETTINGS) {
-            // The numeric Advanced fields' labels are painted last: the log panel
-            // fills its whole rectangle, and a short window can bring a column of
-            // switches and numbers right up against it. Same clip as above, so what
-            // has been scrolled out of the band stays out.
-            g.SetClip(advBand);
-            const wchar_t* const* labels = fieldLabels();
-            for (int i = 0; i < kNumFieldCount; ++i)
-                drawText(g, gp::Rect(advNumX_[i] + 4, advNumY_[i], advEditOff_ - 8, 24),
-                         labels[numericFields()[i]], *fUi, Theme::kText);
-            g.ResetClip();
-            // A tab that does not fit says so: a strip down the right edge of the
-            // band with a thumb showing how much is above and below, dragged the
-            // same way the grid's thumb is.
-            if (settingsScrollMax_ > 0) {
-                gp::SolidBrush track(Theme::kPanel);
-                g.FillRectangle(&track, settingsBar_);
-                gp::Pen edge(Theme::kGridline);
-                g.DrawRectangle(&edge, settingsBar_);
-                // The thumb, brighter while the mouse is on it or it is being
-                // dragged - the same cue the grid's thumb and the log divider give.
-                gp::SolidBrush grip(settingsThumbHot_ || draggingSettings_
-                                        ? Theme::kAccentHover : Theme::kBorder);
-                g.FillRectangle(&grip, settingsThumb_);
-                // Three lines across the thumb, so it reads as something to grab.
-                gp::Pen mark(Theme::kTextDim, 1.0f);
-                const int midY = settingsThumb_.Y + settingsThumb_.Height / 2;
-                for (int d = -3; d <= 3; d += 3)
-                    g.DrawLine(&mark, settingsThumb_.X + 2, midY + d,
-                               settingsThumb_.X + settingsThumb_.Width - 3, midY + d);
-            }
-        }
         if (runner_ && runner_->busy()) {
             Button cancelBtn;
             cancelBtn.id = ID_CANCEL;
@@ -712,7 +495,6 @@ void MainWindow::rememberWindowSettings() {
     Config cfg = cfgMgr_.load();
     cfg.logHeight = logHeight_;
     for (int tab = 0; tab < TAB_COUNT; ++tab) {
-        if (tab == TAB_SETTINGS) continue;   // a form, not a grid
         GridView gv;
         const auto s = tabSort_.find(tab);
         if (s != tabSort_.end()) {
@@ -1364,7 +1146,8 @@ void MainWindow::drawPlanSummary(gp::Graphics& g, const gp::Font& ui, const gp::
         head << (dryRun_ ? L" Run it in dry run to see what it would do."
                          : (reviewPlan_ ? L" Run it to see what it would change."
                                         : L" Switch \"Review plan before applying\" back on"
-                                          L" to review changes first."));
+                                          L" (File > Settings > Job limits) to review"
+                                          L" changes first."));
     }
     drawText(g, gp::Rect(summaryRc_.X + pad, y, innerW, 18), head.str(), bold,
              staged ? Theme::kText : Theme::kTextDim);
@@ -1501,22 +1284,26 @@ void MainWindow::runJob(const wchar_t* script, std::function<JobOutcome(JobConte
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
-void MainWindow::testIntegration(int id) {
-    if (id == ID_TEST_LLM) {
+// One endpoint check, by name. The Connections dialog calls this from its Test
+// buttons after storing its own settings, because the worker reads the config
+// file again - a test that used the screen's text without saving would be
+// checking what was there before the edit.
+void MainWindow::runTest(const std::wstring& name) {
+    if (name == L"llm") {
         runJob(L"test_llm", [](JobContext& ctx) {
             LlmClient llm(ctx.cfg);
             const bool ok = llm.available();
             return JobOutcome{ok, ok ? L"LLM endpoint reachable"
                                      : L"LLM unavailable: " + llm.lastError()};
         });
-    } else if (id == ID_TEST_TVDB) {
+    } else if (name == L"tvdb") {
         runJob(L"test_tvdb", [this](JobContext& ctx) {
             TvdbClient tvdb(ctx.cfg, db_);
             const bool ok = tvdb.loginOk();
             return JobOutcome{ok, ok ? L"TVDB login OK"
                                      : L"TVDB login failed: " + tvdb.lastError()};
         });
-    } else if (id == ID_TEST_TMDB) {
+    } else if (name == L"tmdb") {
         runJob(L"test_tmdb", [](JobContext& ctx) {
             TmdbClient tmdb(ctx.cfg);
             std::wstring detail;
@@ -1526,641 +1313,64 @@ void MainWindow::testIntegration(int id) {
     }
 }
 
-// ------------------------------------------------------------------- settings
-
-void MainWindow::showSettingsForm(bool visible) {
-    for (HWND e : edits_)
-        if (e) ShowWindow(e, visible ? SW_SHOW : SW_HIDE);
-}
-
-void MainWindow::layoutSettingsForm() {
-    const int editX = grid_.rc.X + 230;
-    const int formW = grid_.rc.Width - 30;
-
-    // Advanced: up to three captioned columns - how series names are matched,
-    // what a job may move, and what the Plex library means. They sit to the right
-    // of the path/key edits whenever the window is wide enough, otherwise the
-    // whole area stacks below them. A column is only added when it really fits
-    // beside a still-usable form column: advOrigin_ also anchors the heading
-    // onPaint draws, so both places stay in sync.
-    const int advW = advLabelWidth();
-    const int gap = kAdvColumnGap;
-    const int minFormW = 220;             // path/key edits never get narrower
-    const int gridRight = grid_.rc.X + grid_.rc.Width - 4;
-    const bool sideBySide = advSideBySide(grid_.rc.X, grid_.rc.Width, advW);
-    const int columns = advColumnsFor(grid_.rc.X, grid_.rc.Width, advW);
-    const int advSpan = columns * advW + (columns - 1) * gap;
-    int w = std::min(std::min(560, formW), formW - 230); // never past the right edge
-    if (sideBySide)
-        w = std::max(minFormW, std::min(w, gridRight - (grid_.rc.X + 230) - 40 - advSpan));
-    const int advX = sideBySide ? editX + w + 40 : grid_.rc.X + 4;
-    // Stacked: below the last visible form row (the Advanced numbers do not
-    // occupy a row of their own). These are the unscrolled positions: how far the
-    // content overflows decides whether the tab scrolls at all, and the scroll is
-    // only applied to the drawing once that is known.
-    // The form's last row is the split-encode folders list, so the block below it
-    // starts after kFormRows rows rather than after one named field.
-    const int formBottom = grid_.rc.Y + kFormRows * formPitch_;
-    const int advYBase = sideBySide ? grid_.rc.Y : formBottom + 8;
-    advWidth_ = advW;
-    advColumns_ = columns;
-    advCol2X_ = advColumns_ >= 2 ? advX + advW + gap : advX;
-    advCol3X_ = advColumns_ >= 3 ? advCol2X_ + advW + gap : advCol2X_;
-
-    // Each column holds its own switches, one optional group caption, and then
-    // its own numeric fields. Counting that first lets the row pitch shrink when
-    // the window is short, which keeps as much of the block above the log panel as
-    // a readable pitch allows: the labels are painted on the window, and the log
-    // panel paints over anything drawn below it. The counts and the pitch come from
-    // the same helpers the window's vertical budget is computed with (onSize), so
-    // the block that is measured is the block that is drawn.
-    AdvancedRows advRows[3];
-    advancedCounts(advColumns_, advRows);
-    const int availH = log_.rc.Y - 8 - advYBase;
-    const int pitch = advPitchFor(availH, advRows, advColumns_,
-                                  advColumns_ >= 3 ? kAdvWidePitch : kAdvNarrowPitch);
-    const int contentBottom =
-        std::max(formBottom, advYBase + advHeightNeed(advRows, advColumns_, pitch));
-    settingsContentBottom_ = contentBottom;
-
-    // What still does not fit below the log is scrolled rather than cut off.
-    const int bandTop = grid_.rc.Y;
-    const int bandBottom = log_.rc.Y - kFormLogGap;
-    const int bandH = bandBottom > bandTop ? bandBottom - bandTop : 0;
-    settingsScrollMax_ = settingsScrollMax(bandH, contentBottom - bandTop);
-    settingsScroll_ = clampSettingsScroll(settingsScroll_, settingsScrollMax_);
-    const int scroll = settingsScroll_;
-    const int advY = advYBase - scroll;
-    formY0_ = bandTop - scroll;
-    const SettingsThumb thumb = settingsThumb(bandTop, bandH, bandH,
-                                              contentBottom - bandTop, scroll);
-    settingsBar_ = gp::Rect(grid_.rc.X + grid_.rc.Width - kSettingsBarWidth - 2,
-                            bandTop, kSettingsBarWidth, bandH);
-    settingsThumb_ = gp::Rect(settingsBar_.X, thumb.top, settingsBar_.Width, thumb.height);
-    if (settingsScrollMax_ == 0)
-        settingsBar_ = settingsThumb_ = gp::Rect(0, 0, 0, 0);
-
-    // Both drive lists and the split-encode folders leave room on their right for a
-    // pencil button, and the data folder and the split output folder for their
-    // "..." pickers.
-    const int drivesW = std::max(120, w - 36);
-    for (int i = 0; i < kFieldCount; ++i) {
-        // The Advanced numbers follow their column instead of this grid, and the
-        // fields with a button beside them get their own width.
-        if (!edits_[i]) continue;
-        const bool withButton = (i == kFieldSourceDrives || i == kFieldPlexDrives ||
-                                 i == kFieldSplitRoots || i == kFieldSplitOut ||
-                                 i == kFieldSplitEncoder || i == kFieldDataDir);
-        if (!withButton && isNumericField(i)) continue;
-        const int y = formY0_ + fieldRow(i) * formPitch_;
-        // A scrolled-off edit box is hidden rather than moved: it is a real window,
-        // and one sitting over the toolbars or the log would both show through and
-        // catch clicks meant for them.
-        const bool offView = settingsOffView(gp::Rect(0, y, 0, 26));
-        ShowWindow(edits_[i], offView ? SW_HIDE : SW_SHOWNA);
-        if (offView) continue;
-        MoveWindow(edits_[i], editX, y, withButton ? drivesW : w,
-                   std::min(26, formPitch_ - 2), TRUE);
-    }
-    for (auto& b : buttons_) {
-        const int field = b.id == ID_EDIT_PLEX_DRIVES ? kFieldPlexDrives
-                        : b.id == ID_EDIT_DRIVES      ? kFieldSourceDrives
-                        : b.id == ID_EDIT_SPLIT_ROOTS ? kFieldSplitRoots
-                        : b.id == ID_BROWSE_SPLIT_OUT ? kFieldSplitOut
-                        : b.id == ID_BROWSE_HANDBRAKE ? kFieldSplitEncoder
-                        : b.id == ID_BROWSE_DATA      ? kFieldDataDir : -1;
-        if (field < 0) continue;
-        b.rc = gp::Rect(editX + drivesW + 6, formY0_ + fieldRow(field) * formPitch_ - 1,
-                        30, std::min(28, formPitch_));
-    }
-
-    advOrigin_ = gp::Rect(advX, advY, 0, 0);
-    int y[3] = { advY + 52, advY + 52, advY + 52 }; // heading + column caption
-    advCaptions_.clear();
-    const int colX[3] = { advX, advCol2X_, advCol3X_ };
-    for (auto& c : checks_) {
-        if (c.id < ID_ADV_SPLIT_TITLES) continue;     // toolbar checkboxes stay put
-        const int col = advColumn(c.id, advColumns_);
-        const int x = colX[col];
-        // A group inside a column gets a caption of its own so the switches
-        // below it are readable; when the Plex switches have their own column,
-        // that column's caption already says it.
-        if (const wchar_t* sub = subCaption(c.id, advColumns_)) {
-            advCaptions_.push_back({ gp::Rect(x, y[col], advW, 16), sub });
-            y[col] += kAdvCaptionRow;
-        }
-        c.rc = gp::Rect(x, y[col],
-                        std::min(advW, grid_.rc.X + grid_.rc.Width - x - 4), pitch - 2);
-        y[col] += pitch;
-    }
-    // Each column's numeric fields follow that column's own checkboxes, label to
-    // the left: folder levels in the matching column, the two quarantine/language
-    // limits in the quarantine column, the two target heights in the Plex column
-    // (which is column 0 when the window is too narrow for a third), and the
-    // probe allowance with the switches about reading files.
-    advEditOff_ = std::max(96, std::min(182, advW - 64));
-    int numY[3] = { y[0] + 6, y[1] + 6, y[2] + 6 };
-    for (int i = 0; i < kNumFieldCount; ++i) {
-        const int col = numericColumn(i, advColumns_);
-        const int field = numericFields()[i];
-        advNumX_[i] = colX[col];
-        advNumY_[i] = numY[col];
-        numY[col] += kAdvNumberRow;
-        if (!edits_[field]) continue;
-        const bool offView = settingsOffView(gp::Rect(0, advNumY_[i], 0, 26));
-        ShowWindow(edits_[field], offView ? SW_HIDE : SW_SHOWNA);
-        if (offView) continue;
-        MoveWindow(edits_[field], advNumX_[i] + advEditOff_, advNumY_[i], 56, 26, TRUE);
+// Which page a File > Settings menu id opens.
+namespace {
+const wchar_t* pageNameForMenuId(int id) {
+    switch (id) {
+    case IDM_SETTINGS_PATHS:      return L"paths";
+    case IDM_SETTINGS_CONNECTIONS: return L"connections";
+    case IDM_SETTINGS_ENCODING:   return L"encoding";
+    case IDM_SETTINGS_NAMES:      return L"names";
+    case IDM_SETTINGS_LIMITS:     return L"limits";
+    case IDM_SETTINGS_QUARANTINE: return L"quarantine";
+    case IDM_SETTINGS_PLEX:       return L"plex";
+    case IDM_SETTINGS_PROBE:      return L"probe";
+    default:                      return L"";
     }
 }
+} // namespace
 
-// The band the Settings tab paints in: everything from the first form row down to
-// just above the log's drag handle. Anything the tab holds that falls outside it is
-// scrolled, not painted over its neighbours.
-gp::Rect MainWindow::settingsBand() const {
-    const int top = grid_.rc.Y;
-    const int bottom = log_.rc.Y - kFormLogGap;
-    return bottom > top ? gp::Rect(grid_.rc.X, top, grid_.rc.Width, bottom - top)
-                        : gp::Rect(0, 0, 0, 0);
-}
-
-// True when a row at these coordinates sits outside the visible band, so it must be
-// hidden (edit boxes) or skipped (checkbox clicks).
-bool MainWindow::settingsOffView(const gp::Rect& rc) const {
-    const gp::Rect band = settingsBand();
-    if (band.Height <= 0) return false;
-    return rc.Y + rc.Height <= band.Y || rc.Y >= band.Y + band.Height;
-}
-
-void MainWindow::setSettingsScroll(int to) {
-    const int want = clampSettingsScroll(to, settingsScrollMax_);
-    if (want == settingsScroll_) return;
-    settingsScroll_ = want;
-    layoutSettingsForm();      // the edit boxes move with the painted rows
-    InvalidateRect(hwnd_, nullptr, FALSE);
-}
-
-// static
-const int* MainWindow::numericFields() {
-    static const int fields[kNumFieldCount] = {
-        kFieldFolderLevels, kFieldQuarantineShare, kFieldSilentYear,
-        kFieldMovieHeight, kFieldTvHeight,
-        kFieldProbeTimeout, kFieldProbeLocalMB, kFieldProbeShareMB,
-        kFieldProbeMargin, kFieldProbeSpinUp,
-        kFieldSplitBlackSeconds, kFieldSplitBlackPixels, kFieldSplitWindow,
-        kFieldSplitTimeout, kFieldSplitMaxParts,
-        kFieldSplitEncodeTimeout, kFieldSplitEncodePasses,
+// The window a page needs: the same config manager, the same log, the same job
+// runner and the same list editor the rest of the program uses.
+SettingsDialog::Host MainWindow::settingsHost() {
+    SettingsDialog::Host host;
+    host.load = [this] { return cfgMgr_.load(); };
+    host.save = [this](const Config& cfg, std::wstring& err) {
+        return cfgMgr_.save(cfg, &err);
     };
-    return fields;
-}
-
-// static
-int MainWindow::numericColumn(int index, int columns) {
-    // Which column each number stacks under, as configured above: the folder
-    // levels in the matching column, the share cap and the silent year under what a
-    // job may move, the two Plex target heights in the Plex column (column 0 when
-    // there is no third), and the five numbers the probe allowance is built from
-    // with the switches about reading files. The split-file numbers join the
-    // switches that use them, in the second column.
-    static const int raw[kNumFieldCount] = {
-        0, 1, 1, -1, -1, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    host.saveSecrets = [this](const Config& cfg, std::wstring& err) {
+        return cfgMgr_.saveSecrets(cfg, &err);
     };
-    const int plexCol = columns >= 3 ? 2 : 0;
-    const int col = raw[index] < 0 ? plexCol : raw[index];
-    return col < columns ? col : columns - 1;
-}
-
-void MainWindow::advancedCounts(int columns, AdvancedRows cols[3]) const {
-    for (int c = 0; c < 3; ++c) cols[c] = AdvancedRows{};
-    for (const auto& c : checks_) {
-        if (c.id < ID_ADV_SPLIT_TITLES) continue;   // toolbar checkboxes stay put
-        const int col = advColumn(c.id, columns);
-        ++cols[col].switches;
-        if (subCaption(c.id, columns)) ++cols[col].captions;
-    }
-    for (int i = 0; i < kNumFieldCount; ++i)
-        ++cols[numericColumn(i, columns)].numbers;
-}
-
-// static
-bool MainWindow::isNumericField(int field) {
-    const int* fields = numericFields();
-    for (int i = 0; i < kNumFieldCount; ++i)
-        if (fields[i] == field) return true;
-    return false;
-}
-
-// Which Advanced column a switch belongs to: 0 = how names are matched and the
-// general organizing flags, 1 = what a job is allowed to move, 2 = the Plex
-// library. The language switches follow the rule they configure, so the caption
-// above a column stays true for everything under it. With only two columns the
-// Plex switches join the column they relate to instead of forming their own.
-// Group caption above a switch, or nullptr when the switch starts a group
-// nothing needs to explain. With three Advanced columns the Plex switches have a
-// captioned column of their own, so only the two narrower layouts need extra
-// captions to say what the switches under them mean.
-// static
-const wchar_t* MainWindow::subCaption(int id, int columns) {
-    if (id == ID_ADV_LANG) return L"Audio language rule";
-    // The five numbers under these switches belong to them, and a caption is the
-    // only thing that says so.
-    if (id == ID_ADV_SPLIT_MULTI) return L"Split-file encodes";
-    if (id == ID_ADV_PLEX_MARK && columns < 3) return L"Plex library";
-    if (id == ID_ADV_PLEX_CODEC && columns == 2) return L"Plex copy rules";
-    return nullptr;
-}
-
-// static
-int MainWindow::advColumn(int id, int columns) {
-    if (columns >= 3) {
-        if (id >= ID_ADV_PLEX_MARK) return 2;      // the Plex column
-        if (id >= ID_ADV_QUAR_UNUSABLE) return 1;  // quarantine + audio language
-        return 0;                                  // matching + general
-    }
-    if (columns == 2) {
-        // Too narrow for a column of its own: the switches about *scanning* the
-        // Plex library join the matching column, the ones about *comparing*
-        // copies join the quarantine column. That keeps both columns short
-        // enough for the numbers under them to stay above the log panel.
-        if (id >= ID_ADV_PLEX_CODEC) return 1;
-        if (id >= ID_ADV_PLEX_MARK) return 0;
-        if (id >= ID_ADV_QUAR_UNUSABLE) return 1;
-        return 0;
-    }
-    return 0;
-}
-
-// Width every Advanced checkbox row needs: the box plus the widest label,
-// measured with the same 12 px Segoe UI the widgets draw with. A fixed
-// 8 px-per-character estimate used to clip the longest labels.
-int MainWindow::advLabelWidth() {
-    static int cached = 0;
-    if (cached) return cached;
-    gp::Graphics g(hwnd_);
-    const gp::Font* f = makeFont(g, 12.0f, false);
-    for (const auto& c : checks_) {
-        if (c.id < ID_ADV_SPLIT_TITLES) continue;
-        gp::RectF box;
-        g.MeasureString(c.label.c_str(), static_cast<INT>(c.label.size()), f,
-                        gp::PointF(0.f, 0.f), &box);
-        cached = std::max(cached, static_cast<int>(std::ceil(box.Width)) + 36);
-    }
-    if (!cached) cached = 280; // no Advanced rows to measure: keep the old width
-    return cached;
-}
-
-void MainWindow::loadSettingsForm() {
-    const Config cfg = cfgMgr_.load();
-    auto set = [&](int i, const std::wstring& v) {
-        if (edits_[i]) SetWindowTextW(edits_[i], v.c_str());
+    host.log = [this](int level, const std::wstring& text) {
+        addLocalLog(level, text);
     };
-    auto joinList = [](const std::vector<std::wstring>& v) {
-        std::wstring s;
-        for (size_t i = 0; i < v.size(); ++i) {
-            if (i) s += L";";
-            s += v[i];
-        }
-        return s;
+    host.runAction = [this](const std::wstring& name) { runTest(name); };
+    host.editList = [this](const std::vector<std::wstring>& current,
+                           const std::wstring& title) {
+        std::vector<std::wstring> list = current;
+        if (!DrivesDialog::edit(hwnd_, instance_, list, title.c_str())) return current;
+        return list;
     };
-    set(kFieldSourceDrives, joinList(cfg.sourceDrives));
-    set(kFieldPlexDrives, joinList(cfg.plexDrives));
-    set(1, cfg.tvDestinationRoot);
-    set(2, cfg.movieDestinationRoot);
-    set(3, cfg.quarantineDir);
-    set(4, cfg.llmBaseUrl);
-    set(5, cfg.llmModel);
-    set(6, cfg.llmApiKey);
-    set(7, cfg.tvdbApiKey);
-    set(8, cfg.tvdbPin);
-    set(9, cfg.tmdbApiKey);
-    set(10, std::to_wstring(cfg.maxPathLength));
-    set(11, std::to_wstring(cfg.maxNameLength));
-    set(kFieldFolderLevels, std::to_wstring(cfg.matchFolderLevels));
-    set(kFieldQuarantineShare, std::to_wstring(cfg.quarantineMaxSharePercent));
-    set(kFieldSilentYear, std::to_wstring(cfg.languageSilentYearBefore));
-    set(kFieldMovieHeight, std::to_wstring(cfg.plexMovieHeight));
-    set(kFieldTvHeight, std::to_wstring(cfg.plexTvHeight));
-    set(kFieldProbeTimeout, std::to_wstring(cfg.probeTimeoutSeconds));
-    set(kFieldProbeLocalMB, std::to_wstring(cfg.probeLocalMBPerSecond));
-    set(kFieldProbeShareMB, std::to_wstring(cfg.probeShareMBPerSecond));
-    set(kFieldProbeMargin, std::to_wstring(cfg.probeMarginPercent));
-    set(kFieldProbeSpinUp, std::to_wstring(cfg.probeSpinUpSeconds));
-    set(kFieldSplitBlackPixels, std::to_wstring(cfg.splitBlackPixelPercent));
-    set(kFieldSplitWindow, std::to_wstring(cfg.splitScanWindowSeconds));
-    set(kFieldSplitTimeout, std::to_wstring(cfg.splitScanTimeoutSeconds));
-    set(kFieldSplitMaxParts, std::to_wstring(cfg.splitMaxParts));
-    set(kFieldSplitEncodeTimeout, std::to_wstring(cfg.splitEncodeTimeoutSeconds));
-    set(kFieldSplitEncodePasses, std::to_wstring(cfg.splitEncodePasses));
-    // The shortest black run that counts as a cut seam is a fraction of a second,
-    // and the field should read "0.6" rather than "0.600000".
-    {
-        std::wstring secs = std::to_wstring(cfg.splitBlackSeconds);
-        while (secs.size() > 1 && secs.back() == L'0') secs.pop_back();
-        if (secs.size() > 1 && secs.back() == L'.') secs.pop_back();
-        set(kFieldSplitBlackSeconds, secs);
-    }
-    set(kFieldSplitRoots, joinList(cfg.splitRoots));
-    set(kFieldSplitOut, cfg.splitOutputRoot);
-    set(kFieldSplitEncoder, cfg.splitHandBrakePath);
-    set(kFieldSplitPreset, cfg.splitPreset);
-    set(kFieldDataDir, cfg.dataDir);
-    std::wstring noDialogue;
-    for (size_t i = 0; i < cfg.languageNoDialogueTitles.size(); ++i) {
-        if (i) noDialogue += L";";
-        noDialogue += cfg.languageNoDialogueTitles[i];
-    }
-    set(kFieldNoDialogueTitles, noDialogue);
-    dryRun_ = cfg.dryRun;
-    llmFallback_ = cfg.useLlmFallback;
-    splitTitles_ = cfg.matchSplitTitles;
-    folderSeries_ = cfg.matchFolderSeries;
-    rawTitleFirst_ = cfg.matchRawTitleFirst;
-    dupesSeries_ = cfg.dupesUseSeriesName;
-    folderSeasons_ = cfg.parseFolderSeasons;
-    movieFolders_ = cfg.parseMovieFolders;
-    looseDirs_ = cfg.looseSeasonDirs;
-    tvRetry_ = cfg.tvRetryUnmatched;
-    removeEmptyDirs_ = cfg.removeEmptySourceDirs;
-    partialSeasons_ = cfg.organizePartialSeasons;
-    normalizePaths_ = cfg.normalizePaths;
-    reviewPlan_ = cfg.reviewPlannedChanges;
-    pruneRows_ = cfg.pruneMissingSourceRows;
-    quarUnusable_ = cfg.quarantineUnusable;
-    quarUnrecognized_ = cfg.quarantineUnrecognized;
-    quarNames_ = cfg.quarantineUnparseable;
-    quarLowConf_ = cfg.quarantineLowConfidence;
-    quarVerify_ = cfg.verifyProbeBeforeQuarantine;
-    langRule_ = cfg.quarantineWrongAudioLanguage;
-    langSubs_ = cfg.languageAcceptPreferredSubs;
-    langUnknownAudio_ = cfg.languageFlagUnknownAudio;
-    langUnknownSubs_ = cfg.languageUnknownSubsAreMissing;
-    langAliases_ = cfg.languageMatchAliasTags;
-    langNoDialogue_ = cfg.languageExemptNoDialogue;
-    splitMulti_ = cfg.splitRecognizeMulti;
-    splitCuts_ = cfg.splitDetectCuts;
-    splitTvdb_ = cfg.splitUseTvdbRuntimes;
-    splitEst_ = cfg.splitAllowEstimatedCuts;
-    splitEncFlag_ = cfg.splitEncodeFlagged;
-    plexMark_ = cfg.plexMarkCurated;
-    plexHash_ = cfg.plexHashFiles;
-    plexDetail_ = cfg.plexBackfillProbe;
-    plexProbe_ = cfg.plexCompareProbe;
-    plexProcess_ = cfg.plexAllowJobs;
-    plexCodec_ = cfg.plexRuleCodec;
-    plexSize_ = cfg.plexRuleHeight;
-    plexAudio_ = cfg.plexRuleAudio;
-    plexSubs_ = cfg.plexRuleSubs;
-    plexAnime_ = cfg.plexRuleAnime;
+    return host;
 }
 
-static std::vector<std::wstring> splitSemi(const std::wstring& s) {
-    std::vector<std::wstring> out;
-    std::wstring cur;
-    for (wchar_t ch : s) {
-        if (ch == L';') {
-            if (!cur.empty()) out.push_back(cur);
-            cur.clear();
-        } else cur += ch;
-    }
-    if (!cur.empty()) out.push_back(cur);
-    for (auto& v : out) {
-        while (!v.empty() && v.front() == L' ') v.erase(v.begin());
-        while (!v.empty() && v.back() == L' ') v.pop_back();
-    }
-    return out;
-}
-
-void MainWindow::saveSettingsForm() {
-    auto get = [&](int i) {
-        wchar_t buf[8192] = L"";
-        if (edits_[i]) GetWindowTextW(edits_[i], buf, 8192);
-        return std::wstring(buf);
-    };
-    std::wstring err;
-    Config cfg = cfgMgr_.load(); // merge with current file/env state
-    cfg.sourceDrives = splitSemi(get(kFieldSourceDrives));
-    cfg.plexDrives = splitSemi(get(kFieldPlexDrives));
-    cfg.splitRoots = splitSemi(get(kFieldSplitRoots));
-    cfg.splitOutputRoot = get(kFieldSplitOut);
-    cfg.splitHandBrakePath = get(kFieldSplitEncoder);
-    cfg.splitPreset = get(kFieldSplitPreset);
-    cfg.tvDestinationRoot = get(1);
-    cfg.movieDestinationRoot = get(2);
-    cfg.quarantineDir = get(3);
-    cfg.llmBaseUrl = get(4);
-    cfg.llmModel = get(5);
-    cfg.llmApiKey = get(6);
-    cfg.tvdbApiKey = get(7);
-    cfg.tvdbPin = get(8);
-    cfg.tmdbApiKey = get(9);
-    try {
-        cfg.maxPathLength = std::max(0, std::stoi(get(10)));
-        cfg.maxNameLength = std::max(0, std::stoi(get(11)));
-        cfg.matchFolderLevels = std::max(0, std::min(5, std::stoi(get(kFieldFolderLevels))));
-        cfg.quarantineMaxSharePercent =
-            std::max(0, std::min(100, std::stoi(get(kFieldQuarantineShare))));
-        cfg.languageSilentYearBefore =
-            std::max(0, std::min(9999, std::stoi(get(kFieldSilentYear))));
-        // The probe allowance: the same ranges Config.cpp clamps to, so what the
-        // form accepts is what the loader keeps.
-        cfg.probeTimeoutSeconds =
-            std::max(5, std::min(86400, std::stoi(get(kFieldProbeTimeout))));
-        cfg.probeLocalMBPerSecond =
-            std::max(1, std::min(10000, std::stoi(get(kFieldProbeLocalMB))));
-        cfg.probeShareMBPerSecond =
-            std::max(1, std::min(10000, std::stoi(get(kFieldProbeShareMB))));
-        cfg.probeMarginPercent =
-            std::max(0, std::min(1000, std::stoi(get(kFieldProbeMargin))));
-        cfg.probeSpinUpSeconds =
-            std::max(0, std::min(3600, std::stoi(get(kFieldProbeSpinUp))));
-        // The split-file cut search, in the same ranges Config.cpp clamps to.
-        // The shortest seam is a fraction of a second, so that one field is read
-        // as a decimal and the rest as whole numbers.
-        cfg.splitBlackSeconds = std::max(0.05, std::min(5.0, std::stod(get(kFieldSplitBlackSeconds))));
-        cfg.splitBlackPixelPercent =
-            std::max(1, std::min(100, std::stoi(get(kFieldSplitBlackPixels))));
-        cfg.splitScanWindowSeconds =
-            std::max(30, std::min(1800, std::stoi(get(kFieldSplitWindow))));
-        cfg.splitScanTimeoutSeconds =
-            std::max(60, std::min(14400, std::stoi(get(kFieldSplitTimeout))));
-        cfg.splitMaxParts = std::max(2, std::min(8, std::stoi(get(kFieldSplitMaxParts))));
-        // The encode pass: one chunk's allowance, and how many times the batch
-        // goes back over what failed. Same ranges Config.cpp clamps to.
-        cfg.splitEncodeTimeoutSeconds =
-            std::max(60, std::min(86400, std::stoi(get(kFieldSplitEncodeTimeout))));
-        cfg.splitEncodePasses =
-            std::max(1, std::min(10, std::stoi(get(kFieldSplitEncodePasses))));
-    } catch (...) {
-        addLocalLog(3, L"Max path/name, folder levels, quarantine share, silent year, "
-                       L"the probe allowance (minimum, MB/s, margin, spin-up), the "
-                       L"split-file numbers (black seam, black pixels, window, scan "
-                       L"limit, parts) and the encode numbers (allowance, retries) "
-                       L"must be numbers.");
+void MainWindow::openSettingsPage(int menuId) {
+    const std::wstring name = pageNameForMenuId(menuId);
+    const std::vector<SettingItem> items = settingsPage(name);
+    if (items.empty()) {
+        addLocalLog(3, L"No such settings page: " + name);
         return;
     }
-    cfg.dryRun = dryRun_;
-    cfg.useLlmFallback = llmFallback_;
-    cfg.matchSplitTitles = splitTitles_;
-    cfg.matchFolderSeries = folderSeries_;
-    cfg.matchRawTitleFirst = rawTitleFirst_;
-    cfg.dupesUseSeriesName = dupesSeries_;
-    cfg.parseFolderSeasons = folderSeasons_;
-    cfg.parseMovieFolders = movieFolders_;
-    cfg.looseSeasonDirs = looseDirs_;
-    cfg.tvRetryUnmatched = tvRetry_;
-    cfg.removeEmptySourceDirs = removeEmptyDirs_;
-    cfg.organizePartialSeasons = partialSeasons_;
-    cfg.normalizePaths = normalizePaths_;
-    cfg.reviewPlannedChanges = reviewPlan_;
-    cfg.pruneMissingSourceRows = pruneRows_;
-    cfg.quarantineUnusable = quarUnusable_;
-    cfg.quarantineUnrecognized = quarUnrecognized_;
-    cfg.quarantineUnparseable = quarNames_;
-    cfg.quarantineLowConfidence = quarLowConf_;
-    cfg.verifyProbeBeforeQuarantine = quarVerify_;
-    cfg.quarantineWrongAudioLanguage = langRule_;
-    cfg.languageAcceptPreferredSubs = langSubs_;
-    cfg.languageFlagUnknownAudio = langUnknownAudio_;
-    cfg.languageUnknownSubsAreMissing = langUnknownSubs_;
-    cfg.languageMatchAliasTags = langAliases_;
-    cfg.languageExemptNoDialogue = langNoDialogue_;
-    cfg.splitRecognizeMulti = splitMulti_;
-    cfg.splitDetectCuts = splitCuts_;
-    cfg.splitUseTvdbRuntimes = splitTvdb_;
-    cfg.splitAllowEstimatedCuts = splitEst_;
-    cfg.splitEncodeFlagged = splitEncFlag_;
-    cfg.plexMarkCurated = plexMark_;
-    cfg.plexHashFiles = plexHash_;
-    cfg.plexBackfillProbe = plexDetail_;
-    cfg.plexCompareProbe = plexProbe_;
-    cfg.plexAllowJobs = plexProcess_;
-    cfg.plexRuleCodec = plexCodec_;
-    cfg.plexRuleHeight = plexSize_;
-    cfg.plexRuleAudio = plexAudio_;
-    cfg.plexRuleSubs = plexSubs_;
-    cfg.plexRuleAnime = plexAnime_;
-    cfg.plexMovieHeight = std::max(0, std::min(4321, std::stoi(get(kFieldMovieHeight))));
-    cfg.plexTvHeight = std::max(0, std::min(4321, std::stoi(get(kFieldTvHeight))));
-    cfg.languageNoDialogueTitles = splitSemi(get(kFieldNoDialogueTitles));
-
-    // The data folder. The field shows the resolved path, so a value equal to the
-    // default (<home>\data) is stored as empty: the folder then follows the home
-    // instead of being pinned to one absolute path.
-    {
-        std::wstring typed = get(kFieldDataDir);
-        while (!typed.empty() && (typed.back() == L'\\' || typed.back() == L'/'))
-            typed.pop_back();
-        const std::wstring def = cfgMgr_.rootDir() + L"\\data";
-        const bool isDefault = typed.empty() || iequals(typed, def);
-        cfg.dataDirSetting = isDefault ? L"" : typed;
-        const std::wstring resolved = isDefault ? def : typed;
-        if (!iequals(resolved, dataDir_)) {
-            addLocalLog(2, L"Data folder set to " + resolved
-                              + L". Reports, the review queue and the decisions file are"
-                              + L" written there from now on, but the inventory database and"
-                              + L" the job logs stay in " + dataDir_ + L" until the program is"
-                              + L" restarted - and nothing is copied for you: move"
-                              + L" media_inventory.db into the new folder first, or the"
-                              + L" inventory starts empty.");
-        }
-    }
-
-    bool ok = cfgMgr_.save(cfg, &err);
-    if (ok) ok = cfgMgr_.saveSecrets(cfg, &err);
-    addLocalLog(ok ? 1 : 3, ok ? L"Settings saved." : L"Could not save settings: " + err);
-    loadSettingsForm();
+    const std::wstring caption = L"Settings - " + settingsPageTitle(name);
+    SettingsDialog::show(hwnd_, instance_, caption, settingsPageTitle(name), items,
+                         settingsHost(), pageWritesSecrets(name));
+    // A page may have moved the log's subject (a new data folder is named in its
+    // own note), and the status line shows the data folder in use, so redraw once
+    // the dialog is gone.
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
-// A "..." beside a folder field: the shell folder picker. Like the drive list
-// editor it only changes the field; "Save Settings" is what stores it, and for the
-// data folder the database itself is only opened again at the next start.
-static int CALLBACK FolderBrowseCallback(HWND hwnd, UINT msg, LPARAM, LPARAM data) {
-    if (msg == BFFM_INITIALIZED && data)
-        SendMessageW(hwnd, BFFM_SETSELECTIONW, TRUE, data);
-    return 0;
-}
 
-void MainWindow::browseFolder(int field, const wchar_t* title) {
-    if (!edits_[field]) return;
-    wchar_t cur[8192] = L"";
-    GetWindowTextW(edits_[field], cur, 8192);
-
-    const HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-    const bool ownCom = SUCCEEDED(hr);
-    BROWSEINFOW bi{};
-    bi.hwndOwner = hwnd_;
-    bi.lpszTitle = title;
-    bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE | BIF_EDITBOX;
-    bi.lpfn = FolderBrowseCallback;
-    bi.lParam = reinterpret_cast<LPARAM>(cur);
-    std::wstring picked;
-    if (const PIDLIST_ABSOLUTE pidl = SHBrowseForFolderW(&bi)) {
-        wchar_t path[4096] = L"";
-        if (SHGetPathFromIDListW(pidl, path)) picked = path;
-        CoTaskMemFree(pidl);
-    }
-    if (ownCom) CoUninitialize();
-
-    if (picked.empty()) return;
-    SetWindowTextW(edits_[field], picked.c_str());
-    const wchar_t* what = field == kFieldDataDir ? L"Data folder"
-                        : field == kFieldSplitOut ? L"Split encode output folder"
-                                                  : L"Folder";
-    addLocalLog(2, std::wstring(what) + L" set to " + picked
-                      + L" - press \"Save Settings\" to store it."
-                      + (field == kFieldDataDir
-                             ? L" The database and job logs move at the next start."
-                             : L""));
-}
-
-// A "..." beside the encoder field: a file picker, not a folder picker, because
-// what is being named is one program. HandBrake's installer puts HandBrakeCLI.exe
-// in its own folder, which is nowhere the picker would guess from.
-void MainWindow::browseTool(int field, const wchar_t* title) {
-    if (!edits_[field]) return;
-    wchar_t cur[8192] = L"";
-    GetWindowTextW(edits_[field], cur, 8192);
-
-    wchar_t file[8192] = L"";
-    if (cur[0]) wcscpy_s(file, cur);
-    OPENFILENAMEW ofn{};
-    ofn.lStructSize = sizeof(ofn);
-    ofn.hwndOwner = hwnd_;
-    ofn.lpstrFilter = L"Encoders (*.exe)\0*.exe\0All files (*.*)\0*.*\0";
-    ofn.lpstrFile = file;
-    ofn.nMaxFile = 8192;
-    ofn.lpstrTitle = title;
-    ofn.lpstrDefExt = L"exe";
-    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY |
-                OFN_NOCHANGEDIR;
-    if (!GetOpenFileNameW(&ofn)) return;   // cancelled, or the shell said so
-
-    SetWindowTextW(edits_[field], file);
-    addLocalLog(2, std::wstring(L"Encoder set to ") + file
-                      + L" - press \"Save Settings\" to store it.");
-}
-
-
-// Pencil button beside a drive-list field: modal list editor. It only edits the
-// text field - nothing is written to config.json until "Save Settings".
-void MainWindow::openDrivesDialog(int fieldIndex) {
-    wchar_t buf[8192] = L"";
-    if (edits_[fieldIndex]) GetWindowTextW(edits_[fieldIndex], buf, 8192);
-    std::vector<std::wstring> drives = splitSemi(buf);
-    if (DrivesDialog::edit(hwnd_, instance_, drives)) {
-        std::wstring joined;
-        for (size_t i = 0; i < drives.size(); ++i) {
-            if (i) joined += L";";
-            joined += drives[i];
-        }
-        if (edits_[fieldIndex]) SetWindowTextW(edits_[fieldIndex], joined.c_str());
-        const std::wstring which = fieldIndex == kFieldPlexDrives    ? L"Plex drives"
-                                 : fieldIndex == kFieldSplitRoots    ? L"Split-encode folders"
-                                                                     : L"Source drives";
-        addLocalLog(2, which + L" list edited - press \"Save Settings\" to store it.");
-    }
-}
 
 // ------------------------------------------------------------- the split tab
 //
@@ -2230,15 +1440,6 @@ void MainWindow::onLButtonDown(POINT p) {
                     tab_ = t;
                     // Each tab keeps its own sort and column widths; refreshGrid
                     // resolves them for the tab that is now showing.
-                    if (tab_ == TAB_SETTINGS) {
-                        settingsScroll_ = 0;   // every visit starts at the top
-                        loadSettingsForm();
-                    }
-                    showSettingsForm(tab_ == TAB_SETTINGS);
-                    // Re-runs the Settings layout so the scroll limits, the edit
-                    // boxes that are scrolled out of sight and the thumb all match
-                    // the window that is now showing the tab.
-                    if (tab_ == TAB_SETTINGS) layoutSettingsForm();
                     buildToolbar();
                     if (isPlanTab(tab_)) buildPlanTable(tab_);
                     if (tab_ == TAB_SPLIT) { loadSplitTables(); showSplitView(); }
@@ -2249,24 +1450,6 @@ void MainWindow::onLButtonDown(POINT p) {
                 return;
             }
             tx += w + 4;
-        }
-        return;
-    }
-
-    // Settings tab scrollbar: the thumb is dragged, a click on the track above or
-    // below it pages by most a screenful. Same feel as the grid's thumb.
-    if (tab_ == TAB_SETTINGS && settingsScrollMax_ > 0 &&
-        settingsBar_.Width > 0 && settingsBar_.Y <= p.y &&
-        p.y < settingsBar_.Y + settingsBar_.Height &&
-        p.x >= settingsBar_.X && p.x < settingsBar_.X + settingsBar_.Width) {
-        if (settingsThumb_.Width > 0 && settingsThumb_.Y <= p.y &&
-            p.y < settingsThumb_.Y + settingsThumb_.Height) {
-            draggingSettings_ = true;
-            dragSettingsOff_ = p.y - settingsThumb_.Y;
-        } else {
-            const int step = std::max(1, (settingsBar_.Height - settingsThumb_.Height) / 2);
-            setSettingsScroll(settingsScroll_ +
-                              (p.y < settingsThumb_.Y ? -step : step));
         }
         return;
     }
@@ -2288,12 +1471,6 @@ void MainWindow::onLButtonDown(POINT p) {
         }
     }
     for (const auto& c : checks_) {
-        // A switch of the Settings block that has been scrolled out of the band is
-        // not under the cursor either: its rectangle sits over the toolbars or the
-        // log now, and a click there belongs to them.
-        if (tab_ == TAB_SETTINGS && c.id >= ID_ADV_SPLIT_TITLES &&
-            settingsOffView(c.rc))
-            continue;
         if (c.contains(p)) {
             if (c.state) *c.state = !*c.state;
             if (c.id == ID_DRYRUN) {
@@ -2328,21 +1505,19 @@ void MainWindow::onLButtonDown(POINT p) {
     }
 
     // The divider between the grid and the log: dragging it changes the height of
-    // the log pane, which is kept in config.json. Checked before the Settings tab
-    // guard, because the log is there on every tab, and before the grid checks,
+    // the log pane, which is kept in config.json. Checked before the grid checks,
     // because the divider belongs to neither.
     if (overLogGrip(p)) {
         draggingLog_ = true;
         dragLogStartY_ = p.y;
-        // The height the divider is *drawn* at, which on the Settings tab is less
-        // than the height the user set - that tab shows only what the form leaves.
+        // The height the divider is drawn at, which is what the drag works from -
+        // a window too short for the height in the config file clamps it (see
+        // layoutWidgets), and the drag should not snap to the unseen number.
         dragLogStartHeight_ = log_.rc.Height;
         setDragCapture(true);
         InvalidateRect(hwnd_, nullptr, FALSE);
         return;
     }
-
-    if (tab_ == TAB_SETTINGS) return;
 
     // Grid header: the right border of a column resizes it, anywhere else along
     // the header sorts by that column (a second click on the same one reverses
@@ -2426,12 +1601,11 @@ void MainWindow::onLButtonUp(POINT) {
     const bool endedColumnDrag = grid_.draggingCol;
     const bool endedLogDrag = draggingLog_;
     const bool endedAnyDrag = endedColumnDrag || endedLogDrag || grid_.draggingThumb ||
-                              grid_.draggingHThumb || draggingSettings_;
+                              grid_.draggingHThumb;
     grid_.draggingThumb = false;
     grid_.draggingHThumb = false;
     grid_.draggingCol = false;
     grid_.dragCol = -1;
-    draggingSettings_ = false;
     draggingLog_ = false;
     // Releasing the capture sends WM_CAPTURECHANGED, which ends a running drag: the
     // flags are already down by then, so that path cannot re-enter this one.
@@ -2474,40 +1648,10 @@ void MainWindow::onLButtonDblClk(POINT p) {
 }
 
 void MainWindow::onMouseMove(POINT p) {
-    // Settings tab scrollbar drag.
-    if (draggingSettings_) {
-        const int track = std::max(1, settingsBar_.Height);
-        const int thumbH = std::max(1, settingsThumb_.Height);
-        const int maxTop = std::max(0, track - thumbH);
-        const int top = std::clamp(static_cast<int>(p.y) - dragSettingsOff_ - settingsBar_.Y,
-                                   0, maxTop);
-        setSettingsScroll(maxTop == 0
-                              ? 0
-                              : static_cast<int>((static_cast<long long>(top) *
-                                                  settingsScrollMax_) / maxTop + 0.5));
-        mouse_ = p;
-        return;
-    }
-    const bool hot = tab_ == TAB_SETTINGS && settingsThumb_.Width > 0 &&
-                     p.x >= settingsThumb_.X && p.x < settingsThumb_.X + settingsThumb_.Width &&
-                     p.y >= settingsThumb_.Y && p.y < settingsThumb_.Y + settingsThumb_.Height;
-    if (hot != settingsThumbHot_) {
-        settingsThumbHot_ = hot;
-        InvalidateRect(hwnd_, nullptr, FALSE);
-    }
     // Log pane height drag.
     if (draggingLog_) {
         const int want = dragLogStartHeight_ - (p.y - dragLogStartY_);
-        // On the Settings tab the divider sits where the settings form leaves room,
-        // so that is the ceiling the drag answers to: a handle that looked stuck
-        // while it quietly set a height only the other tabs can show would be worse
-        // than a limit. A height already set on another tab is kept - the drag can
-        // hold it or give room back to the form, it cannot push it past what this
-        // tab shows.
-        int cap = logHeightMax_;
-        if (settingsLogCap_ > 0)
-            cap = std::min(logHeightMax_, std::max(settingsLogCap_, dragLogStartHeight_));
-        logHeight_ = std::clamp(want, Theme::kMinLogHeight, cap);
+        logHeight_ = std::clamp(want, Theme::kMinLogHeight, logHeightMax_);
         mouse_ = p;
         InvalidateRect(hwnd_, nullptr, FALSE);
         return;
@@ -2592,18 +1736,11 @@ void MainWindow::onWheel(POINT p, int notches, bool shift) {
     // Shift + wheel over the grid scrolls it sideways, which is how a keyboard-free
     // mouse reaches the columns that run past the window; a wheel with a tilt sends
     // the same movement through WM_MOUSEHWHEEL.
-    if (shift && tab_ != TAB_SETTINGS && overGrid(p)) {
+    if (shift && overGrid(p)) {
         onWheelX(p, notches);
         return;
     }
-    // The Settings tab has no grid to scroll: there the form and the Advanced block
-    // are the content, and they scroll when they do not fit above the log.
-    if (tab_ == TAB_SETTINGS && settingsScrollMax_ > 0 &&
-        p.y >= grid_.rc.Y && p.y < log_.rc.Y) {
-        setSettingsScroll(settingsScroll_ - notches * kSettingsWheelStep);
-        return;
-    }
-    if (tab_ != TAB_SETTINGS && p.x >= grid_.rc.X && p.x <= grid_.rc.X + grid_.rc.Width &&
+    if (p.x >= grid_.rc.X && p.x <= grid_.rc.X + grid_.rc.Width &&
         p.y >= grid_.rc.Y && p.y <= grid_.rc.Y + grid_.rc.Height) {
         grid_.scrollDelta(-notches * 3);
         InvalidateRect(hwnd_, nullptr, FALSE);
@@ -2616,12 +1753,36 @@ void MainWindow::onWheel(POINT p, int notches, bool shift) {
 }
 
 void MainWindow::onWheelX(POINT, int notches) {
-    if (tab_ == TAB_SETTINGS || !grid_.needsXScroll()) return;
+    if (!grid_.needsXScroll()) return;
     grid_.scrollXDelta(-notches * kGridWheelStep);
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
 void MainWindow::onCommand(WPARAM wParam) {
+    // The menu bar's commands arrive through the same message as the drawn
+    // toolbar buttons do. Their ids (gui/AppMenu.h) start well above the button
+    // ids, so they are handled here, once, before the toolbar switch.
+    switch (static_cast<int>(wParam)) {
+    case IDM_SETTINGS_PATHS:
+    case IDM_SETTINGS_CONNECTIONS:
+    case IDM_SETTINGS_ENCODING:
+    case IDM_SETTINGS_NAMES:
+    case IDM_SETTINGS_LIMITS:
+    case IDM_SETTINGS_QUARANTINE:
+    case IDM_SETTINGS_PLEX:
+    case IDM_SETTINGS_PROBE:
+        openSettingsPage(static_cast<int>(wParam));
+        return;
+    case IDM_EXIT:
+        // The same path as the close box, so the window's own teardown runs.
+        DestroyWindow(hwnd_);
+        return;
+    case IDM_ABOUT:
+        AboutDialog::show(hwnd_, instance_);
+        return;
+    default:
+        break;
+    }
     switch (static_cast<int>(wParam)) {
     case ID_REFRESH:
         reloadPlanRows();
@@ -2645,8 +1806,8 @@ void MainWindow::onCommand(WPARAM wParam) {
         break;
     case ID_OPEN_DATA: {
         // The folder the running program actually writes to - the same one the
-        // status line names - not whatever a later Settings edit configured for
-        // the next start.
+        // status line names - not whatever a settings dialog configured for the
+        // next start.
         const Config cfg = cfgMgr_.load();
         const std::wstring dir = dataDir_.empty() ? cfg.dataDir : dataDir_;
         ShellExecuteW(hwnd_, L"open", dir.c_str(), nullptr, nullptr, SW_SHOW);
@@ -2714,33 +1875,6 @@ void MainWindow::onCommand(WPARAM wParam) {
         runJob(kSplitEncodeScript, [](JobContext& ctx) {
             return jobSplitEncode(ctx);
         });
-        break;
-    case ID_SAVE_SETTINGS:
-        saveSettingsForm();
-        break;
-    case ID_EDIT_DRIVES:
-        openDrivesDialog(kFieldSourceDrives);
-        break;
-    case ID_EDIT_PLEX_DRIVES:
-        openDrivesDialog(kFieldPlexDrives);
-        break;
-    case ID_EDIT_SPLIT_ROOTS:
-        openDrivesDialog(kFieldSplitRoots);
-        break;
-    case ID_BROWSE_DATA:
-        browseFolder(kFieldDataDir, L"Pick the folder for the database, logs and reports:");
-        break;
-    case ID_BROWSE_SPLIT_OUT:
-        browseFolder(kFieldSplitOut,
-                     L"Pick the folder for the episode files made from split encodes:");
-        break;
-    case ID_BROWSE_HANDBRAKE:
-        browseTool(kFieldSplitEncoder, L"Pick the encoder to use (HandBrakeCLI.exe):");
-        break;
-    case ID_TEST_LLM:
-    case ID_TEST_TVDB:
-    case ID_TEST_TMDB:
-        testIntegration(static_cast<int>(wParam));
         break;
     default:
         break;
@@ -2819,15 +1953,25 @@ LRESULT MainWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
     case WM_DESTROY:
         onDestroy();
         return 0;
+    case WM_COMMAND:
+        // The menu bar's commands (gui/AppMenu.h) and any child control's
+        // notification arrive here. The toolbar buttons are drawn, not real
+        // controls, so they reach onCommand through the click handler instead;
+        // the ids do not overlap, and the same function handles both.
+        onCommand(wParam);
+        return 0;
     case WM_GETMINMAXINFO: {
-        // Small enough to stay comfortable on a laptop. The Settings tab does not
-        // fit at this size - fourteen settings plus thirty-odd Advanced switches
-        // need more height than that - so the log pane gives way and the tab
-        // scrolls; what the minimum guarantees is a usable grid and a Settings tab
-        // where every row can be scrolled into view.
+        // The floor the layout is designed for. Width: the eleven tabs need 946 px
+        // of client (each is 24 plus 8 per character, 4 apart, starting at 6) and a
+        // window's frame costs 16, so 980 keeps the whole strip on one line. Height:
+        // the tab strip, two rows of toolbar buttons, the status line, a plan tab's
+        // summary band, the grid and the log at their minimum, and the progress bar
+        // come to a little over 400 px of client; 600 leaves room for a dozen grid
+        // rows on top of that. What the window cannot fit, layoutWidgets gives back
+        // to the grid by clamping the log pane's height.
         MINMAXINFO* mmi = reinterpret_cast<MINMAXINFO*>(lParam);
-        mmi->ptMinTrackSize.x = 1000;
-        mmi->ptMinTrackSize.y = 740;
+        mmi->ptMinTrackSize.x = 980;
+        mmi->ptMinTrackSize.y = 600;
         return 0;
     }
     case WM_ERASEBKGND:
@@ -2852,7 +1996,7 @@ LRESULT MainWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         // WM_LBUTTONUP is coming. End any drag that was running: leaving one live
         // would mean a column still growing with no button held down.
         if (grid_.draggingCol || grid_.draggingThumb || grid_.draggingHThumb ||
-            draggingLog_ || draggingSettings_)
+            draggingLog_)
             onLButtonUp(mouse_);   // the point is not used; the drag is what ends
         return 0;
     case WM_MOUSEMOVE:
@@ -2869,17 +2013,17 @@ LRESULT MainWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             SetCursor(LoadCursorW(nullptr, IDC_SIZENS));
             return TRUE;
         }
-        if (tab_ != TAB_SETTINGS && grid_.xThumbContains(pt)) {
+        if (grid_.xThumbContains(pt)) {
             SetCursor(LoadCursorW(nullptr, IDC_SIZEWE));
             return TRUE;
         }
         // The rows' thumb drags up and down, so it asks for the vertical arrow -
         // the hint that the track is a scrollbar and not another column.
-        if (tab_ != TAB_SETTINGS && grid_.thumbContains(pt)) {
+        if (grid_.thumbContains(pt)) {
             SetCursor(LoadCursorW(nullptr, IDC_SIZENS));
             return TRUE;
         }
-        if (tab_ != TAB_SETTINGS && grid_.edgeColAt(pt) >= 0) {
+        if (grid_.edgeColAt(pt) >= 0) {
             SetCursor(LoadCursorW(nullptr, IDC_SIZEWE));
             return TRUE;
         }
@@ -2912,13 +2056,6 @@ LRESULT MainWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         ScreenToClient(hwnd_, &pt);
         onWheelX(pt, GET_WHEEL_DELTA_WPARAM(wParam) / WHEEL_DELTA);
         return 0;
-    }
-    case WM_CTLCOLOREDIT:
-    case WM_CTLCOLORSTATIC: {
-        HDC dc = reinterpret_cast<HDC>(wParam);
-        SetTextColor(dc, RGB(0xDC, 0xDC, 0xDC));
-        SetBkColor(dc, RGB(0x25, 0x25, 0x26));
-        return reinterpret_cast<LRESULT>(editBrush_);
     }
     case WM_APP_LOG:
         onAppLog(reinterpret_cast<PostedLog*>(lParam));

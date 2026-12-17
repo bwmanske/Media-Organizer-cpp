@@ -66,8 +66,8 @@ stores it as anyway:
   drives than letters cannot be mapped at all, so a root written with a letter is
   resolved to the share it points at (`Z:\Video` on a machine where `Z:` is
   `\\dale\Work` becomes `\\dale\Work\Video`).
-- Since 0.6.0 the spelling is *canonicalized* (Settings > Advanced, **Canonical
-  share paths**, `normalize_paths`): the machine name is lower-cased, a DNS suffix
+- Since 0.6.0 the spelling is *canonicalized* (**File > Settings > Job limits**,
+  **Canonical share paths**, `normalize_paths`): the machine name is lower-cased, a DNS suffix
   is dropped (`\\server.lan\Share` is `\\server\Share`), an address is replaced by
   the name it resolves to, and a mapped letter is expanded. Two spellings of one
   library then mean one set of rows, and existing rows are re-keyed in place,
@@ -88,7 +88,7 @@ belong to the user rather than to the build folder. The home folder is
 `C:\Users\brad\AppData\Roaming\MediaOrganizer` - and it holds:
 
 ```
-config.json            settings (what the GUI's Save Settings writes)
+config.json            settings (what a settings dialog's OK writes)
 config_local.json      API keys, never written into config.json
 data\media_inventory.db
 data\logs\             one file per job run
@@ -101,7 +101,7 @@ Three ways to point that somewhere else:
 
 | what | effect |
 |---|---|
-| **Settings > Data folder (database, logs)** | moves `data\` - the database, logs, reports and both queues - to any folder; the config file stays in the home. The field shows the folder in use; typing the default back stores an empty setting so the folder keeps following the home. The database and job logs are opened when the program starts, so a change there takes effect at the next start, and nothing is copied for you: move `media_inventory.db` into the new folder first or the inventory starts empty |
+| **File > Settings > Library paths**, the **Data folder** row | moves `data\` - the database, logs, reports and both queues - to any folder; the config file stays in the home. The field shows the folder in use; typing the default back stores an empty setting so the folder keeps following the home. The database and job logs are opened when the program starts, so a change there takes effect at the next start, and nothing is copied for you: move `media_inventory.db` into the new folder first or the inventory starts empty |
 | `data_dir` in `config.json` | the same thing, by hand |
 | `MEDIAORGANIZER_HOME` environment variable | moves the whole home - config, keys and `data\` - which is how a scratch run gets its own inventory instead of the real one |
 
@@ -119,7 +119,11 @@ checked before they are deleted.
 
 ## Using the GUI
 
-Start `MediaOrganizer.exe`. The tab strip picks a tab; each tab shows
+Start `MediaOrganizer.exe`. Along the top is the menu: **File** (the settings
+dialogs under **File > Settings**, then **Exit**), **UseCase** (for anything the
+user wants to happen straight away - still empty, and it says so), and **Help**
+(**About Media Organizer**, which names the version and when this build was
+compiled). Below it the tab strip picks a tab; each tab shows
 its action buttons in the toolbar, its result table in the grid, and the
 shared log + progress bar at the bottom. The **Dry run** checkbox is
 global and persists immediately.
@@ -137,7 +141,12 @@ global and persists immediately.
 | Quarantine | **Quarantine Files** stages unusable files (ffprobe cannot read them) and files whose names could not be worked out; grid lists every candidate with its reason |
 | Plex | **Compare with Plex** scores every title that exists both in the curated Plex library and among the files that are not in it, and says which copy is better; report-only, nothing is moved |
 | Split Files | **Detect Split Files** finds files that hold two or three episodes and plans one output file per episode; **Encode Episodes** runs HandBrakeCLI over that plan and writes those files. The grid shows one row per source, or one row per planned episode file (**Show each episode**), or the last encode run (**Show encode run**) |
-| Settings | edits `config.json` (paths, extensions, scoring weights, templates); the four API-key fields are read from the environment or `config_local.json` and saved back only to that file, never to `config.json` |
+
+Settings are not a tab: **File > Settings** opens one dialog per subject, and each
+dialog writes only the keys it shows - **OK** stores that page, **Cancel** stores
+nothing. The four API keys are read from the environment or `config_local.json` and
+written back only to that file, never to `config.json`. See
+*Settings dialogs (File > Settings)* below.
 
 The grids answer to their headers. **Click a column header to sort by that column,
 click the same header again to reverse the order** - the column being sorted is
@@ -219,26 +228,28 @@ with a wide `file` column and a tall log comes back exactly that way. They are t
 only keys the window writes apart from the dry-run switch, and deleting them from
 the file just goes back to the defaults.
 
-The **Source drives** and **Plex drives** fields on Settings each have a pencil
-button that opens a drives editor: one folder per line, click a line to load it
+The **Source drives** and **Plex drives** rows under **File > Settings > Library
+paths** each have a **...** button that opens a drives editor: one folder per line, click a line to load it
 into the "Current entry" box (Enter or **Update Entry** applies the change),
 **Add New Entry** appends what you typed, **Add From Folder...** picks a
 folder from the shell tree, **Move Up / Move Down** set scan order,
 **Remove Entry** deletes the selected line. Duplicates are ignored.
-**OK** rewrites the field (folders joined with `;`), **Cancel** discards;
-press **Save Settings** afterwards to persist.
+**OK** in that editor rewrites the row in the dialog (folders joined with `;`),
+**Cancel** discards the edit, and nothing reaches `config.json` until the dialog's
+own **OK** - which stores that page and nothing else.
 
-**Test LLM**, **Test TVDB** and **Test TMDB** sit beside **Save Settings**. Each one
+**Test LLM**, **Test TVDB** and **Test TMDB** are in the **Connections** dialog, each
+beside the key it tests. Each one
 runs as a job - **Cancel** works on it and the other job buttons are disabled while it
 runs - and the answer appears in the status line and the log: the TVDB test attempts the
 login, the TMDB test asks the API for its genre list, because a key being filled in is
 not the same as a key that works (`TMDB answered: 19 movie genre(s)`), and a failure
 quotes what the service said instead of just saying "failed".
 
-The **Data folder (database, logs)** field below the drive lists has a `...`
-button instead of a pencil: it opens the same shell folder-tree picker, starting
-at the folder in use, and puts the folder you pick into the field. Nothing is
-stored until **Save Settings**, and the database and job logs are only reopened at
+The **Data folder** row below the two drive lists has a `...` button instead of the
+list editor: it opens the same shell folder-tree picker, starting
+at the folder in use, and puts the folder you pick into the row. Nothing is
+stored until the dialog's **OK**, and the database and job logs are only reopened at
 the next start, so a move needs a restart - and the files themselves are not moved
 for you.
 
@@ -256,7 +267,7 @@ nothing: the log names each root it found rows for with its row count, and the g
 and a CSV/JSON report in `data\reports` list the rows themselves. Turn dry run off
 and the same run deletes those rows - rows only, never files - and writes each
 deletion to the actions log, with the root that made it stale. It needs the
-**Forget rows for missing sources** checkbox under Settings > Advanced to delete
+**Forget rows for missing sources** switch under **File > Settings > Job limits** to delete
 anything at all, and off it stops and says so; a config that names no source at all
 makes nothing stale, so a broken source list cannot empty the library.
 
@@ -269,22 +280,45 @@ network answers. Put the share back in the list and **Scan Inventory** rebuilds 
 rows from scratch; what you lose in between is the app's memory of them - the parse,
 the hash and anything parked in review.
 
-### Advanced options (Settings tab)
+### Settings dialogs (File > Settings)
 
-The right-hand side of the Settings tab holds the **Advanced** block in captioned
-columns: *Matching & general* (how a name is derived and what a job may clean
-up), *Quarantine rules* (which files a job is allowed to move), *Split-file
-encodes* (what counts as a cut point inside a file that holds two episodes) and
-*Plex library* (what the scan records about curated files, and which copy of a title
-counts as better). How many columns fit depends on the window width: three in a
-wide window, two with the Plex switches grouped under their own caption, and one
-column stacked under the path/key fields in a narrow one. TheTVDB only answers
+**File > Settings** opens one dialog per subject, and each writes only the keys it
+shows: **OK** stores that page, **Cancel** stores nothing, and there is no
+**Save Settings** to press too late or forget. A dialog is as tall as its own rows,
+and a page longer than the screen scrolls with the wheel or the thumb at its right
+edge. The eight dialogs:
+
+- **Library paths** - the source drive roots and the Plex library roots, each with
+  the list editor described above, then the TV, Movies and quarantine destination
+  folders, the data folder, and the two path and name length limits.
+- **Connections** - the language model's base URL, model and key, the TVDB key and
+  PIN, and the TMDB key, each key with its **Test** button beside it, and the switch
+  for using the model when the name parser is unsure.
+- **Encoding** - the encoder itself, the folders the Split Files tab crawls and where
+  its outputs go, the seam search's numbers, the encode timeout and retry passes, and
+  the switches that decide whether a file is split at all.
+- **Name matching** - how a file name becomes a series, a season and an episode.
+- **Job limits** - what an organizing run may do on its own: the review switch, the
+  prune switch, the share-path spelling, and the cap on how much of a share the
+  quarantine job may move.
+- **Quarantine rules** - the five rules that find a file unwatchable, then the audio
+  language rule with its exempt titles.
+- **Plex library** - what a scan records for Plex rows, what the comparison may do,
+  and the rules that decide which copy of a title is the better one.
+- **Probe and scanning** - the allowance one ffprobe call gets, worked out from the
+  file's size and the speed its source answers at.
+
+A number row carries **-** and **+** buttons that step it by its own step, and stop
+at its own limits: a typed value outside them is pulled back to the limit, and a
+value that is not a number is refused with the row named while the dialog stays open.
+
+The table below is every switch and number, under the labels used on screen. TheTVDB only answers
 when asked with the *series* name, and in a real library the file name usually
 says `Show - Episode Title` (or nothing useful at all) — so the name is derived
 from the title and the folder chain before it is looked up. Every switch is a
 plain checkbox.
 
-| Checkbox | config key | Default | Effect |
+| On screen | config key | Default | Effect |
 |---|---|---|---|
 | Split 'Show - Episode' titles | `split_titles` | on | the series guess is the part before the first ` - ` |
 | Use folder name as series | `folder_series` | on | fall back to parent folder names (`Show (2001) S02 E24` → `Scrubs`); library folders such as `Unsorted` are ignored |
@@ -303,44 +337,44 @@ plain checkbox.
 | Unrecognized formats | `quarantine_unrecognized` | off | also quarantine `.vob`/`.rmvb`-style containers (usually ffprobe reads them fine) |
 | Unparseable names | `quarantine_unparseable_names` | on | quarantine files whose name never produced a title |
 | Low-confidence parses | `quarantine_low_confidence` | on | quarantine files whose title is only a weak guess |
-| Re-probe before moving | `verify_probe` | on | run ffprobe a second time; only move a file that fails again |
+| Re-probe a file before moving it | `verify_probe` | on | run ffprobe a second time; only move a file that fails again |
 | Probe min (s) | `probe_timeout_seconds` | 180 | the least time one ffprobe is given, whatever its size: the size-and-source allowance can be longer, never shorter. A probe with too little time reports every file on a slow share as unreadable |
 | Local MB/s | `probe_local_mb_per_second` | 60 | how fast a volume on this machine reads, spinning disk or solid state |
 | Share MB/s | `probe_share_mb_per_second` | 30 | how fast a share delivers - a `\\server\share` path or a mapped network drive - whatever the wire says (a 10 Gbit network still answers a file request at about this rate) |
 | Probe margin % | `probe_margin_percent` | 25 | added to the read time, for a slow moment on the disk or the network |
 | Spin-up (s) | `probe_spinup_seconds` | 30 | added once, for a spinning disk to come up |
 | Max share moved % | `quarantine_max_share_percent` | 25 | refuse an apply run that would move more than this share of the library (0 = no limit) |
-| Wrong audio language | `quarantine_wrong_audio_language` | off | quarantine files with no preferred-language audio **and** no preferred-language subtitles |
-| Preferred subs count | `language_accept_preferred_subs` | on | a subtitle track in a preferred language makes the file watchable |
-| No audio language tag | `language_flag_unknown_audio` | off | also plan files whose audio streams carry no language tag |
-| Untagged subs = none | `language_unknown_subs_are_missing` | on | subtitles with no language tag count as "no subtitles" |
-| Fold language aliases | `language_match_alias_tags` | on | `fre`/`fra`, `ger`/`deu`, `chi`/`zho` and `en`/`eng` are the same tag |
-| No-dialogue exempt | `language_exempt_no_dialogue` | on | silent films and titles with no spoken language are never "wrong language" |
-| Silent year < | `language_silent_year_before` | 1931 | a release dated before this year is treated as silent (0 turns it off) |
-| No-dialogue titles (;) | `language_no_dialogue_titles` | empty | titles you know have no dialogue; matched against the parsed title, the official title and the file name |
-| Split files to tab | `split_recognize_multi` | on | a file whose own name spells two episodes (`S01E29E30`) is left to the **Split Files** tab instead of being filed as its first episode; off, the TV job renames it as one episode and the second one inside it is lost to the library |
-| Find cuts in media | `split_detect_cuts` | on | read each split file with ffmpeg and find where its episodes meet. Off, the cut points come from the TVDB runtime proportions alone and every row is flagged |
-| TVDB lengths guide | `split_use_tvdb_runtimes` | on | use each episode's TVDB length as a **share** of the file to aim the search and to sanity-check what was found. Never as an absolute time: for kids series TVDB lists the whole block, so a "12 minute" entry may cover two segments |
-| Estimated cuts allowed | `split_allow_estimated_cuts` | on | when no seam is found anywhere in the file, cut at the runtime proportions and **flag the row** for a look. Off, such a file gets no plan at all |
-| Black seam (s) | `split_black_seconds` | 0.6 | the shortest run of black frames that counts as the end of one episode and the start of the next (the only decimal field in the block). Too short and a single dark shot looks like a cut; too long and a real fade is missed |
-| Black pixels (%) | `split_black_pixel_percent` | 10 | how much of a frame has to be near-black for the frame to count |
+| Quarantine the wrong audio language | `quarantine_wrong_audio_language` | off | quarantine files with no preferred-language audio **and** no preferred-language subtitles |
+| A preferred-language subtitle counts | `language_accept_preferred_subs` | on | a subtitle track in a preferred language makes the file watchable |
+| Flag audio with no language tag | `language_flag_unknown_audio` | off | also plan files whose audio streams carry no language tag |
+| Untagged subtitles count as missing | `language_unknown_subs_are_missing` | on | subtitles with no language tag count as "no subtitles" |
+| Fold matroska language spellings together | `language_match_alias_tags` | on | `fre`/`fra`, `ger`/`deu`, `chi`/`zho` and `en`/`eng` are the same tag |
+| Exempt titles with nothing to say | `language_exempt_no_dialogue` | on | silent films and titles with no spoken language are never "wrong language" |
+| Silent before (year) | `language_silent_year_before` | 1931 | a release dated before this year is treated as silent (0 turns it off) |
+| No-dialogue titles | `language_no_dialogue_titles` | empty | titles you know have no dialogue; matched against the parsed title, the official title and the file name |
+| Leave multi-episode files to the Split Files tab | `split_recognize_multi` | on | a file whose own name spells two episodes (`S01E29E30`) is left to the **Split Files** tab instead of being filed as its first episode; off, the TV job renames it as one episode and the second one inside it is lost to the library |
+| Search for black fades between episodes | `split_detect_cuts` | on | read each split file with ffmpeg and find where its episodes meet. Off, the cut points come from the TVDB runtime proportions alone and every row is flagged |
+| Steer the seam with TVDB runtimes | `split_use_tvdb_runtimes` | on | use each episode's TVDB length as a **share** of the file to aim the search and to sanity-check what was found. Never as an absolute time: for kids series TVDB lists the whole block, so a "12 minute" entry may cover two segments |
+| Plan a cut even when no seam is found | `split_allow_estimated_cuts` | on | when no seam is found anywhere in the file, cut at the runtime proportions and **flag the row** for a look. Off, such a file gets no plan at all |
+| Black seam (s) | `split_black_seconds` | 0.6 | the shortest run of black frames that counts as the end of one episode and the start of the next (the only field in the dialogs that takes a decimal). Too short and a single dark shot looks like a cut; too long and a real fade is missed |
+| Black pixels % | `split_black_pixel_percent` | 10 | how much of a frame has to be near-black for the frame to count |
 | Scan window (s) | `split_scan_window_seconds` | 240 | how much of the file each of the three scanned windows covers - head, middle, tail. A file shorter than 15 minutes is scanned whole instead |
 | Scan max (s) | `split_scan_timeout_seconds` | 2400 | the allowance for one window scan; a scan that runs out of time says so and falls back rather than stalling the run |
 | Max parts | `split_max_parts` | 4 | the most episodes one file is ever cut into - a name claiming more (`S01E01-E12`) is a numbering slip, not twelve episodes |
-| Encode estimated cuts | `split_encode_flagged` | off | encode an episode whose seam was **estimated** (proportional) rather than found as a black gap. Off, those chunks report `skipped` and wait for a look: an estimate can sit a few seconds inside an episode, and an hour of encoding is the wrong way to find that out |
+| Encode files whose cut was estimated | `split_encode_flagged` | off | encode an episode whose seam was **estimated** (proportional) rather than found as a black gap. Off, those chunks report `skipped` and wait for a look: an estimate can sit a few seconds inside an episode, and an hour of encoding is the wrong way to find that out |
 | Encode max (s) | `split_encode_timeout_seconds` | 7200 | how long one episode encode may run before the encoder is stopped and that chunk is marked `failed`. A two-pass 720p half-hour episode takes several minutes; a feature film's part can take most of an hour |
 | Retry passes | `split_encode_passes` | 3 | how many times the whole batch goes back over the chunks that failed. Each extra pass waits 15s and checks the output folder answers first, which is what recovers an encode that died on a share hiccup |
-| Plex rows = curated | `plex_mark_curated` | on | files found under **Plex drives** are recorded as part of the curated library (`source_kind='plex'`); off scans them as ordinary files |
+| Mark Plex rows curated | `plex_mark_curated` | on | files found under **Plex drives** are recorded as part of the curated library (`source_kind='plex'`); off scans them as ordinary files |
 | Hash Plex files | `plex_hash_files` | on | compute the quick hash for curated files too, so byte-identical copies on both sides are recognized; off saves reading a large library and the comparison says "same size, unverified" instead |
-| Refresh probe detail | `plex_backfill_probe` | on | one-time re-probe of rows written before codec profile and per-track languages were stored, so the comparison has something to score |
-| Re-probe when comparing | `plex_compare_probe` | on | during a comparison, probe a copy whose row has no stream detail rather than scoring it as unknown |
-| Jobs may move Plex rows | `plex_allow_jobs` | off | let the duplicates/TV/movies/quarantine jobs select curated files at all; off, because that is where finished files live |
-| Prefer H.264 High 4.1 | `plex_rule_codec` | on | the encode this library standardizes on. Not a trade-off: an H.264 High@4.1 copy beats a copy in another codec outright |
-| Prefer target size | `plex_rule_height` | on | prefer the target height from the two number fields: exact target beats above target, beats a little below, beats well below |
-| Prefer English audio | `plex_rule_audio` | on | prefer a track in `preferred_languages`, and prefer the track a player picks by default to be one |
-| Prefer English subtitle set | `plex_rule_subs` | on | prefer subtitle tracks in a preferred language; no subtitle track at all costs nothing when the audio is already a language you watch, and costs points when it is not |
-| Look up anime on TMDB | `plex_rule_anime` | on | ask TMDB whether a title is animation and remember the answer in `tmdb_genre_cache`; only the file's own signals (Japanese/Chinese/Korean audio, a CJK title, an Anime folder) make it *anime*, which is what triggers the signs/songs rules |
-| Movie height p / TV height p | `plex_movie_height`, `plex_tv_height` | 1080 / 720 | the height a movie / a TV episode should be |
+| Re-probe rows with no codec detail | `plex_backfill_probe` | on | one-time re-probe of rows written before codec profile and per-track languages were stored, so the comparison has something to score |
+| Re-probe during the comparison | `plex_compare_probe` | on | during a comparison, probe a copy whose row has no stream detail rather than scoring it as unknown |
+| Let other jobs touch Plex rows | `plex_allow_jobs` | off | let the duplicates/TV/movies/quarantine jobs select curated files at all; off, because that is where finished files live |
+| Codec profile | `plex_rule_codec` | on | the encode this library standardizes on. Not a trade-off: an H.264 High@4.1 copy beats a copy in another codec outright |
+| Height | `plex_rule_height` | on | prefer the target height from the two number fields: exact target beats above target, beats a little below, beats well below |
+| Audio language | `plex_rule_audio` | on | prefer a track in `preferred_languages`, and prefer the track a player picks by default to be one |
+| Subtitles | `plex_rule_subs` | on | prefer subtitle tracks in a preferred language; no subtitle track at all costs nothing when the audio is already a language you watch, and costs points when it is not |
+| Ask TMDB whether a title is animation | `plex_rule_anime` | on | ask TMDB whether a title is animation and remember the answer in `tmdb_genre_cache`; only the file's own signals (Japanese/Chinese/Korean audio, a CJK title, an Anime folder) make it *anime*, which is what triggers the signs/songs rules |
+| Movie height (px) / TV height (px) | `plex_movie_height`, `plex_tv_height` | 1080 / 720 | the height a movie / a TV episode should be |
 
 **Retrying TV lookups.** The TV job normally asks TheTVDB about a series name
 once. When it fails, the row is parked in review as `No metadata match` or
@@ -497,12 +531,12 @@ stop cluttering the other plans:
 
   | Checkbox | config key | Default | Off/on means |
   |---|---|---|---|
-  | Wrong audio language | `quarantine_wrong_audio_language` | off | the rule runs at all |
-  | Preferred subs count | `language_accept_preferred_subs` | on | off: subtitles are ignored, only audio decides |
-  | No audio language tag | `language_flag_unknown_audio` | off | on: files whose audio has no language tag are planned too |
-  | Untagged subs = none | `language_unknown_subs_are_missing` | on | off: files whose subtitles carry no tags are left alone |
-  | Fold language aliases | `language_match_alias_tags` | on | off: compare the tags exactly as ffprobe reported them |
-  | No-dialogue exempt | `language_exempt_no_dialogue` | on | off: silent films and no-dialogue titles are judged like any other file |
+  | Quarantine the wrong audio language | `quarantine_wrong_audio_language` | off | the rule runs at all |
+  | A preferred-language subtitle counts | `language_accept_preferred_subs` | on | off: subtitles are ignored, only audio decides |
+  | Flag audio with no language tag | `language_flag_unknown_audio` | off | on: files whose audio has no language tag are planned too |
+  | Untagged subtitles count as missing | `language_unknown_subs_are_missing` | on | off: files whose subtitles carry no tags are left alone |
+  | Fold matroska language spellings together | `language_match_alias_tags` | on | off: compare the tags exactly as ffprobe reported them |
+  | Exempt titles with nothing to say | `language_exempt_no_dialogue` | on | off: silent films and no-dialogue titles are judged like any other file |
 
   **Films with nothing to say.** A file whose audio carries no speech cannot be
   in the wrong language: silent-era releases, and titles like *The Red Turtle*
@@ -604,18 +638,19 @@ title you already have in the curated library, which copy is the better one?
 
 Setup, in order:
 
-1. Settings  **Plex drives**: add the folders the Plex library serves (the same
-   multi-drive editor as *Source drives*; **Plex drives** is the field above it).
-2. **Save Settings**, then **Scan Inventory** on the Inventory tab. Files under
+1. **File > Settings > Library paths** → **Plex drives**: add the folders the Plex
+   library serves (the same list editor as **Source drives**, which is the row above
+   it), then **OK**.
+2. **Scan Inventory** on the Inventory tab. Files under
    those roots go into the same inventory but are marked `source_kind='plex'`
-   (*Plex rows = curated*), and they carry the stream detail the comparison
+   (*Mark Plex rows curated*), and they carry the stream detail the comparison
    needs: codec profile and level, HDR tag, pixel format, and one entry per audio
    and subtitle track with its language and whether a player would pick it by
    default. Expect the scan to be probe-bound: the 57,987-file Plex library here
    took 155 minutes for the whole scan (0.14 s per file, including the one-time
     re-probe of rows written by an earlier scan), and a scan afterwards that finds
     nothing changed takes a minute.
-3. **Plex  Compare with Plex** (or `--cli plex`). It pairs each uncurated row
+3. **Plex → Compare with Plex** (or `--cli plex`). It pairs each uncurated row
    with the curated copy of the same title - same show/season/episode, or same
    title and year - scores both copies and writes a report. Nothing is moved, in
    either mode; there is no apply path for this job.
@@ -689,7 +724,7 @@ TV job leaves such a file where it is and says how many it left. The **Split Fil
 tab deals with them.
 
 **What the tab does.** Name **Detect Split Files** and the job crawls the folders in
-**Split-encode folders (;)** (the last row of the Settings form; it has the same list
+**Split-encode folders** under **File > Settings > Encoding** (it has the same list
 editor as the two drive lists). For every file whose name spells two or three
 episodes it works out, in seconds, which part of the file each episode is, and plans
 one output file per episode:
@@ -934,8 +969,8 @@ the plan is still staged and reviewed, and the release buttons are disabled. The
 one exception is the delete proposal, which is never released from a plan -
 deletions stay on the Apply Decisions tab, where they have to be confirmed.
 
-If you would rather have the old behaviour, Settings > Advanced has **Review plan
-before applying**; switched off, an apply run makes the changes it just planned
+If you would rather have the old behaviour, **File > Settings > Job limits** has
+**Review plan before applying**; switched off, an apply run makes the changes it just planned
 (the CLI says `--no-review` for a single run). The plan is still written, so the
 reports and logs say the same thing either way.
 

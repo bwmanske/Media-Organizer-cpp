@@ -15,8 +15,9 @@ program actually performs; nothing here changes a file until you say so.
 - `HandBrakeCLI.exe`, if you want those planned episode files actually encoded. The CLI
   build of HandBrake 1.11.2 is installed at
   `C:\Program Files\HandBrake\HandBrakeCLI.exe`, which the program finds on its own, so
-  nothing needs setting up; a different build is pointed at from Settings →
-  **HandBrakeCLI path** - and a path set there is the only one tried, so the field
+  nothing needs setting up; a different build is pointed at from
+  **File > Settings > Encoding** → **HandBrakeCLI path** - and a path set there is
+  the only one tried, so the field
   chooses a build rather than covering a missing one. Without an encoder the encode pass
   stops with one message and writes nothing.
 - To build: Visual Studio (Community is enough) with the *Desktop development
@@ -57,41 +58,44 @@ whole map, including how many rows the database it finds holds.
 | `quarantine_dir` | where files that will not organize are moved to |
 | `data_dir` | optional: the folder for the database, logs and reports instead of `%APPDATA%\MediaOrganizer\data` |
 
-The same settings are in the GUI's **Settings** tab, under the labels
-`Source drives (;)`, `TV destination root`, `Movies destination root`,
-`Quarantine directory` - semicolons separate several drives, and the pencil
-button next to the drives field lets you tick them from a list instead of
-typing.
+The same settings live in the GUI under **File > Settings > Library paths**:
+**Source drives**, **TV destination**, **Movies destination** and **Quarantine
+folder** - a field holds several folders separated by `;`, and the **...** button
+beside a drives row opens a list editor, so folders are added from the shell tree
+rather than typed. That dialog's **OK** writes its own settings and nothing else;
+**Cancel** writes nothing at all.
 
-The row between Plex drives and source drives, `Data folder (database, logs)`, is
-where the program keeps its own files: the inventory database, the job logs, the
-reports and the queues. It shows the folder in use (`%APPDATA%\MediaOrganizer\data`
-unless you change it); the status line at the bottom and the **Open Data Folder**
-button name the same place, and the `...` button beside the field picks a folder
-from the shell tree instead of making you type it. Change it and the change takes
-effect the next time you start the program, because the database and the log files
-are opened at startup - and nothing is copied for you, so move `media_inventory.db`
-into the new folder first.
+The **Data folder** row, under the two drive lists, is where the program keeps its
+own files: the inventory database, the job logs, the reports and the queues. It shows
+the folder in use (`%APPDATA%\MediaOrganizer\data` unless you change it); the status
+line at the bottom and the **Open Data Folder** button name the same place, and the
+`...` button beside the field picks a folder from the shell tree instead of making
+you type it. Change it and the change takes effect the next time you start the
+program, because the database and the log files are opened at startup - and nothing
+is copied for you, so move `media_inventory.db` into the new folder first.
 
 A source folder may live on another computer. Write it by machine name -
 `\\Media-PC\Video\Inbox` - rather than by drive letter or IP address: letters
 belong to one machine and addresses get reassigned, while the name does not
 change. Whatever you type, the tool stores and compares one canonical spelling
-(0.6.0), so the same library cannot be inventoried twice; **Settings > Advanced >
-Canonical share paths** switches that off. See *A drive on another computer* in
-the user guide.
+(0.6.0), so the same library cannot be inventoried twice; **File > Settings > Job
+limits** → **Canonical share paths** switches that off. See *A drive on another
+computer* in the user guide.
 
 Keys go in environment variables (`TVDB_API_KEY`, `TVDB_PIN`, `TMDB_API_KEY`,
 `OPENROUTER_API_KEY`) or in a git-ignored `config_local.json` in that same folder.
-The GUI deliberately never writes a key into `config.json`.
+The GUI deliberately never writes a key into `config.json`: the four keys are typed
+into **File > Settings > Connections**, which stores them in that local file.
 
-Then press **Save Settings** if you edited in the GUI.
+Then press **OK** in the dialog if you edited in the GUI - that is what stores the
+page you were looking at.
 
 ## 3. Open it and look around
 
-One window. Along the top: the tabs, the job buttons for the current tab, and a
-**Dry run** checkbox. Below: a grid with the job's plan and a log panel. At the
-bottom a status line that always tells you where you stand:
+One window. Along the top: the menu - **File**, **UseCase**, **Help**, with the
+settings dialogs under **File > Settings** - then the tabs, the job buttons for the
+current tab, and a **Dry run** checkbox. Below: a grid with the job's plan and a log
+panel. At the bottom a status line that always tells you where you stand:
 
 ```
 Mode: DRY RUN (no writes)   Files: 9601   Last job: scan_inventory - Scan complete: ...
@@ -145,10 +149,11 @@ Each tab has one button. Click through them in this order, still in dry run:
    the scan never probed it` - and which folder it would be filed under. Two further
    categories - exotic containers, and audio in a language outside your
    `preferred_languages` - are off until you switch them on under
-   Settings → Advanced.
+   **File > Settings > Quarantine rules**.
 7. **Split Files → Detect Split Files** - only if some of your files hold two
    episodes in one file (`S01E29E30`). It crawls the folders listed under
-   Settings → **Split-encode folders (;)** rather than the source drives, reads each
+   **File > Settings > Encoding** → **Split-encode folders** rather than the source
+   drives, reads each
    of those files to find where one episode ends and the next begins, and lists one
    output file per episode, with the cut points in seconds. Reading media is the
    slow part (about 20 s per file), and this job writes no media: the source file
@@ -157,8 +162,9 @@ Each tab has one button. Click through them in this order, still in dry run:
    includes the short ones: a five-minute file with one black gap is cut through the
    middle of that gap (and flagged), rather than reported as unplannable.
 8. **Split Files → Encode Episodes** - the same tab's second button, and the only
-   pass in the program that writes media. It runs HandBrakeCLI (Settings →
-   **HandBrakeCLI path**, quality from your own HandBrake GUI preset in **Encode
+   pass in the program that writes media. It runs HandBrakeCLI
+   (**File > Settings > Encoding** → **HandBrakeCLI path**, quality from your own
+   HandBrake GUI preset in **Encode
    preset**) over the staged plan and writes one file per episode into the output
    folder. Dry run first: it answers how many files and how many minutes of media
    before you commit an afternoon to it. Nothing is published until `ffprobe` has
@@ -173,7 +179,8 @@ make, one row each, and the strip above it counts them - see *6. Making it real*
 ## 5. Where the output goes
 
 Under the `data\` folder of the program's home - by default
-`%APPDATA%\MediaOrganizer\data`, or whatever **Settings > Data folder** says. The
+`%APPDATA%\MediaOrganizer\data`, or whatever **Data folder** says under
+**File > Settings > Library paths**. The
 **Open Data Folder** button on the Dashboard opens it, and `--cli paths` prints the
 whole map.
 
@@ -218,8 +225,8 @@ What protects you then:
 - With **Dry run** ticked the plan is still staged and reviewed, but no release
   is possible at all.
 
-Settings → Advanced has **Review plan before applying**; switched off, a job
-makes the changes it just planned, which is how it behaved before 0.8.
+**File > Settings > Job limits** has **Review plan before applying**; switched off,
+a job makes the changes it just planned, which is how it behaved before 0.8.
 
 There is no undo button. Your safety net is the plan, the report and the
 `actions_log`, so keep them.
@@ -259,7 +266,8 @@ names: `cleanup`, `duplicates`, `tv`, `movies`, `quarantine`), and
 ## 8. Optional: a library that is already organized
 
 If part of your collection is already curated - the folders a Plex server
-serves, say - add those roots under Settings as **Plex drives (;)**. The scan
+serves, say - add those roots under **File > Settings > Library paths** as
+**Plex drives**. The scan
 records which rows came from them, every organizing job leaves those files
 alone, and **Plex → Compare with Plex** pairs each of your unorganized files
 with the curated copy of the same title and says which one is the better copy -

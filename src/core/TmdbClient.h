@@ -39,7 +39,7 @@ public:
     bool ok() const { return ok_; }
     std::wstring lastError() const { return lastError_; }
 
-    // One round trip for the Settings tab's "Test TMDB" button: ok() only knows a
+    // One round trip for the Connections dialog's "Test TMDB" button: ok() knows a
     // key is present, which is not the same as the key working. This fetches the
     // genre list - the cheapest authenticated call the API has - and reports what
     // came back. `detail` gets the answer or the reason there is none.

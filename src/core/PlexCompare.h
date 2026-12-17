@@ -59,9 +59,9 @@ void applyProbe(CopyInfo& c, const ProbeResult& p);
 // follows from that.
 enum class TitleKind { Unknown = 0, Animation = 1, Anime = 2 };
 
-// What "better" means, built from the config. Every rule is one switch in
-// Settings > Advanced, so a rule that reads wrong for one library can be turned
-// off without recompiling.
+// What "better" means, built from the config. Every rule is one switch under
+// File > Settings > Plex library, so a rule that reads wrong for one library can be
+// turned off without recompiling.
 struct CopyRules {
     bool codec = true;   // prefer H.264 High profile at level 4.1 over anything else
     bool height = true;  // prefer the target height (1080p movies, 720p TV)

@@ -5,9 +5,18 @@ GDI+; any toolkit (Qt, wxWidgets, SwiftUI, web) can satisfy them.
 
 ## Structure
 
-- Single window. Tab strip with exactly these tabs, in order:
+- Single window, with a menu bar over the tab strip: **File**, **UseCase**,
+  **Help**. File holds the **Settings** submenu - one entry per settings dialog,
+  named in *Menus, not a settings screen* below - then a separator and **Exit**;
+  Help holds **About Media Organizer**. UseCase is for anything the user wants to
+  happen straight away, and is currently one greyed "(no actions added yet)"
+  entry, because an empty menu that says so is better than a menu of guesses.
+  The menu is a real Win32 menu, so its mnemonics (Alt+F), its keyboard
+  navigation and its placement come from the window manager, and its commands
+  arrive as ordinary `WM_COMMAND` messages, like the toolbar's.
+- Tab strip with exactly these tabs, in order:
   **Dashboard, Inventory, Cleanup, Duplicates, TV, Movies, Review,
-  Apply, Quarantine, Plex, Split Files, Settings.**
+  Apply, Quarantine, Plex, Split Files.**
 - Tab body areas:
   - *Grid*: the active tab's plan table (sticky header, column
     scrolling, selectable rows). Each tab keeps its last plan; switching
@@ -135,18 +144,6 @@ GDI+; any toolkit (Qt, wxWidgets, SwiftUI, web) can satisfy them.
     (vertical resize cursor, highlighted while grabbed): dragging it sets the log
     pane's height, clamped between a minimum and what the window can spare, and
     double-clicking it restores the default. The height is kept in `config.json`.
-    On the **Settings** tab the form comes first: the pane draws only as much of that
-    height as is left under the last settings row, and the rows pack together - never
-    tighter than the readable floor - before the pane's own minimum is reached. The
-    height the user set is not rewritten: the tabs that have room draw all of it. On
-    that tab the divider stops at the room the form leaves, so the handle never sets a
-    height the tab in front of it cannot show.
-    What still does not fit below the pane on that tab is **scrolled**: the wheel over
-    the tab, a drag of the thumb in the narrow track at the tab's right edge, or a click
-    on that track all move the Advanced block, its edit boxes are moved with it and the
-    ones that leave the visible band are hidden, and the scroll resets on entering the
-    tab. The block is painted only inside that band, so it can never cover the tab strip
-    or the log.
     Scrolling the log with the wheel looks back through older lines and stops at the
     oldest one that can be shown, so the bottom of the panel is never blank; a new
     line jumps it back to the bottom.
@@ -156,9 +153,9 @@ GDI+; any toolkit (Qt, wxWidgets, SwiftUI, web) can satisfy them.
   checkbox, and **Remove Rows for Missing Sources** - the rows the inventory holds
   for a root the source list no longer names. It is a job like any other, so dry
   run reports it (grid, log and a CSV/JSON list) and only an apply run deletes, and
-  it needs the **Forget rows for missing sources** switch under Settings > Advanced
-  to do even that. What it removes is rows, never files, and the log names each
-  root with its row count.
+  it needs the **Forget rows for missing sources** switch under **File > Settings >
+  Job limits** to do even that. What it removes is rows, never files, and the log
+  names each root with its row count.
 - **Split Files** tab, toolbar: **Detect Split Files** and **Encode Episodes**, each with
   its **Show each episode** / **Show encode run** checkbox. The tab reports the files that
   hold two or three episodes in one file (`S01E29E30`), the cut points found inside each
@@ -183,82 +180,103 @@ GDI+; any toolkit (Qt, wxWidgets, SwiftUI, web) can satisfy them.
   `failed` says what the encoder did, `skipped` is an estimated cut left for a decision,
   `cancelled` was stopped or never reached, and the notes name the chunk's own log file
   where the encoder's output is kept.
-- Settings tab: the encoder gets two fields of its own, **HandBrakeCLI path** and
-  **Encode preset**, because both are set once and then forgotten. The path field has a
-  **...** button that opens an exe picker (starting at whatever the field already holds,
-  and logging the choice with a reminder to press **Save Settings**) rather than a folder
-  picker: the encoder is not always the one that sits under `Program Files` - there is a
-  portable build and an older 1.9.2 in use here - and typing a 90-character path by hand
-  is how a batch comes to a stop twelve episodes in.
-  The form is 19 rows and the Advanced block carries 17 numbers, both of which now reach
-  the scrolling path on a short window.
-- Settings tab: form for the non-secret config keys (paths, flags,
-  weights, templates, extension/junk lists) with Save. One field, **Data folder
-  (database, logs)**, shows where the inventory, logs, reports and queues go; the
-  status line and the **Open Data Folder** button name the same folder, and a
-  change there is logged as taking effect at the next start (the database and job
-  logs are opened at startup). The four key fields (LLM, TVDB key, TVDB PIN, TMDB)
-  are written only to `config_local.json` - never to `config.json` - and are
-  filled from whatever the environment or that file already provides.
-- Settings tab, toolbar: **Test LLM**, **Test TVDB** and **Test TMDB** beside **Save
-  Settings**. Each runs as a job, so it cannot freeze the window and Cancel applies to
-  it, and each reports what the service answered rather than whether a key is merely
-  filled in: TVDB attempts its login, TMDB asks for the genre list it caches anyway
-  (`TMDB answered: 19 movie genre(s)`).
-- Settings tab, **Advanced** block: every behaviour switch is a checkbox
-  there, grouped in up to three captioned columns - *Matching & general* (split
-  titles, folder series, raw title first, duplicates key, season
-  folders, loose season folder names, retry unmatched TV rows, remove
-  empty source dirs, organize
-  partial seasons, canonical share paths, review plan before applying, forget
-   rows for missing sources), *Quarantine rules* (unusable files, unrecognized formats, unparseable
-  names, low-confidence parses, re-probe before moving, then the audio
-  language rule under its own sub-caption: wrong audio language,
-  preferred subs count, no audio language tag, untagged subs = none,
-  fold language aliases, no-dialogue exempt), *Split-file encodes* (multi-episode
-  files go to the tab, find cuts in the media, TVDB lengths guide the cuts,
-  estimated cuts allowed - under their own sub-caption) and *Plex library* (curated
-  marking, hashing curated files, refresh probe detail, re-probe while
-  comparing, whether the jobs may move curated rows, then the copy rules
-  under their own sub-caption: preferred encode, target size, preferred
-  audio, preferred subtitle set, anime lookup). With only two columns the
-  Plex switches split across them under their own captions; with one they
-  stack. The columns also hold
-  their numeric fields (series folder levels and the five probe numbers in
-  one column, max share moved %, silent year and the five split-file numbers -
-  black seam s, black pixels %, scan window s, scan max s, max parts - in the
-  next, movie and TV
-  target heights in the Plex column), and the no-dialogue title
-  list is a semicolon field
-  in the left-hand form. The columns sit beside the path/key fields in
-  a wide window and stack under them in a narrow one. The block ends above
-  the log view if the row pitch can make it fit; where it cannot, the pitch
-  shrinks to its floor and the rest of the block is scrolled (see the log
-  pane above), so the smallest window still reaches every switch and number.
-  One number is a fraction of a second - the shortest black run that counts as a
-  cut seam - so that field, and only that one, takes a decimal.
-- The "Source drives", "Plex drives" and "Split-encode folders" fields each have a
-  pencil edit
-  button opening the same modal
-  list editor: one entry per line, edit the selected line (Update or
-  Enter), add typed entries, add via the shell folder-tree picker,
-  reorder (Move Up / Move Down), remove; case-insensitive duplicate
-  entries are rejected. OK rewrites the `;`-joined field; the edit is
-  only persisted when the user presses Save. "Plex drives" sits above
-  "Source drives" in the form, and below it the "Data folder (database,
-  logs)" field has a `...` button opening the shell folder-tree picker -
-  likewise only the field changes, and Save plus a restart is what moves
-  the working files. The last four rows of the form are the Split Files job's:
-  "Split-encode folders (;)", the folders that tab crawls, with the same pencil
-  list editor as the two drive lists - it is a folder list, not a source drive,
-  since its files stay where they are and episode files are copied out of them -
-  "Split encode output folder", where the episode files those sources produce
-  go, with the same `...` folder picker as the data folder; empty means beside the
-  source, in a "<split folder> - Output" sibling - then "HandBrakeCLI path", whose
-  `...` button picks an exe rather than a folder, and "Encode preset", the name of a
-  preset in the user's own HandBrake GUI list. All four belong to one job rather
-  than to the library, which is why they close the form rather than joining the
-  paths at its top.
+- Menus, not a settings screen: the Settings tab is gone, and what it held is split
+  into eight dialogs under **File > Settings** - **Library paths...**,
+  **Connections...**, **Encoding...**, **Name matching...**, **Job limits...**,
+  **Quarantine rules...**, **Plex library...** and **Probe and scanning...**. Each
+  dialog holds one subject, is as tall as its own rows need, and writes only the
+  keys it shows: **OK** stores that page and nothing else, **Cancel** stores
+  nothing, so there is no program-wide **Save Settings** left to forget or to press
+  too late. The title names the page (`Settings - Encoding`) and the body repeats it
+  as a heading.
+- A dialog's rows are a table, not a layout. Each row says what it is - text, path,
+  list, number, switch, heading, note - and names its setting through a `Config`
+  member pointer, so a page reads as a list of settings and the measuring, laying
+  out, validating and storing are written once. The label column is measured from
+  that page's own labels, within a floor and a ceiling, so a label is never cut and
+  a page of short labels does not leave a field stranded. A number row carries
+  **-** and **+** buttons that step by that row's own step and stop at its own floor
+  and ceiling; a value outside the range is clamped, and a value that is not a
+  number is refused with the row named while the dialog stays open. Only a number
+  row gets a stepper, so no button ever appears beside a field it cannot change.
+- What each dialog holds:
+  - **Library paths**: the source drive roots and the Plex library roots - each
+    with a **...** button opening the same modal list editor: one entry per line,
+    edit the selected line (**Update** or Enter), add a typed entry, add one
+    through the shell folder tree, reorder (**Move Up** / **Move Down**), remove,
+    case-insensitive duplicate entries refused; **OK** rewrites the field in the
+    dialog's `;` spelling and nothing is stored until the dialog's **OK**. Then the
+    TV, Movies and quarantine destination folders, each with its `...` folder
+    picker, the data folder, and the two path and name length limits. The data
+    folder shows where the program actually writes, and stays empty while that is
+    the default under the home folder; the note under it says the database and job
+    logs are reopened at the next start and nothing is copied for the user.
+  - **Connections**: the language model's base URL, model and API key, then the
+    TVDB key and PIN, then the TMDB key, each group under its own heading, and
+    beside each key a **Test LLM**, **Test TVDB** or **Test TMDB** button. A test
+    runs as a job, so it cannot freeze the window and Cancel applies to it, and it
+    reports what the service answered rather than whether a key is merely filled
+    in: TVDB attempts its login, TMDB asks for the genre list it caches anyway
+    (`TMDB answered: 19 movie genre(s)`). The dialog saves before testing, so the
+    job's own re-read of the config sees the key just typed. The four keys go to
+    `config_local.json` only, never to `config.json`, and a key set in the
+    environment still wins, which the note at the foot of the page says.
+  - **Encoding**: the encoder and everything the Split Files job needs - 
+    **HandBrakeCLI path**, whose **...** opens an exe picker rather than a folder
+    picker because the encoder is not always the one under `Program Files` (there
+    is a portable build and an older 1.9.2 in use here) and typing a 90-character
+    path by hand is how a batch comes to a stop twelve episodes in; **Encode
+    preset**, the name of one of the user's own HandBrake GUI presets; the
+    split-encode folders, with the same list editor as the drive lists, since it
+    is a folder list rather than a source drive - those files stay put and episode
+    files are copied out of them; and the split-encode output folder, empty
+    meaning a "<folder> - Output" sibling of each source. Below that, the seam
+    search's numbers, the encode timeout and retry passes, and the switches that
+    decide whether a file is split at all. One of those numbers is a fraction of a
+    second - the shortest black run that counts as a cut seam - so that field, and
+    only that one, takes a decimal.
+  - **Name matching**: how a file name becomes a series, a season and an episode -
+    split *Show - Episode* titles, folder name as series, the series folder level
+    count, raw title first, the duplicates key, season folders, movie folders,
+    loose season folder names, and the retry for unmatched TV rows.
+  - **Job limits**: what an organizing run may do on its own - remove empty source
+    dirs, organize partial seasons, canonical share paths, **Review plan before
+    applying**, **Forget rows for missing sources** - and the cap on how much of a
+    share the quarantine job may move, 0 being no cap. Dry run and the review tabs
+    belong to the main window and are not repeated here.
+  - **Quarantine rules**: the five rules that find a file unwatchable, then the
+    audio language rule under its own heading - wrong audio language, preferred
+    subtitles counting, untagged audio, untagged subtitles, folded matroska
+    spellings, the exemption for titles with nothing to say - with the silent-era
+    year and the semicolon list of exempt titles.
+  - **Plex library**: what a scan records for Plex rows, what the comparison may do
+    and whether the other jobs may touch those rows, then the rules that decide
+    which copy of a title is better, and the two target heights. It opens with a
+    line pointing at the Plex drives, which live under **Library paths**.
+  - **Probe and scanning**: the allowance one ffprobe call gets - the minimum, the
+    MB/s a local disk and a share answer at, the margin and the spin-up - with the
+    formula spelled out under the fields, since it is the number that decides
+    whether an unreadable file is left alone or called broken.
+- A page longer than the screen is scrolled rather than squeezed: the wheel over the
+  dialog, a drag of the thumb in the narrow track at its right edge, or a click on
+  that track all move the rows, the thumb's height being the fraction of the page in
+  sight. The dialog opens at the height its rows need, capped by the work area, and
+  only draws the track when the rows do not fit. That arithmetic - the maximum
+  scroll, the thumb's length and position - lives in `gui/SettingsForm.h` beside the
+  row and note measurement, so the draw pass, the wheel and the drag cannot each hold
+  their own copy, and it is testable without a window. Every dialog, like the main
+  window, is drawn double-buffered, so scrolling and resizing do not flicker.
+- A settings dialog is a separate window with its own message loop, and the main
+  window is disabled while it is open, so no job can be started from behind it. Its
+  edit boxes are ordinary window controls that follow the dark theme through the
+  same colour messages as everything else.
+- Help > **About Media Organizer** is its own window: the program's artwork as a
+  128 px square, drawn from the PNG embedded in the executable - the same picture as
+  the title bar and taskbar icon - then the program's name, the version, the moment
+  this build was compiled, a short account of what the program does, and **OK**. The
+  build date and time is regenerated on every compile, including one that only
+  changes the artwork, so it identifies the executable in front of the user rather
+  than the version number it happens to share with an older one.
 
 ## Behavior
 
@@ -279,10 +297,10 @@ GDI+; any toolkit (Qt, wxWidgets, SwiftUI, web) can satisfy them.
   and each run writes a log file regardless of the GUI session.
 - Closing the window while a job runs requests cancel, waits briefly
   for the worker, then exits.
-- Minimum sensible window size keeps toolbar + grid + log visible and the
-  Settings fields, their numeric fields and the Plex column unclipped; the
-  tail of the Advanced block scrolls into view instead of being clipped
-  (≈ 1000×740 logical pixels).
+- Minimum sensible window size keeps menu bar + tab strip + toolbar + grid + log
+  visible: 980×600 logical pixels, of which the tab strip needs 946 px for its
+  eleven tabs. A settings dialog makes no demand on the main window at all - it is
+  a window of its own, sized to its own page.
 
 ## Look
 

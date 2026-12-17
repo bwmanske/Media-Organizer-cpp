@@ -1,7 +1,8 @@
 // src/core/Quarantine.h - the quarantine job: get unusable and ambiguous
 // files out of the way of the organized library.
 //
-// Three independent rules, each with its own switch under Settings > Advanced:
+// Three independent rules, each with its own switch under
+// File > Settings > Quarantine rules:
 //   unusable   - rows ffprobe could not read (broken headers, no video
 //                stream, unreadable "exotic" containers). The file is the
 //                problem, so it goes to quarantine/<type>/File Corrupt.

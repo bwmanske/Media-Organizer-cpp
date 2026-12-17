@@ -1,5 +1,98 @@
 # Version History
 
+## 0.20.0 - 2026-12-17 (the settings move out of the window and into a menu)
+
+The Settings tab had grown into one screen holding every setting in the program, a
+**Save Settings** button that wrote all of them at once, and an **Advanced** block
+whose columns had to be re-flowed whenever the window changed width. It is gone. In
+its place: a real Win32 menu bar - **File**, **UseCase**, **Help** - with the
+settings split into eight dialogs under **File > Settings**, each writing only its
+own keys. The tabs and what they do are untouched: they still report, still stage a
+plan, still write their CSV and JSON, and **Dry run** is still a checkbox on the
+toolbar rather than a setting buried in a dialog.
+
+| dialog | what it holds |
+|---|---|
+| **Library paths** | the source drive roots, the Plex drives, the TV / Movies / quarantine destination folders, the data folder, and the two path and name length limits |
+| **Connections** | the LLM base URL, model and key; the TVDB key and PIN; the TMDB key; and **Test LLM**, **Test TVDB**, **Test TMDB** beside the key each one tests |
+| **Encoding** | HandBrakeCLI and the preset, the split-encode folders and their output folder, the seam search's numbers, the encode timeout and retry passes, and the switches that decide whether a file is split at all |
+| **Name matching** | the rules that turn a file name into a series, a season and an episode |
+| **Job limits** | review plan before applying, forget rows for missing sources, canonical share paths, remove empty source dirs, organize partial seasons, and the cap on how much of a share quarantine may move |
+| **Quarantine rules** | the five rules that find a file unwatchable, and the audio language rule with its silent year and exempt titles |
+| **Plex library** | what a scan records for Plex rows, what the comparison may do, the rules that say which copy is better, and the two target heights |
+| **Probe and scanning** | the five numbers the probe allowance is built from |
+
+What changed in behaviour, not only in layout:
+
+- **A dialog writes its own page.** **OK** stores the keys it shows, **Cancel**
+  stores nothing, and there is no program-wide save left to press too late. The four
+  API keys still go to `config_local.json` and never to `config.json`.
+- **A page is a table, not a layout.** `src/gui/SettingsPages.cpp` holds the eight
+  tables of rows, each naming its setting through a `Config` member pointer;
+  `src/gui/SettingsForm.h` holds the row measurement, the field get and put, a row's
+  buttons and the scroll arithmetic. Both are compiled into `mo_core`, so they are
+  testable without a window (`tests/test_settings_pages.cpp`).
+- **Numbers step, and they cannot leave their range.** Every number row carries `-`
+  and `+` that step by that row's own step between its own limits; a typed value is
+  clamped the way `Config.cpp` clamps a config file, and a value that is not a
+  number is refused with the row named while the dialog stays open.
+- **Labels are measured, not guessed.** Each page's label column is measured with a
+  GDI copy of its own label font and clamped to 150-280 px. `Movie height p` was
+  clipped at the narrow end of the old fixed column; three labels were also reworded
+  to say what they mean (`Movie height (px)`, `TV height (px)`,
+  `Silent before (year)`). Note rows are measured too, so a note that wraps to four
+  lines gets four lines and the dialog is tall enough for them.
+- **The window got smaller.** The minimum fell from 1000×740 to 980×600: the wider
+  number existed only so the Settings tab could show its fields, all fifteen of their
+  numbers and the Plex column at once. Eleven tabs need 946 px of client, and a
+  settings dialog puts no demand on the window behind it.
+- **About, with a build stamp.** Help → **About Media Organizer** draws the program's
+  artwork as a 128 px square - `assets/app.png`, the same PNG embedded in the
+  executable and used for the title bar and taskbar icon - then the program's name,
+  the version, the moment this build was compiled, a short account of what the
+  program does, and OK. The stamp is regenerated on every build; a rebuild whose only
+  change was re-embedding the artwork moved the stamp, which is the proof that it
+  identifies the executable in front of you rather than the version string it shares
+  with an older one.
+- **The UseCase menu is there but empty**, one greyed "(no actions added yet)"
+  entry, because the menu is for immediate actions and which ones belong there is
+  still being decided.
+- **Log messages name the dialog that owns a switch.** "Every quarantine rule is
+  switched off" now points at **File > Settings > Quarantine rules**, and the
+  review-plan, prune-rows, split-encode-folder, Plex-drive and probe-allowance
+  messages and comments were retargeted the same way.
+
+**One bug the re-plumbing exposed.** The dialog builds a page's rows and then creates
+their buttons, and the captions were looked up by the nth button on the page rather
+than by the row's own list. On the Encoding dialog - whose early rows carry pickers -
+every number row therefore drew **two `...` buttons instead of `-` and `+`**. The
+decision now lives in `rowButtonsFor` / `rowButtonLabel` next to the row definition,
+where it can be tested: the suite asserts that a stepper appears only on a number
+row, that every button on every page has a caption, and that a row that both picks
+and tests gets two distinct buttons. Verified live: three `+` clicks took
+**Black seam (s)** from 0.6 to 0.75, and forty `-` clicks stopped exactly at that
+row's 0.05 floor instead of going under it.
+
+Verified against the built window, on a scratch `MEDIAORGANIZER_HOME`: each of the
+eight dialogs opened, sized to its own page and closed; **Cancel** left
+`config.json` byte-for-byte unchanged while OK wrote only its own keys, with the
+four keys landing in `config_local.json`; a typed `99999` in **Max name length**
+came back stored as 255; **Test TMDB** and **Test TVDB** ran as jobs from the
+Connections dialog and wrote their log files; the drives editor opened from a
+dialog's list row, and cancelling the **dialog** afterwards still left
+`config.json` untouched; a folder list typed straight into a dialog's row came back
+in `config.json` as exactly those entries after **OK**; and the window was taken to
+its new 980×600 floor - and refused to go below it - with the menu bar, all eleven
+tabs, the toolbar, the grid, the divider, the log and the status line all still on
+screen.
+
+No engine rule, default or config key moved, so the same config still produces the
+same plan; the config block is still called `"advanced"`. The suite went from
+14,346 checks to 6,322 because the Settings tab's own layout suite - its sweeps over
+window heights, log heights, scroll offsets and Advanced-block column arrangements -
+went with the tab; `tests/test_settings_pages.cpp` now covers the pages, the fields,
+the measured heights and the dialogs' scroll arithmetic instead.
+
 ## 0.19.1 - 2026-12-17 (a short file gets cut, and 313 more names say where they go)
 
 Two things the 0.18 write-up had left on the record as known gaps, done in one
