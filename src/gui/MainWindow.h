@@ -71,7 +71,8 @@ private:
     void onLButtonUp(POINT p);
     void onLButtonDblClk(POINT p);
     void onMouseMove(POINT p);
-    void onWheel(POINT p, int notches);
+    void onWheel(POINT p, int notches, bool shift);
+    void onWheelX(POINT p, int notches);
     void onCommand(WPARAM wParam);
     void onAppLog(PostedLog* m);
     void onAppProgress(PostedProgress* m);
@@ -91,6 +92,7 @@ private:
     void rememberWindowSettings();       // ... and back to config.json
     void resetLogHeight();               // double-click on the log divider
     bool overLogGrip(POINT p) const;     // the divider's eight-pixel hit band
+    bool overGrid(POINT p) const;       // anywhere inside the grid, header included
     void layoutWidgets(RECT client);     // assign all widget rects
     void layoutSettingsForm();           // position native edits
     void showSettingsForm(bool visible);
@@ -117,6 +119,8 @@ private:
                          const gp::Font& bold);  // the strip above the grid
     std::wstring statusLine();
     void addLocalLog(int level, const std::wstring& text);
+    void updateColumnEdgeTimer();    // keeps a border dragged to the grid's edge growing
+    void setDragCapture(bool on);    // keeps a drag's mouse messages coming off-window
     double visibleFrac() const;
 
     static LRESULT CALLBACK WndProcThunk(HWND, UINT, WPARAM, LPARAM);
@@ -240,6 +244,8 @@ private:
     // column *name* (and in config.json), so it survives a column being renamed.
     std::map<int, std::pair<std::wstring, bool>> tabSort_;
     int gridHoverEdge_ = -1;           // header border under the mouse, for the cursor
+    bool gridXThumbHot_ = false;       // sideways thumb under the mouse
+    bool edgeTimerOn_ = false;         // timer growing a column dragged to the grid's edge
     LogView log_;
     // The log pane's height is the user's: the divider between grid and log
     // drags it, and it is kept in config.json (`log_height`).

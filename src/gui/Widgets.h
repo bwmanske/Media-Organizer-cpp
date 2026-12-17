@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "gui/GridScroll.h"
 #include "gui/Theme.h"
 
 namespace mo {
@@ -43,7 +44,10 @@ struct CheckBox {
 };
 
 // Virtual list grid: fixed columns, string cells, optional leading checkbox
-// column, single selection, wheel + scrollbar scrolling.
+// column, single selection, wheel + scrollbar scrolling. The columns are wider
+// than the window if the user made them so: the check column stays pinned at the
+// left, the data columns slide under the vertical track, and a sideways thumb
+// along the bottom moves the view. See gui/GridScroll.h for the arithmetic.
 struct Grid {
     struct Column {
         std::wstring title;
@@ -59,8 +63,11 @@ struct Grid {
     bool showCheck = true;
     int sel = -1;
     int firstVisible = 0;      // top row index
+    int scrollX = 0;           // px the columns are scrolled sideways
     bool draggingThumb = false;
+    bool draggingHThumb = false;
     int dragOffset = 0;
+    int hDragOffset = 0;
     gp::Rect rc{0, 0, 0, 0};   // outer rect assigned by the owner
 
     // Header interaction. A column header is clickable: the owner re-orders its
@@ -74,6 +81,13 @@ struct Grid {
     int dragCol = -1;
     int dragStartX = 0;
     int dragStartWidth = 0;
+    // How far the view was scrolled when this border drag began. A column's width
+    // comes from where the pointer is *and* from the ground the view covered while
+    // the drag was running - the pointer cannot leave the window, so a border taken
+    // to the edge of the view keeps widening the column only because the content
+    // slides under it. scrollX itself is the only record of that ground, which is
+    // why the width is always recomputed from it rather than accumulated.
+    int dragStartScroll = 0;
 
     void setRows(std::vector<std::vector<std::wstring>> newRows) {
         rows = std::move(newRows);
@@ -88,43 +102,68 @@ struct Grid {
         for (size_t i = 0; i < dimmed.size() && i < flags.size(); ++i)
             dimmed[i] = flags[i];
     }
-    int bodyHeight() const { return std::max(0, rc.Height - Theme::kHeaderRowHeight); }
+    int checkWidth() const { return showCheck ? 24 : 0; }
+    // The sideways bar costs the rows a track along the bottom of the grid.
+    int bodyHeight() const { return gridBodyHeight(rc.Height, needsXScroll()); }
     int visibleRows() const { return std::max(1, bodyHeight() / Theme::kRowHeight); }
     int lastVisible() const { return std::min((int)rows.size(), firstVisible + visibleRows()); }
     int listWidth() const {
-        int w = showCheck ? 24 : 0;
+        int w = checkWidth();
         for (const auto& c : columns) w += c.width;
         return w;
     }
+    // What the columns are drawn in: the grid less the vertical thumb track, whose
+    // room is always kept so the column layout does not move when a bar appears.
+    int areaWidth() const { return gridColumnAreaWidth(rc.Width); }
+    int areaRight() const { return rc.X + areaWidth(); }
+    bool needsXScroll() const { return gridNeedsXScroll(areaWidth(), listWidth()); }
+    int maxScrollX() const { return gridMaxScrollX(areaWidth(), listWidth()); }
+    void clampScrollX() { scrollX = gridClampScrollX(areaWidth(), listWidth(), scrollX); }
+    void scrollXDelta(int dx) {
+        scrollX = gridClampScrollX(areaWidth(), listWidth(), scrollX + dx);
+    }
+    // Screen x of a column's left border. The check column is pinned at the left,
+    // so only the data columns carry the scroll.
+    int columnLeft(int colIdx) const;
     gp::Rect checkRect(int rowIdx) const;
     gp::Rect cellRect(int rowIdx, int colIdx) const;
     gp::Rect thumbRect() const;
+    // The sideways bar: its track along the bottom edge of the grid and the thumb
+    // in it. Both are drawn - and hit-tested - only while needsXScroll() holds.
+    gp::Rect xTrackRect() const;
+    gp::Rect xThumbRect() const;
+    bool xThumbContains(POINT p) const;
+    // Grabbing the thumb, and clicking the track beside it, which pages the view by
+    // most of a screen toward where the click landed.
+    void beginXScrollDrag(POINT p);
+    void dragXThumbTo(POINT p);
+    void pageXScroll(POINT p);
     // Returns row index for a point inside the body, or -1.
     int rowAt(POINT p) const;
     // Header hit tests. headerColAt answers which column the point sits over in
     // the header band (-1 outside it); edgeColAt answers which column's *right
-    // border* the point is grabbing, which is what a resize drag needs.
+    // border* the point is grabbing, which is what a resize drag needs. Both work
+    // on the scrolled view: a column that has slid off either side is not there.
     int headerColAt(POINT p) const;
     int edgeColAt(POINT p, int slack = 5) const;
     void beginColumnDrag(int col, POINT p);
-    // Applies the drag to the column width and returns the new width.
+    // Applies the drag to the column width and returns the new width. A border
+    // dragged to the right edge of the view takes the view with it, which is how a
+    // column becomes wider than the window.
     int dragColumnTo(POINT p);
-    // The widest a column may become: the grid body has no horizontal scroll, so
-    // a column can only grow by the room the grid still has. Everything else
-    // (the check column, the other columns, the scrollbar track) is subtracted.
+    // Non-zero while a width drag has pulled the dragged column's border past the
+    // right edge of the view - the amount the view has to scroll to bring it back.
+    int edgeScrollWant() const;
+    // The widest a column may become. It is no longer the room the grid happens to
+    // have - the body scrolls sideways, so one column can hold a whole path - only
+    // the cap that keeps the scroll range in hand.
     int maxColumnWidth(int col) const;
     // The longest cell in a column as it would be drawn, never wider than
     // maxColumnWidth - what double-clicking a header border asks for.
     int fitColumnWidth(gp::Graphics& g, const gp::Font& font, int col, int maxRows) const;
-    // Brings the row of columns back inside the grid. Used when the widths on
-    // screen came from a wider window (config.json): the body does not scroll
-    // sideways, so every column is scaled by the same factor - the ratios the user
-    // set survive - and the widest give up only the last few pixels, down to
-    // kMinColumnWidth.
-    void fitToAvailableWidth();
-    static constexpr int kMinColumnWidth = 44;
-    static constexpr int kMaxColumnWidth = 1600;
-    static constexpr int kScrollTrack = 10;   // the thumb track, at the right edge
+    static constexpr int kMinColumnWidth = kGridMinColumnWidth;
+    static constexpr int kMaxColumnWidth = kGridMaxColumnWidth;
+    static constexpr int kScrollTrack = kGridTrack;   // the thumb track, both ways
     void scrollDelta(int rowsDelta);
     void draw(gp::Graphics& g, POINT mouse, const gp::Font& font, const gp::Font& bold) const;
 };

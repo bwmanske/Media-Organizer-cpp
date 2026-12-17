@@ -28,6 +28,17 @@ namespace mo {
 
 namespace fs = std::filesystem;
 
+namespace {
+
+// A column border dragged to the right edge of the grid keeps growing while the
+// pointer is held there. Mouse messages stop when the pointer stops, so a timer
+// supplies the steps: without it a column would freeze at the width of the window,
+// which is the limit the sideways bar exists to remove.
+constexpr UINT_PTR kColumnEdgeTimer = 0x4D01;
+constexpr UINT kColumnEdgeMs = 120;   // one 10 px step every 120 ms at the edge
+
+} // namespace
+
 const wchar_t* MainWindow::kClassName = L"MediaOrganizerMainWindow";
 
 MainWindow::MainWindow(HINSTANCE instance)
@@ -397,9 +408,11 @@ void MainWindow::layoutWidgets(RECT client) {
     formPitch_ = tab_ == TAB_SETTINGS ? split.rowPitch : kFormPitch;
     // Widths come from what the user set for this tab, not from the last window's
     // fit: dragging a `file` column wide and then widening the window shows the
-    // wide column again instead of keeping the shrunken one.
+    // wide column again instead of keeping the shrunken one. A narrower window no
+    // longer squeezes them either - the grid scrolls sideways - so the only thing
+    // the layout has to do is keep the scroll position inside the new range.
     for (auto& c : grid_.columns) c.width = columnWidth(tab_, c.title);
-    grid_.fitToAvailableWidth();   // widths saved in a wider window must fit this one
+    grid_.clampScrollX();
     logGrip_ = gp::Rect(client.left + 8, bottom - Theme::kLogGripHeight, W - 16,
                         Theme::kLogGripHeight);
     log_.rc = gp::Rect(client.left, bottom, W, shownLogH);
@@ -692,6 +705,15 @@ bool MainWindow::overLogGrip(POINT p) const {
            p.y < logGrip_.Y + logGrip_.Height;
 }
 
+// Anywhere inside the grid - header, rows or either thumb track. The wheel and the
+// cursor both ask "is this pointer over the grid", and the answer has to include the
+// bottom track, which is where the sideways bar is.
+bool MainWindow::overGrid(POINT p) const {
+    return grid_.rc.Width > 0 && p.x >= grid_.rc.X &&
+           p.x < grid_.rc.X + grid_.rc.Width && p.y >= grid_.rc.Y &&
+           p.y < grid_.rc.Y + grid_.rc.Height;
+}
+
 // Double-click on the divider between grid and log: back to the default height.
 void MainWindow::resetLogHeight() {
     if (logHeight_ == Theme::kLogHeight) return;
@@ -800,10 +822,22 @@ void MainWindow::refreshGrid() {
         grid_.sortCol = sortIndexFor(tab_, plans_[tab_].columns);
     }
     const PlanTable& p = plans_[tab_];
+    // Scrolling sideways belongs to the table on the screen, not to the tab: a
+    // different set of columns starts at its left edge, while re-listing the same
+    // one - a sort, a refresh, a new plan from the same job - keeps showing whatever
+    // part of it the user had scrolled to.
+    const bool sameColumns = [&] {
+        if (grid_.columns.size() != p.columns.size()) return false;
+        for (size_t i = 0; i < p.columns.size(); ++i)
+            if (grid_.columns[i].title != p.columns[i]) return false;
+        return true;
+    }();
     grid_.columns.clear();
     for (const auto& c : p.columns)
         grid_.columns.push_back(Grid::Column{c, columnWidth(tab_, c)});
     grid_.setRows(p.rows);
+    if (!sameColumns) grid_.scrollX = 0;
+    grid_.clampScrollX();
     if (grid_.sortCol >= 0 && (!isPlanTab(tab_) || planRows_[tab_].empty())) {
         // A report table has no index list behind it, so the rows sort here; a
         // plan table was already sorted in buildPlanTable, together with the
@@ -1975,6 +2009,7 @@ void MainWindow::onLButtonDown(POINT p) {
         // The height the divider is *drawn* at, which on the Settings tab is less
         // than the height the user set - that tab shows only what the form leaves.
         dragLogStartHeight_ = log_.rc.Height;
+        setDragCapture(true);
         InvalidateRect(hwnd_, nullptr, FALSE);
         return;
     }
@@ -1988,6 +2023,7 @@ void MainWindow::onLButtonDown(POINT p) {
     const int edge = grid_.edgeColAt(p);
     if (edge >= 0) {
         grid_.beginColumnDrag(edge, p);
+        setDragCapture(true);
         InvalidateRect(hwnd_, nullptr, FALSE);
         return;
     }
@@ -2004,6 +2040,25 @@ void MainWindow::onLButtonDown(POINT p) {
             p.y <= thumb.Y + thumb.Height) {
             grid_.draggingThumb = true;
             grid_.dragOffset = p.y - thumb.Y;
+            setDragCapture(true);
+            return;
+        }
+    }
+    // The sideways bar, same two gestures: the thumb is dragged, and a click on the
+    // track beside it pages the columns that way. Checked before the rows because
+    // the track lies along the bottom of the grid, where a row hit test would also
+    // answer.
+    if (grid_.needsXScroll()) {
+        if (grid_.xThumbContains(p)) {
+            grid_.beginXScrollDrag(p);
+            setDragCapture(true);
+            return;
+        }
+        const gp::Rect track = grid_.xTrackRect();
+        if (p.x >= track.X && p.x < track.X + track.Width && p.y >= track.Y &&
+            p.y < track.Y + track.Height) {
+            grid_.pageXScroll(p);
+            InvalidateRect(hwnd_, nullptr, FALSE);
             return;
         }
     }
@@ -2037,16 +2092,22 @@ void MainWindow::onLButtonUp(POINT) {
     // drag); the release is the moment to write it out, so one config write
     // follows one drag rather than one per mouse move.
     const bool endedColumnDrag = grid_.draggingCol;
+    const bool endedLogDrag = draggingLog_;
+    const bool endedAnyDrag = endedColumnDrag || endedLogDrag || grid_.draggingThumb ||
+                              grid_.draggingHThumb || draggingSettings_;
     grid_.draggingThumb = false;
+    grid_.draggingHThumb = false;
     grid_.draggingCol = false;
     grid_.dragCol = -1;
     draggingSettings_ = false;
-    if (draggingLog_) {
-        draggingLog_ = false;
-        rememberWindowSettings();   // the log keeps the height you gave it
-    } else if (endedColumnDrag) {
-        rememberWindowSettings();
-    }
+    draggingLog_ = false;
+    // Releasing the capture sends WM_CAPTURECHANGED, which ends a running drag: the
+    // flags are already down by then, so that path cannot re-enter this one.
+    if (endedAnyDrag) setDragCapture(false);
+    if (endedColumnDrag) updateColumnEdgeTimer();   // stops the edge timer
+    // Both dividers and both kinds of column are settings, so the release is what
+    // writes them out - one config write per drag, not one per mouse move.
+    if (endedLogDrag || endedColumnDrag) rememberWindowSettings();
 }
 
 void MainWindow::onLButtonDblClk(POINT p) {
@@ -2124,6 +2185,9 @@ void MainWindow::onMouseMove(POINT p) {
         const int w = grid_.dragColumnTo(p);
         if (w > 0 && grid_.dragCol >= 0 && grid_.dragCol < (int)grid_.columns.size())
             colWidths_[{tab_, grid_.columns[grid_.dragCol].title}] = w;
+        // Past the edge of the grid the drag needs steps the pointer is not going to
+        // send, so the timer takes over until it comes back inside.
+        updateColumnEdgeTimer();
         mouse_ = p;
         InvalidateRect(hwnd_, nullptr, FALSE);
         return;
@@ -2143,6 +2207,13 @@ void MainWindow::onMouseMove(POINT p) {
         InvalidateRect(hwnd_, nullptr, FALSE);
         return;
     }
+    // Sideways thumb drag: the columns follow the pointer along the bottom track.
+    if (grid_.draggingHThumb) {
+        grid_.dragXThumbTo(p);
+        mouse_ = p;
+        InvalidateRect(hwnd_, nullptr, FALSE);
+        return;
+    }
     // Hover tracking: only repaint when the hovered button changes.
     int prevHover = -1, newHover = -1;
     for (const auto& b : buttons_)
@@ -2155,11 +2226,42 @@ void MainWindow::onMouseMove(POINT p) {
     const int edge = grid_.edgeColAt(p);
     const bool edgeChanged = edge != gridHoverEdge_;
     gridHoverEdge_ = edge;
+    const bool xThumbHot = grid_.xThumbContains(p);
+    const bool xThumbChanged = xThumbHot != gridXThumbHot_;
+    gridXThumbHot_ = xThumbHot;
     const bool onGrip = overLogGrip(p);
     const bool gripChanged = onGrip != logGripHover_;
     logGripHover_ = onGrip;
-    if (prevHover != newHover || edgeChanged || gripChanged)
+    if (prevHover != newHover || edgeChanged || gripChanged || xThumbChanged)
         InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+// A column border dragged past the right edge of the grid: the pointer has nowhere
+// left to go, so mouse messages stop and the column would freeze at the width of the
+// window. While the border sits outside the view a timer supplies the same steps the
+// pointer would, and it stops the moment the border comes back inside.
+void MainWindow::updateColumnEdgeTimer() {
+    // The steps are wanted while the dragged border sits outside the view, and only
+    // while the column can still grow: one that has reached the cap needs no more,
+    // and a timer that keeps firing would repaint the grid for nothing.
+    const bool atCap = grid_.dragCol >= 0 && grid_.dragCol < (int)grid_.columns.size() &&
+                       grid_.columns[grid_.dragCol].width >= grid_.maxColumnWidth(grid_.dragCol);
+    const bool want = grid_.draggingCol && !atCap && grid_.edgeScrollWant() > 0;
+    if (want == edgeTimerOn_) return;
+    edgeTimerOn_ = want;
+    if (want) SetTimer(hwnd_, kColumnEdgeTimer, kColumnEdgeMs, nullptr);
+    else KillTimer(hwnd_, kColumnEdgeTimer);
+}
+
+// Win32 sends WM_MOUSEMOVE to a window only while the pointer is inside it, and
+// WM_LBUTTONUP only to the window the pointer is over, so a drag that leaves the
+// client area stops moving and may never end. Capturing the mouse for the length of
+// a drag keeps both coming - in client coordinates, which is what every drag here
+// already expects - and is what lets a column keep growing past the edge of the
+// window instead of stopping at it.
+void MainWindow::setDragCapture(bool on) {
+    if (on) SetCapture(hwnd_);
+    else if (GetCapture() == hwnd_) ReleaseCapture();
 }
 
 double MainWindow::visibleFrac() const {
@@ -2167,7 +2269,14 @@ double MainWindow::visibleFrac() const {
     return std::min(1.0, (double)grid_.visibleRows() / (double)grid_.rows.size());
 }
 
-void MainWindow::onWheel(POINT p, int notches) {
+void MainWindow::onWheel(POINT p, int notches, bool shift) {
+    // Shift + wheel over the grid scrolls it sideways, which is how a keyboard-free
+    // mouse reaches the columns that run past the window; a wheel with a tilt sends
+    // the same movement through WM_MOUSEHWHEEL.
+    if (shift && tab_ != TAB_SETTINGS && overGrid(p)) {
+        onWheelX(p, notches);
+        return;
+    }
     // The Settings tab has no grid to scroll: there the form and the Advanced block
     // are the content, and they scroll when they do not fit above the log.
     if (tab_ == TAB_SETTINGS && settingsScrollMax_ > 0 &&
@@ -2185,6 +2294,12 @@ void MainWindow::onWheel(POINT p, int notches) {
         log_.scrollDelta(notches);
         InvalidateRect(hwnd_, nullptr, FALSE);
     }
+}
+
+void MainWindow::onWheelX(POINT, int notches) {
+    if (tab_ == TAB_SETTINGS || !grid_.needsXScroll()) return;
+    grid_.scrollXDelta(-notches * kGridWheelStep);
+    InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
 void MainWindow::onCommand(WPARAM wParam) {
@@ -2390,17 +2505,30 @@ LRESULT MainWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
     case WM_LBUTTONDBLCLK:
         onLButtonDblClk(POINT{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)});
         return 0;
+    case WM_CAPTURECHANGED:
+        // Something else took the mouse - a system shortcut, another window - so no
+        // WM_LBUTTONUP is coming. End any drag that was running: leaving one live
+        // would mean a column still growing with no button held down.
+        if (grid_.draggingCol || grid_.draggingThumb || grid_.draggingHThumb ||
+            draggingLog_ || draggingSettings_)
+            onLButtonUp(mouse_);   // the point is not used; the drag is what ends
+        return 0;
     case WM_MOUSEMOVE:
         onMouseMove(POINT{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)});
         return 0;
     case WM_SETCURSOR: {
         // Over the border between two grid headers the cursor turns into the
         // resize arrow, so the draggable edge is findable; over the grid/log
-        // divider it turns into the vertical one.
+        // divider it turns into the vertical one; over the sideways thumb it turns
+        // into the horizontal one, because that thumb is what moves the columns.
         POINT pt{GET_X_LPARAM(GetMessagePos()), GET_Y_LPARAM(GetMessagePos())};
         ScreenToClient(hwnd_, &pt);
         if (overLogGrip(pt)) {
             SetCursor(LoadCursorW(nullptr, IDC_SIZENS));
+            return TRUE;
+        }
+        if (tab_ != TAB_SETTINGS && grid_.xThumbContains(pt)) {
+            SetCursor(LoadCursorW(nullptr, IDC_SIZEWE));
             return TRUE;
         }
         if (tab_ != TAB_SETTINGS && grid_.edgeColAt(pt) >= 0) {
@@ -2409,10 +2537,32 @@ LRESULT MainWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         }
         return DefWindowProcW(hwnd_, msg, wParam, lParam);
     }
+    case WM_TIMER:
+        if (wParam == kColumnEdgeTimer && grid_.draggingCol) {
+            // One more step of a column being dragged wider than the grid, with the
+            // pointer held at its edge.
+            const int w = grid_.dragColumnTo(mouse_);
+            if (w > 0 && grid_.dragCol >= 0 && grid_.dragCol < (int)grid_.columns.size())
+                colWidths_[{tab_, grid_.columns[grid_.dragCol].title}] = w;
+            InvalidateRect(hwnd_, nullptr, FALSE);
+            // Re-read the answer: a column that has reached the cap needs no further
+            // steps, and a parked pointer sends no mouse message that would notice.
+            updateColumnEdgeTimer();
+            return 0;
+        }
+        return DefWindowProcW(hwnd_, msg, wParam, lParam);
     case WM_MOUSEWHEEL: {
         POINT pt{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
         ScreenToClient(hwnd_, &pt);
-        onWheel(pt, GET_WHEEL_DELTA_WPARAM(wParam) / WHEEL_DELTA);
+        onWheel(pt, GET_WHEEL_DELTA_WPARAM(wParam) / WHEEL_DELTA,
+                (GET_KEYSTATE_WPARAM(wParam) & MK_SHIFT) != 0);
+        return 0;
+    }
+    case WM_MOUSEHWHEEL: {
+        // A wheel with a tilt, or a trackpad's two-finger sideways swipe.
+        POINT pt{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+        ScreenToClient(hwnd_, &pt);
+        onWheelX(pt, GET_WHEEL_DELTA_WPARAM(wParam) / WHEEL_DELTA);
         return 0;
     }
     case WM_CTLCOLOREDIT:

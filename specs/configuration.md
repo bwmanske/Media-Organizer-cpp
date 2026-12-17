@@ -374,7 +374,7 @@ run leaves both keys as the window left them.
 | `grid_views` | `{}` | one entry per tab, keyed by the tab's name in lower case: `dashboard`, `inventory`, `cleanup`, `duplicates`, `tv`, `movies`, `review`, `apply`, `quarantine`, `plex` |
 | `grid_views.<tab>.sort_column` | none | the column that tab's grid was left sorted by, stored by **name**. A report with different columns, or a plan not built yet, simply has nothing to sort: the entry is ignored until its column comes back |
 | `grid_views.<tab>.sort_ascending` | `true` | `false` is Z-A |
-| `grid_views.<tab>.column_widths` | `{}` | column title -> width in pixels, as dragged or as fitted to content. A window narrower than the widths asks for shows them scaled down instead of running off the edge - every column by the same factor, so the ratios the user set survive - and the widths come back unscaled when the window is widened again. A resize never rewrites these numbers |
+| `grid_views.<tab>.column_widths` | `{}` | column title -> width in pixels, as dragged or as fitted to content, between a 44 px floor and a 2,400 px ceiling. The numbers are stored as given and drawn as stored: a window narrower than they ask for scrolls the grid sideways rather than scaling them down, so a wide `file_path` column stays readable and widening the window simply shows more of the same widths. A resize never rewrites these numbers |
 
 Values that are not numbers, or an entry that is not an object, are ignored rather
 than fatal: the window's own defaults are a safer answer to a hand-edit than

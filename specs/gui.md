@@ -22,9 +22,21 @@ GDI+; any toolkit (Qt, wxWidgets, SwiftUI, web) can satisfy them.
     always withdraws the change under the row it sits on.
     The border between two headers drags that column's width (grab target
     highlighted under the mouse, resize cursor): a column keeps a sensible
-    minimum and can never be widened past the room the grid has, since the body
-    does not scroll sideways; double-clicking a border fits the column to its
-    content. Widths are remembered per tab and column.
+    minimum and may be dragged as wide as 2,400 px - wider than the window, if
+    that is what a path needs; double-clicking a border fits the column to its
+    content, to the same ceiling. Widths are remembered per tab and column.
+    Columns that do not fit the grid are **scrolled sideways, never squeezed to
+    fit**: while they do not fit, a 10 px thumb track appears along the grid's
+    bottom edge, the check column stays pinned at the left, and the data columns
+    slide under the vertical track - whose room is always reserved, so the column
+    layout does not shift when a job adds enough rows to need that bar. Drag the
+    thumb, click the track beside it to page most of a width that way, or use the
+    wheel: a tilt, or **Shift** + wheel over the grid, moves the view 80 px a
+    notch. Dragging a column border past the right edge of the view takes the view
+    with it - a bounded 10 px per mouse message, and on a timer while the pointer
+    waits at the edge, since a parked pointer sends none - which is how a column
+    becomes wider than the window in the first place. While the bar is shown the
+    rows give up its 10 px of height.
     One row is not sorted with the rest: the Dashboard's **TOTAL** row stays last
     under any sort of any column, since it is the sum of the rows above it.
     The sort, the widths and the log height are window state and are written to

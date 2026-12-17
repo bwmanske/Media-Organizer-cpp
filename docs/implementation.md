@@ -712,16 +712,40 @@ only when there is something to scroll - drags through `onLButtonDown`/`onMouseM
 `onLButtonUp`, with the hit box grown to the cursor so the thumb can be grabbed at the
 bottom of its travel. Entering the tab resets the scroll to the top.
 
-Widths that were saved in a wider window are re-fitted rather than trusted:
-`layoutWidgets` re-reads every column's width from `columnWidth()` (the width the
-user set, or the default for that column name) and then calls
-`Grid::fitToAvailableWidth`, which scales all columns by one factor - so `file`
-staying twice as wide as `to` is preserved - and lets the widest give the last few
-pixels if the 44 px floor left the row over. Taking it all off the widest column
-instead collapsed a 548 px `file` to the minimum beside an untouched 430 px `why`.
-Because the widths are re-read each pass, a narrow window only borrows them: widen
-the window and the 548 px column is back, and nothing written to `config.json`
-changes on a resize.
+Widths that were saved in a wide window are trusted, not rescaled: `layoutWidgets`
+re-reads every column's width from `columnWidth()` (the width the user set, or the
+default for that column name) and then calls `Grid::clampScrollX()`, which only
+brings the sideways scroll back inside the range the current widths allow. Until
+0.16 that same pass called `Grid::fitToAvailableWidth`, which scaled every column by
+one factor so the list always fitted the window - which meant a `file_path` column
+could never be wide enough for a long path, and a layout built in a wide window
+arrived in a narrow one shrunk. (That scaling had itself replaced taking the shortfall
+off the widest column alone, which collapsed a 548 px `file` to the minimum beside an
+untouched 430 px `why`.) All of the sideways arithmetic - the column area (the grid
+less the vertical track, whose 10 px is always reserved so a layout does not move when
+a bar appears), whether the bar is needed, the body height it costs, the scroll range,
+the thumb's width and place, and how far a dragged border has left the view - lives in
+`src/gui/GridScroll.h`, header-only like `SettingsLayout.h`, because `mo_tests` links
+`mo_core` and cannot reach `src/gui/Widgets.cpp`. `tests/test_grid_scroll.cpp` drives
+that header, including a copy of `Grid::dragColumnTo`'s loop so the past-the-edge
+growth and its exact return are checked without opening a window. Drawing follows the
+same rule as the Settings block: the header band, the row band and the thumb band are
+each clipped with a `gp::Region`, so a column that has slid past the grid's edge
+cannot paint over the window beside it.
+
+The edge growth is a **timer**, not a mouse handler, because a pointer parked at the
+edge of the window stops sending messages: `Grid::edgeScrollWant()` reports how far the
+dragged border has left the view, and `MainWindow::updateColumnEdgeTimer()` arms or stops
+a 120 ms `WM_TIMER` (`kColumnEdgeTimer`) on that answer at every step of the drag, at the
+end of the timer's own step, and when the drag ends. One step feeds the same
+`Grid::dragColumnTo` a mouse move would, so the width always comes from
+`gridDraggedWidth(startWidth, pointerX, startPointerX, scrollX - dragStartScroll, cap)`:
+recomputing from `scrollX` rather than accumulating is what makes a border dragged out
+and back land on exactly the width it started at. Every drag also takes the mouse
+(`setDragCapture`, at each of the four arms - log divider, column border, vertical thumb,
+horizontal thumb - and released in `onLButtonUp` once the drag flags are down), and
+`WM_CAPTURECHANGED` ends whatever drag is live, so a drag that loses the pointer still
+finishes instead of following the cursor forever.
 
 `LogView` measures its rows from the **bottom** edge: `y` starts at `rc.Y +
 rc.Height` and each line is drawn in the band above it, so the newest entry sits

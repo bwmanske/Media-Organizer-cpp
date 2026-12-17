@@ -148,10 +148,21 @@ sort, so sorting the TV plan does not move the Movies plan.
 
 **Drag the border between two headers to resize a column** - the border lights up
 under the mouse and the cursor becomes the resize arrow - and **double-click a
-border** to make the column exactly as wide as its content. A column can only grow
-into the room the grid has, because the grid does not scroll sideways, so widening
-`file` eats the `to` and `why` columns until they run out. Widths are remembered
-per tab, and double-clicking a row still copies that row's path to the clipboard.
+border** to make the column exactly as wide as its content. A column may now be
+wider than the window: pull its border to the right edge of the grid and keep
+holding there, and the view scrolls along with the border, so `file` can be wide
+enough to read a whole path at once without eating the `to` and `why` columns. The
+widest a column may become is 2,400 px. Widths are remembered per tab, and
+double-clicking a row still copies that row's path to the clipboard.
+
+**When the columns are wider than the grid, a scroll bar appears along its bottom
+edge.** The columns keep the widths you gave them and the view slides sideways -
+nothing is squeezed down to fit. Drag the thumb, click the track on either side of
+it to page most of a screen that way, or use the wheel: a tilt wheel, or **Shift** +
+wheel over the grid, moves the view 80 px a notch. The check column stays pinned at
+the left, so rows can still be ticked while the rest of the row is off to the side,
+and the room for the vertical scroll bar is always kept, so the columns do not jump
+when a long plan adds that bar.
 
 One row does not move: on the **Dashboard** the **TOTAL** row stays at the bottom
 however the table is sorted, because it is the sum of the rows above it rather than

@@ -1,5 +1,53 @@
 # Version History
 
+## 0.16.0 - 2026-12-17 (the grid scrolls sideways, so a column can be wider than the window)
+
+The header bar has resized columns since 0.9.0, but a column could never be wider than
+the grid: `Grid::fitToAvailableWidth` scaled the whole list down to whatever the window
+happened to have, so a `file_path` column that wanted 1,200 px got the room left over,
+and widths saved in a wide window came back shrunk in a narrow one. Both limits are
+gone, replaced by the ordinary answer - the columns keep the widths they were given and
+the view slides.
+
+- **A sideways scroll bar along the bottom edge of the grid**, 10 px, drawn only while
+  the columns are wider than it: its thumb drags, a click on the track beside it pages
+  three quarters of a width that way, and the wheel reaches it two ways - a tilt
+  (`WM_MOUSEHWHEEL`) or **Shift** + wheel - 80 px a notch. The check column stays pinned
+  at the left, so a row can still be ticked while the rest of it is off to the side, and
+  the vertical track's 10 px is always taken out of the column area: a layout that
+  jumped sideways whenever a plan grew long enough to need that bar would be unreadable.
+  While the sideways bar is shown, the rows give up its 10 px of height.
+- **Dragging a column border past the right edge of the view takes the view with it** -
+  which is how a column becomes wider than a window, since the pointer cannot. The view
+  moves at most 10 px per mouse message, and because a pointer parked at the edge sends
+  no further messages, a 120 ms timer (`kColumnEdgeTimer`) keeps feeding that same step
+  while the dragged border sits outside the view. The width is recomputed from
+  `scrollX - dragStartScroll` at every step instead of accumulated, so a border dragged
+  out and back to the point it was grabbed leaves the column exactly as wide as it
+  started.
+- **The ceiling is now 2,400 px** (`kGridMaxColumnWidth`, floor 44) instead of the room
+  the grid has - so **double-clicking a border to fit it to its content** can finally
+  size a `file_path` column to the longest path it holds.
+- **Every drag takes the mouse** - `SetCapture` at each of the four arms (log divider,
+  column border, vertical thumb, sideways thumb), released once the drag flags are down,
+  with `WM_CAPTURECHANGED` ending whatever drag is live - so a resize that runs off the
+  window keeps going and always finishes.
+- `fitToAvailableWidth` is deleted rather than put behind a switch: the widths the user
+  set are the widths that are drawn, and an Advanced toggle for it would only ask the
+  user to guess which of two layouts a saved config means. The scroll arithmetic
+  (column area, whether the bar is needed, the body height it costs, the scroll range,
+  the thumb's width and place, how far a dragged border has left the view) lives in the
+  header-only `src/gui/GridScroll.h` - the same pattern as `SettingsLayout.h`, because
+  `mo_tests` links `mo_core` and cannot reach `src/gui/Widgets.cpp` - and the header
+  band, the row band and the thumb band are each clipped to the grid, so a column that
+  has slid past an edge cannot paint over the window beside it.
+- Verified on the live window, 1,084 px of client width: dragging the Dashboard's
+  `status` border to the edge of the window and holding there 3 s grew it to 1,017 px
+  (164 as it started, 619 of pointer travel, 234 of view scrolled), the thumb came out
+  486 px of a 1,068 px track for the resulting 2,323 px of columns, its left edge
+  tracked the scroll to the pixel through thumb drags and both wheel routes, and the
+  check column stayed pinned through all of it. **13,740 checks, 0 failures.**
+
 ## 0.15.0 - 2026-12-16 (two ways a season and episode get written, and what a retired share leaves behind)
 
 Two things the live library reported, in one release.

@@ -57,7 +57,10 @@ a scriptable CLI.
 - **Native GUI** — single window, dark theme, custom-drawn grid/log/
   progress, jobs on a worker thread. Grid headers are controls: click one to
   sort by that column (again to reverse), drag its border to resize,
-  double-click the border to fit it to the content. The progress bar prints what
+  double-click the border to fit it to the content. A column can be wider than
+  the window — the grid scrolls sideways for it (thumb along its bottom edge,
+  track click, tilt wheel or **Shift** + wheel), so a long path reads in one
+  piece. The progress bar prints what
   it is counting - `Looking up series on TVDB  -  10.20%  -  311 of 3048
   complete` - and a tree crawl counts the files first so the percent is real.
   Sorts, column widths and
@@ -130,7 +133,7 @@ scratch run. None of it is in git.
 - `docs/tests.md` — test suite
 - `docs/engineEvaluation.md` - measured behaviour on a real library (9,601
   unorganized files plus a 57,987-file curated Plex library, dry runs)
-- `docs/history.md` - version history (current: **0.15.0**)
+- `docs/history.md` - version history (current: **0.16.0**)
 - `specs/` — platform-independent specifications (porting target)
 
 ## Repository layout
