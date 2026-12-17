@@ -13,6 +13,35 @@ optional-safe: missing credentials or unreachable services degrade
 - Failure classifies the file (`ffprobe error` environmental,
   `File Corrupt` content error).
 
+## ffmpeg (optional, for the split-file job)
+
+- Located on `PATH` by name each time it is needed; missing ffmpeg is reported in the
+  row's notes, and the cut points fall back to the runtime proportions (flagged).
+- `ffmpeg -i <file> -vf "scale=160:-2,fps=12,blackdetect=d=<s>:pix_th=<0..1>" -an -f null NUL`
+  - down to 160 px at 12 fps because `blackdetect` is a per-pixel test and a full-rate
+  1080p decode would take longer than the encode it is guiding.
+- One run per scan window (head, middle, tail; one whole-file window for a short file),
+  each with its own time allowance. stdout is what is parsed: `black_start:`/`black_end:`
+  lines, everything else ignored.
+- Unlike HandBrakeCLI, ffmpeg copes with a long share path; a window that returns no
+  `black_start` on a path of 260 characters or more is retried once with the `\\?\` form.
+
+## HandBrakeCLI (optional, for the split-encode job)
+
+- Found by the configured path first, then `PATH`, then the usual install folders; a
+  configured path that does not exist is reported as such rather than searched around.
+- `HandBrakeCLI -i <source> -o <out>\<name>.part.mp4 --start-at seconds:<start>
+  --stop-at seconds:<duration> --preset-import-gui --preset "<name>"`. The `seconds:`
+  prefix is mandatory (a bare number is accepted, ignored, and the whole file is
+  encoded), `--stop-at` is a duration counted from `--start-at`, and the preset comes
+  from the user's own HandBrake GUI list rather than from options this program passes.
+- Nothing it writes is trusted until `ffprobe` has read its duration: see the encode
+  tolerances in [core-algorithms.md](core-algorithms.md) §11.
+- It cannot open a path of 260 characters or more, and does not accept the `\\?\`
+  spelling, so a long source is rewritten through a drive mapping for the run.
+- One child process per output file, its output kept in a log of its own, killed on
+  Cancel or on running out of its time allowance.
+
 ## TVDB API v4 (required for the tv job)
 
 - Base `https://api4.thetvdb.com/v4`.

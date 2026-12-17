@@ -4,6 +4,7 @@
 
 #include <shellapi.h>
 #include <shlobj.h>   // SHBrowseForFolder, for the data-folder picker
+#include <commdlg.h>  // GetOpenFileName, for the encoder picker
 
 #include <algorithm>
 #include <cmath>
@@ -18,6 +19,7 @@
 #include "core/PlanActions.h"
 #include "core/Quarantine.h"
 #include "core/SplitFiles.h"
+#include "core/SplitEncode.h"
 #include "core/StaleRows.h"
 #include "core/TmdbClient.h"
 #include "core/TvdbClient.h"
@@ -102,7 +104,10 @@ const wchar_t* const* MainWindow::fieldLabels() {
         // last four are numbers, the folders list is a row of its own.
         L"Split-encode folders (;)", L"Black seam (s)", L"Black pixels %",
         L"Scan window (s)", L"Scan max (s)", L"Max parts",
-        L"Split encode output folder"};
+        // The encode pass: the two settings on rows of their own, then the two
+        // numbers that stack under the split switches.
+        L"Split encode output folder", L"HandBrakeCLI path", L"Encode preset",
+        L"Encode max (s)", L"Retry passes"};
     return labels;
 }
 
@@ -226,7 +231,15 @@ void MainWindow::buildToolbar() {
         // stages one output file per episode. It never touches the source file, so
         // it is safe to run as often as the library changes.
         btn(ID_SPLIT_DETECT, L"Detect Split Files", true);
+        // The other half: HandBrakeCLI makes the staged files real. Costly enough
+        // (a 720p two-pass encode is minutes per episode) that the dry run shows
+        // what it would do and what it would cost first.
+        btn(ID_SPLIT_ENCODE, L"Encode Episodes", true);
         chk(ID_SHOW_SPLIT_CHUNKS, L"Show each episode", &splitChunksView_);
+        // Only once an encode pass has reported: its rows are this session's, not
+        // something the database keeps.
+        if (!splitRunTable_.rows.empty())
+            chk(ID_SHOW_SPLIT_RUN, L"Show encode run", &splitRunView_);
         break;
     case TAB_SETTINGS:
         btn(ID_SAVE_SETTINGS, L"Save Settings", true);
@@ -258,6 +271,10 @@ void MainWindow::buildToolbar() {
         // split-file episode outputs go in.
         btn(ID_BROWSE_DATA, L"...");
         btn(ID_BROWSE_SPLIT_OUT, L"...");
+        // The encoder is one program, so a file picker pointed at *.exe is the
+        // shortest way to name it - and the field may be left empty, in which case
+        // the job looks for HandBrakeCLI itself.
+        btn(ID_BROWSE_HANDBRAKE, L"...");
         // Advanced switches: drawn in the form body, positioned by
         // layoutSettingsForm, saved by "Save Settings".
         chk(ID_ADV_SPLIT_TITLES, L"Split 'Show - Episode' titles", &splitTitles_);
@@ -292,6 +309,11 @@ void MainWindow::buildToolbar() {
         chk(ID_ADV_SPLIT_CUTS, L"Find cuts in media", &splitCuts_);
         chk(ID_ADV_SPLIT_TVDB, L"TVDB lengths guide", &splitTvdb_);
         chk(ID_ADV_SPLIT_EST, L"Estimated cuts allowed", &splitEst_);
+        // The encode pass. Off by default, because an estimated cut can run a few
+        // seconds into an episode and an hour of encoding is the wrong way to find
+        // that out: the plan lists those rows flagged, and this says when to burn
+        // the time anyway.
+        chk(ID_ADV_SPLIT_ENC_FLAG, L"Encode estimated cuts", &splitEncFlag_);
         // The Plex library: what the scan records for the curated copies.
         chk(ID_ADV_PLEX_MARK, L"Plex rows = curated", &plexMark_);
         chk(ID_ADV_PLEX_HASH, L"Hash Plex files", &plexHash_);
@@ -318,6 +340,7 @@ void MainWindow::setJobButtonsEnabled(bool enabled) {
                             b.id == ID_TV || b.id == ID_MOVIES || b.id == ID_REVIEW ||
                             b.id == ID_APPLY || b.id == ID_QUARANTINE || b.id == ID_PLEX ||
                             b.id == ID_PRUNE_ROWS || b.id == ID_SPLIT_DETECT ||
+                            b.id == ID_SPLIT_ENCODE ||
                             b.id == ID_TEST_LLM || b.id == ID_TEST_TVDB ||
                             b.id == ID_TEST_TMDB ||
                             b.id == ID_SAVE_SETTINGS || b.id == ID_APPLY_ALL ||
@@ -921,14 +944,29 @@ void MainWindow::applyJobPlan(const std::wstring& script) {
     // tab whose button starts it. It is not a plan tab: nothing is waiting.
     else if (script == L"prune_stale_rows") tab = TAB_INVENTORY;
     // The split plan is staged in its own tables, not in plan_actions, so the tab
-    // is a report tab that happens to have a second view of the same plan.
-    else if (script == kSplitScript) tab = TAB_SPLIT;
+    // is a report tab that happens to hold several views of the same plan: the
+    // detect job's report, and the encode pass's.
+    else if (script == kSplitScript || script == kSplitEncodeScript) tab = TAB_SPLIT;
     if (tab >= 0 && !runner_->lastPlan.columns.empty()) {
         plans_[tab] = runner_->lastPlan;
         reportScript_[tab] = script;
     }
     if (tab == TAB_SPLIT && !runner_->lastPlan.columns.empty()) {
-        splitSourceTable_ = plans_[TAB_SPLIT];
+        if (script == kSplitScript) {
+            splitSourceTable_ = plans_[TAB_SPLIT];
+            splitRunView_ = false;
+        } else {
+            // The encode pass changes the chunk rows themselves - done, failed,
+            // measured, how long it took - so the per-episode view is re-read from
+            // the database rather than kept from the report.
+            splitRunTable_ = plans_[TAB_SPLIT];
+            splitRunView_ = true;
+            splitChunksView_ = true;
+            // The toolbar gains its "Show encode run" switch with the run: before
+            // it there was nothing to show, and after it there is a report worth
+            // going back to.
+            if (tab_ == TAB_SPLIT) buildToolbar();
+        }
         loadSplitTables();
         showSplitView();
     }
@@ -1484,7 +1522,7 @@ void MainWindow::layoutSettingsForm() {
         if (!edits_[i]) continue;
         const bool withButton = (i == kFieldSourceDrives || i == kFieldPlexDrives ||
                                  i == kFieldSplitRoots || i == kFieldSplitOut ||
-                                 i == kFieldDataDir);
+                                 i == kFieldSplitEncoder || i == kFieldDataDir);
         if (!withButton && isNumericField(i)) continue;
         const int y = formY0_ + fieldRow(i) * formPitch_;
         // A scrolled-off edit box is hidden rather than moved: it is a real window,
@@ -1501,6 +1539,7 @@ void MainWindow::layoutSettingsForm() {
                         : b.id == ID_EDIT_DRIVES      ? kFieldSourceDrives
                         : b.id == ID_EDIT_SPLIT_ROOTS ? kFieldSplitRoots
                         : b.id == ID_BROWSE_SPLIT_OUT ? kFieldSplitOut
+                        : b.id == ID_BROWSE_HANDBRAKE ? kFieldSplitEncoder
                         : b.id == ID_BROWSE_DATA      ? kFieldDataDir : -1;
         if (field < 0) continue;
         b.rc = gp::Rect(editX + drivesW + 6, formY0_ + fieldRow(field) * formPitch_ - 1,
@@ -1582,6 +1621,7 @@ const int* MainWindow::numericFields() {
         kFieldProbeMargin, kFieldProbeSpinUp,
         kFieldSplitBlackSeconds, kFieldSplitBlackPixels, kFieldSplitWindow,
         kFieldSplitTimeout, kFieldSplitMaxParts,
+        kFieldSplitEncodeTimeout, kFieldSplitEncodePasses,
     };
     return fields;
 }
@@ -1595,7 +1635,7 @@ int MainWindow::numericColumn(int index, int columns) {
     // with the switches about reading files. The split-file numbers join the
     // switches that use them, in the second column.
     static const int raw[kNumFieldCount] = {
-        0, 1, 1, -1, -1, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1,
+        0, 1, 1, -1, -1, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1,
     };
     const int plexCol = columns >= 3 ? 2 : 0;
     const int col = raw[index] < 0 ? plexCol : raw[index];
@@ -1721,6 +1761,8 @@ void MainWindow::loadSettingsForm() {
     set(kFieldSplitWindow, std::to_wstring(cfg.splitScanWindowSeconds));
     set(kFieldSplitTimeout, std::to_wstring(cfg.splitScanTimeoutSeconds));
     set(kFieldSplitMaxParts, std::to_wstring(cfg.splitMaxParts));
+    set(kFieldSplitEncodeTimeout, std::to_wstring(cfg.splitEncodeTimeoutSeconds));
+    set(kFieldSplitEncodePasses, std::to_wstring(cfg.splitEncodePasses));
     // The shortest black run that counts as a cut seam is a fraction of a second,
     // and the field should read "0.6" rather than "0.600000".
     {
@@ -1731,6 +1773,8 @@ void MainWindow::loadSettingsForm() {
     }
     set(kFieldSplitRoots, joinList(cfg.splitRoots));
     set(kFieldSplitOut, cfg.splitOutputRoot);
+    set(kFieldSplitEncoder, cfg.splitHandBrakePath);
+    set(kFieldSplitPreset, cfg.splitPreset);
     set(kFieldDataDir, cfg.dataDir);
     std::wstring noDialogue;
     for (size_t i = 0; i < cfg.languageNoDialogueTitles.size(); ++i) {
@@ -1767,6 +1811,7 @@ void MainWindow::loadSettingsForm() {
     splitCuts_ = cfg.splitDetectCuts;
     splitTvdb_ = cfg.splitUseTvdbRuntimes;
     splitEst_ = cfg.splitAllowEstimatedCuts;
+    splitEncFlag_ = cfg.splitEncodeFlagged;
     plexMark_ = cfg.plexMarkCurated;
     plexHash_ = cfg.plexHashFiles;
     plexDetail_ = cfg.plexBackfillProbe;
@@ -1808,6 +1853,8 @@ void MainWindow::saveSettingsForm() {
     cfg.plexDrives = splitSemi(get(kFieldPlexDrives));
     cfg.splitRoots = splitSemi(get(kFieldSplitRoots));
     cfg.splitOutputRoot = get(kFieldSplitOut);
+    cfg.splitHandBrakePath = get(kFieldSplitEncoder);
+    cfg.splitPreset = get(kFieldSplitPreset);
     cfg.tvDestinationRoot = get(1);
     cfg.movieDestinationRoot = get(2);
     cfg.quarantineDir = get(3);
@@ -1848,11 +1895,18 @@ void MainWindow::saveSettingsForm() {
         cfg.splitScanTimeoutSeconds =
             std::max(60, std::min(14400, std::stoi(get(kFieldSplitTimeout))));
         cfg.splitMaxParts = std::max(2, std::min(8, std::stoi(get(kFieldSplitMaxParts))));
+        // The encode pass: one chunk's allowance, and how many times the batch
+        // goes back over what failed. Same ranges Config.cpp clamps to.
+        cfg.splitEncodeTimeoutSeconds =
+            std::max(60, std::min(86400, std::stoi(get(kFieldSplitEncodeTimeout))));
+        cfg.splitEncodePasses =
+            std::max(1, std::min(10, std::stoi(get(kFieldSplitEncodePasses))));
     } catch (...) {
         addLocalLog(3, L"Max path/name, folder levels, quarantine share, silent year, "
-                       L"the probe allowance (minimum, MB/s, margin, spin-up) and the "
+                       L"the probe allowance (minimum, MB/s, margin, spin-up), the "
                        L"split-file numbers (black seam, black pixels, window, scan "
-                       L"limit, parts) must be numbers.");
+                       L"limit, parts) and the encode numbers (allowance, retries) "
+                       L"must be numbers.");
         return;
     }
     cfg.dryRun = dryRun_;
@@ -1884,6 +1938,7 @@ void MainWindow::saveSettingsForm() {
     cfg.splitDetectCuts = splitCuts_;
     cfg.splitUseTvdbRuntimes = splitTvdb_;
     cfg.splitAllowEstimatedCuts = splitEst_;
+    cfg.splitEncodeFlagged = splitEncFlag_;
     cfg.plexMarkCurated = plexMark_;
     cfg.plexHashFiles = plexHash_;
     cfg.plexBackfillProbe = plexDetail_;
@@ -1959,14 +2014,41 @@ void MainWindow::browseFolder(int field, const wchar_t* title) {
 
     if (picked.empty()) return;
     SetWindowTextW(edits_[field], picked.c_str());
-    if (field == kFieldDataDir) {
-        addLocalLog(2, L"Data folder set to " + picked
-                          + L" - press \"Save Settings\" to store it, and restart to move"
-                          + L" the database and job logs there.");
-    } else {
-        addLocalLog(2, L"Split encode output folder set to " + picked
-                          + L" - press \"Save Settings\" to store it.");
-    }
+    const wchar_t* what = field == kFieldDataDir ? L"Data folder"
+                        : field == kFieldSplitOut ? L"Split encode output folder"
+                                                  : L"Folder";
+    addLocalLog(2, std::wstring(what) + L" set to " + picked
+                      + L" - press \"Save Settings\" to store it."
+                      + (field == kFieldDataDir
+                             ? L" The database and job logs move at the next start."
+                             : L""));
+}
+
+// A "..." beside the encoder field: a file picker, not a folder picker, because
+// what is being named is one program. HandBrake's installer puts HandBrakeCLI.exe
+// in its own folder, which is nowhere the picker would guess from.
+void MainWindow::browseTool(int field, const wchar_t* title) {
+    if (!edits_[field]) return;
+    wchar_t cur[8192] = L"";
+    GetWindowTextW(edits_[field], cur, 8192);
+
+    wchar_t file[8192] = L"";
+    if (cur[0]) wcscpy_s(file, cur);
+    OPENFILENAMEW ofn{};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = hwnd_;
+    ofn.lpstrFilter = L"Encoders (*.exe)\0*.exe\0All files (*.*)\0*.*\0";
+    ofn.lpstrFile = file;
+    ofn.nMaxFile = 8192;
+    ofn.lpstrTitle = title;
+    ofn.lpstrDefExt = L"exe";
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY |
+                OFN_NOCHANGEDIR;
+    if (!GetOpenFileNameW(&ofn)) return;   // cancelled, or the shell said so
+
+    SetWindowTextW(edits_[field], file);
+    addLocalLog(2, std::wstring(L"Encoder set to ") + file
+                      + L" - press \"Save Settings\" to store it.");
 }
 
 
@@ -2034,6 +2116,14 @@ void MainWindow::loadSplitTables() {
 }
 
 void MainWindow::showSplitView() {
+    // Three views of one tab: the plan by source file, the plan by episode file,
+    // and what the last encode pass did. The first two are always available - they
+    // are read out of the database - the third only while its run is the freshest
+    // thing the tab knows.
+    if (splitRunView_ && !splitRunTable_.rows.empty()) {
+        plans_[TAB_SPLIT] = splitRunTable_;
+        return;
+    }
     plans_[TAB_SPLIT] = splitChunksView_ ? splitChunkTable_ : splitSourceTable_;
 }
 
@@ -2131,9 +2221,13 @@ void MainWindow::onLButtonDown(POINT p) {
                 buildPlanTable(tab_);
                 refreshGrid();
             }
-            if (c.id == ID_SHOW_SPLIT_CHUNKS) {
+            if (c.id == ID_SHOW_SPLIT_CHUNKS || c.id == ID_SHOW_SPLIT_RUN) {
                 // The same staged plan seen the other way round: one row per
-                // episode file rather than one row per source file.
+                // episode file rather than one row per source file, or the report
+                // of the encode pass that just ran. The three are alternatives -
+                // turning one on turns the run report off, and vice versa.
+                if (c.id == ID_SHOW_SPLIT_CHUNKS) splitRunView_ = false;
+                else splitChunksView_ = false;
                 loadSplitTables();
                 showSplitView();
                 refreshGrid();
@@ -2532,6 +2626,14 @@ void MainWindow::onCommand(WPARAM wParam) {
             return jobSplitDetect(ctx);
         });
         break;
+    case ID_SPLIT_ENCODE:
+        // Hours of encoding on a library of split files, so the dry run is the
+        // default: it answers how many files and how many minutes of media, and
+        // only "Dry run OFF" makes them.
+        runJob(kSplitEncodeScript, [](JobContext& ctx) {
+            return jobSplitEncode(ctx);
+        });
+        break;
     case ID_SAVE_SETTINGS:
         saveSettingsForm();
         break;
@@ -2550,6 +2652,9 @@ void MainWindow::onCommand(WPARAM wParam) {
     case ID_BROWSE_SPLIT_OUT:
         browseFolder(kFieldSplitOut,
                      L"Pick the folder for the episode files made from split encodes:");
+        break;
+    case ID_BROWSE_HANDBRAKE:
+        browseTool(kFieldSplitEncoder, L"Pick the encoder to use (HandBrakeCLI.exe):");
         break;
     case ID_TEST_LLM:
     case ID_TEST_TVDB:

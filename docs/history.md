@@ -1,5 +1,92 @@
 # Version History
 
+## 0.18.0 - 2026-12-17 (the plan becomes files: HandBrakeCLI cuts the episodes out)
+
+0.17 could find the seams and stage a plan; nothing yet turned that plan into one file
+per episode. This release adds the encode pass, using the same engine the audited Python
+pipeline used - HandBrakeCLI, driven by a preset from the user's own HandBrake GUI - and
+it is the first pass in the program that writes media into a library. Everything about
+its shape comes from the 1,669 outputs that pipeline produced, and from the two failures
+that shaped it.
+
+- **`src/core/SplitEncode.{h,cpp}`, the twelfth job** (`split_encode`, CLI verb
+  `split-encode`, the **Encode Episodes** button on the Split Files tab). It reads the
+  staged plan back out of `split_chunks` - which is why a batch that was interrupted, or
+  a program that was restarted, resumes where it stopped - and encodes one output per
+  chunk row that is not already `done`.
+- **The exact command, because the forgiving one is wrong.**
+  `HandBrakeCLI.exe -i <src> -o <out>\<name>.part.mp4 --start-at seconds:<start>
+  --stop-at seconds:<stop-start> --preset-import-gui --preset "<preset>"`. A bare number
+  in those two range arguments is accepted by the parser, **silently ignored**, and the
+  whole file is encoded; and `--stop-at` is a *duration counted from* `--start-at`, not
+  an end position, so passing the end cuts the part short by the length of the intro.
+  Verified on HandBrakeCLI 1.9.2 and 1.11.2, and pinned in the tests.
+- **Nothing is trusted until it is measured.** The encoder writes `<name>.part.mp4`;
+  `ffprobe` reads that file's duration; the planned name is reached only by renaming a
+  part whose length is within `max(6 s, 3%)` of what was asked for. A part that fails is
+  deleted, so the next pass is never handed a file that looks like a partial output.
+  That check is what catches the silent range-argument bug and anything else an encoder
+  gets up to. An output this program did *not* just write is held tighter: ≥ 20 MB and
+  within **3 s**, or it is not believed.
+- **Long share paths get a drive letter, because the tool has a 260-character limit.**
+  HandBrakeCLI reports "unrecognized file type / 0 valid titles" for a 300-character
+  path that `ffprobe` reads without complaint. A path too long for it is rewritten
+  through a mapped drive: the machine's existing mappings are reused
+  (`remoteRootAsUnc`), otherwise the *deepest* root - the folder holding the file, then
+  the share - is mapped with `WNetAddConnection2W` (`subst` will not do it: it refuses a
+  UNC target), skipping the letters Q-T the shell hands out invisibly, and everything the
+  run mapped is unmapped when it finishes. A path that cannot be shortened is reported
+  with its length in the note, since that is the one thing the user can act on.
+- **A batch runs for hours on a network share, so it assumes things will break.** Each
+  chunk has its own log file under `<data>\logs\split_encode\<episode>-part<n>.log`,
+  starting with the command line that was run; the batch makes `advanced.split_encode_passes`
+  passes over its failures (3 by default) with a 15 s pause and a share check between
+  them; a missing output folder waits up to 900 s for the share to answer; and the rename
+  into place tries eight times, because the encoder's own process, antivirus and the
+  media server all like to hold a just-written file.
+- **Cancel means stop, not "finish first".** `RunTool` grew a `cancelled` predicate
+  polled on a two-second pulse (`src/core/RunTool.{h,cpp}`), so pressing Cancel during a
+  five-minute encode ends the child instead of waiting it out. A chunk interrupted that
+  way is reported `cancelled`, not `failed` - its part file is kept for the next run's
+  salvage check, which verifies it and publishes it rather than re-encoding ten minutes -
+  and chunks that were never reached are counted separately.
+- **Estimated cuts stay a decision, not an encode.** A chunk whose source was flagged
+  (the seam was proportional, not measured) is reported as `skipped` and left waiting
+  until **Encode estimated cuts** is switched on: burning half an hour of encoding on a
+  seam that may be several seconds into an episode is the wrong order.
+- **Settings:** **HandBrakeCLI path** (empty = find it on `PATH` or in
+  `Program Files\HandBrake`, with a `...` file picker for the portable build) and
+  **Encode preset** (a name in the user's own GUI preset list, read through
+  `--preset-import-gui`, default `BHP-720p`) - `split_handbrake_path` and `split_preset`;
+  plus the *Split-file encodes* Advanced group's new switch
+  (`advanced.split_encode_flagged`) and its two numbers
+  (`split_encode_timeout_seconds` 7200, `split_encode_passes` 3). The Settings form is now
+  19 rows and the Advanced block 17 numbers; both were checked for clipping and for
+  scrolling at 1500×980 and 1000×740.
+- **The tab's third view** is the run report itself - episode, part, source, start, stop,
+  length, output, **status**, **encode** (seconds the encoder took), **notes** - with
+  **Show encode run** appearing after a pass has reported. The pass also writes the plan
+  tables back: `done` rows carry their measured length, their encode time and their log
+  path, so **Show each episode** says what happened to every planned file long after the
+  run, and a re-run costs nothing.
+- **Verified with a real encoder, not only with fakes.** A five-minute sample with an
+  intro black, a seam black and a credits black plans as `24.50,152.50,283.50` (status
+  `ok`); HandBrakeCLI with the GUI's `BHP-720p` preset publishes
+  `Sample Show.S01E01.mp4` at **128.011 s** and `.S01E02.mp4` at **131.019 s** against
+  planned 128.000 and 131.000. Running the pass again reports *nothing to encode: all 4
+  planned episode file(s) are already done*; a bad encoder path stops the whole job with
+  one message and touches nothing; the dry run writes a report and encodes nothing.
+  **14,005 checks, 0 failures**, 120 more than 0.17, the new `tests/test_split_encode.cpp`
+  covering the command's exact spelling, the tolerances, all eight verdicts, the
+  already-on-disk test, the map/rewrite arithmetic, a batch against a stand-in encoder
+  (publish, resume, flagged-skip, a failure rescued by the second pass, a cancelled
+  batch), and the part-file salvage and deletion cases.
+- One limitation found while doing it and left alone on purpose: on a file shorter than
+  about five minutes the intro and tail soft scans can both latch onto the one black
+  gap, collapsing the content span, and the row is reported as
+  *content span too short to split*. That is an error row, never a wrong cut, and real
+  single-episode-length files have intro and credit blacks near the ends.
+
 ## 0.17.0 - 2026-12-17 (a file that holds two episodes is recognized, and cut into two files)
 
 The library holds releases that are not one episode per file:

@@ -5,7 +5,7 @@
 # -----------------------------------------------------------------------------
 cmake_minimum_required(VERSION 3.21)
 project(MediaOrganizer
-        VERSION 0.17.0
+        VERSION 0.18.0
         DESCRIPTION "Windows media library organizer (Win32 + GDI+ GUI)"
         LANGUAGES C CXX)
 
@@ -68,6 +68,7 @@ add_library(mo_core STATIC
     src/core/PlexCompare.cpp
     src/core/RunTool.cpp
     src/core/SplitFiles.cpp
+    src/core/SplitEncode.cpp
     ${SQLITE3_SOURCES}
 )
 target_include_directories(mo_core PUBLIC
@@ -133,6 +134,7 @@ tests/test_plex.cpp
     tests/test_settings_layout.cpp
     tests/test_grid_scroll.cpp
     tests/test_split_files.cpp
+    tests/test_split_encode.cpp
 )
 target_link_libraries(mo_tests PRIVATE mo_core)
 target_include_directories(mo_tests PRIVATE src)

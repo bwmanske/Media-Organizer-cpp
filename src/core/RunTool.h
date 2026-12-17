@@ -26,6 +26,7 @@
 // as a document. Callers that need a clean document keep their own runner.
 #pragma once
 
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -34,20 +35,28 @@ namespace mo {
 struct ToolRun {
     bool started = false;     // the process was created at all
     bool timedOut = false;    // the allowance ran out and the tool was ended
+    bool cancelled = false;   // the caller asked for the job to stop mid-tool
     bool outputStalled = false; // the reader never came back: no usable output
     long long exitCode = 0;
     std::string output;       // everything the tool printed, UTF-8 bytes
     std::wstring error;       // what went wrong, empty when it ran
 
-    bool ran() const { return started && !timedOut; }
+    bool ran() const { return started && !timedOut && !cancelled; }
 };
 
 // Runs `exe` with `args`, waiting up to `timeoutSeconds`. When `logPath` is not
 // empty, the captured output is also written to that file - which is where a
 // five-minute encode's evidence goes, so a failed chunk can be read later.
 // Never throws; anything that goes wrong comes back in `error`.
+//
+// `cancelled`, when given, is asked on a two-second pulse while the tool runs.
+// A black-frame scan costs seconds and can be left alone; an encode costs
+// minutes, and a user pressing Cancel while one is running must not wait for it
+// to finish. The child is ended and the result says so, which is also what keeps
+// a cancelled batch from counting a half-written file as an output.
 ToolRun runTool(const std::wstring& exe, const std::vector<std::wstring>& args,
-                int timeoutSeconds, const std::wstring& logPath = std::wstring());
+                int timeoutSeconds, const std::wstring& logPath = std::wstring(),
+                const std::function<bool()>& cancelled = std::function<bool()>());
 
 // Finds a tool by name: PATH first (the winget ffmpeg install is there on this
 // machine), then the folders a GUI installer would have put it in. Empty when

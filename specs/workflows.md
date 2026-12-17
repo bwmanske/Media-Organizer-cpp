@@ -261,8 +261,8 @@ touches a file, so it stages nothing for review in either mode.
 
 ## split (files that hold two or three episodes)
 
-Neither a planning job nor a file job in 0.17: it reads media and writes the program's
-own plan tables. No media file is created, moved or renamed.
+Neither a planning job nor a file job: it reads media and writes the program's own plan
+tables. No media file is created, moved or renamed - that is `split-encode`, below.
 
 1. Crawls `split_roots` only (not `source_drives`): a split-file folder is not a source,
    because its files stay where they are and episode files are copied *out of* them. A
@@ -293,6 +293,56 @@ own plan tables. No media file is created, moved or renamed.
    exists on disk and measures within 3 s of the planned length counts as `done` without
    being made. The tab's second view has one row per chunk.
 
+## split-encode (turning that plan into one file per episode)
+
+The pass that writes media. It changes nothing about the sources: every output is a new
+file in the output folder, and a source is never renamed, moved or re-encoded in place.
+
+1. Reads the staged plan out of `split_chunks` joined to `split_sources`, and works on
+   the chunks that are not `done`. That is the whole resume story: a batch interrupted
+   halfway, or a program closed and reopened, continues where it stopped, and a plan
+   that is already encoded costs one query (*nothing to encode: all N planned episode
+   file(s) are already done*).
+2. Resolves the encoder once (`split_handbrake_path`, else `PATH`, else
+   `Program Files[(x86)]\HandBrake`). Not found: the job stops with one message and
+   encodes nothing.
+3. **DRY RUN** counts what would be encoded, in files and in minutes of media, says how
+   many chunks are flagged and how many are already done, writes the report, and touches
+   no file and no chunk row. This is the step that answers "what will this cost" before
+   an afternoon of encoding starts.
+4. **APPLY**, per chunk: make the output folder (waiting up to 900 s for the share to
+   answer); if the planned output is already there and believed, record `done`; else if a
+   `<name>.part.mp4` was left by a stopped run, measure it and publish it if it matches;
+   else run
+
+   ```
+   HandBrakeCLI -i <source> -o <name>.part.mp4 --start-at seconds:<start>
+       --stop-at seconds:<length> --preset-import-gui --preset <preset>
+   ```
+
+   logging to `logs/split_encode/<episode>-part<n>.log`. `--stop-at` is a **duration
+   counted from** `--start-at`, and both need the `seconds:` prefix - without it
+   HandBrakeCLI ignores the range silently and encodes the whole file.
+5. Then `ffprobe` that part, and rename it to the planned name only if the measured
+   length is within `max(6 s, 3%)` of the plan. A part that fails is deleted; a part
+   interrupted by Cancel is kept for the next run to measure. The rename is tried eight
+   times, because a just-written file on a share is often still held by something.
+6. A source path at or past 260 characters - which HandBrakeCLI cannot open, though
+   ffprobe reads the same file - is routed through a mapped drive: the machine's existing
+   mappings first, otherwise the deepest root holding the file is mapped with
+   `WNetAddConnection2W` and unmapped when the run ends.
+7. Flagged chunks (estimated cut, source status `flag`) are reported `skipped` and not
+   encoded unless `split_encode_flagged` is on.
+8. Failures are retried in whole-batch passes (`split_encode_passes`, 15 s and a share
+   check between them). **Cancel** stops the running encoder within about 2 s: that chunk
+   is `cancelled` with its part file kept, and the chunks that were never reached are
+   counted separately from the ones that failed.
+9. Plan columns: `episode, part, source file, start, stop, length, output file, status,
+   encode, notes`; report `split_encode_encode_plan_*.{csv,json}`. APPLY writes each
+   result back onto its `split_chunks` row (status, `measured`, `encode_seconds`,
+   `log_path`), which is what the per-episode view shows afterwards. The tab's third
+   view is this run report.
+
 ## Recommended run order
 
 scan (source drives, then Plex drives) → cleanup → duplicates → tv → movies →
@@ -302,4 +352,7 @@ run. `prune-rows` belongs right after a source list changes: dry run it first an
 read the list, because what it forgets for those files is the parse, the hash and
 any review entry. `split` belongs before `tv`: it is the job that says which files are
 not one episode, and while it does not file anything itself, it is the reason the tv job
-can safely leave those files where they are.
+can safely leave those files where they are. `split-encode` comes after `split` has
+staged a plan and is the one pass that writes media, so it is dry run first for the
+cost, not for the safety of the sources: its outputs are new files in the output folder
+and the encode of any one of them can be deleted and done again.

@@ -9,6 +9,12 @@ program actually performs; nothing here changes a file until you say so.
 - Windows, x64. This is a Win32 program; there is no other port.
 - `ffprobe.exe` (part of ffmpeg) on `PATH`. Without it no file can be probed,
   and every file looks broken. Check with `ffprobe -version` in a console.
+- `ffmpeg.exe` too, if you want the Split Files job to find where one episode ends
+  and the next begins: that scan reads frames, not metadata. Without it every cut
+  point is estimated and flagged.
+- `HandBrakeCLI.exe`, if you want those planned episode files actually encoded. It
+  does not have to be on `PATH` - point Settings → **HandBrakeCLI path** at the exe -
+  and without it the encode pass stops with one message and writes nothing.
 - To build: Visual Studio (Community is enough) with the *Desktop development
   with C++* workload, and CMake 3.21 or newer.
 - Optional, and all of them genuinely optional: a TVDB v4 API key and PIN (the
@@ -136,9 +142,17 @@ Each tab has one button. Click through them in this order, still in dry run:
    Settings → **Split-encode folders (;)** rather than the source drives, reads each
    of those files to find where one episode ends and the next begins, and lists one
    output file per episode, with the cut points in seconds. Reading media is the
-   slow part (about 20 s per file), and the job writes no media: the source file
+   slow part (about 20 s per file), and this job writes no media: the source file
    stays exactly where it is. A file whose cut point could not be found is listed
    with a status of `flag` and the reason, not left out.
+8. **Split Files → Encode Episodes** - the same tab's second button, and the only
+   pass in the program that writes media. It runs HandBrakeCLI (Settings →
+   **HandBrakeCLI path**, quality from your own HandBrake GUI preset in **Encode
+   preset**) over the staged plan and writes one file per episode into the output
+   folder. Dry run first: it answers how many files and how many minutes of media
+   before you commit an afternoon to it. Nothing is published until `ffprobe` has
+   confirmed the encode's length against the plan, and a chunk that is already `done`
+   is never encoded again, so an interrupted batch just continues.
 
 Each job fills its tab's grid with the plan and writes a CSV and JSON report of
 the same thing. Reading those reports is the point of the dry run. From 0.8 the
@@ -156,6 +170,7 @@ whole map.
 |---|---|
 | `media_inventory.db` | the SQLite inventory; delete it to start over |
 | `logs\<job>-<timestamp>.log` | one log per run; the first place to look when a job surprises you |
+| `logs\split_encode\<episode>-part<n>.log` | one per encoded episode file, the encoder's own words after the command line it was given |
 | `reports\<plan>_<timestamp>.csv`, `.json` | the plan: one row per file, what would happen to it |
 | `review_queue.md` / `.json` | files that need your judgement |
 | `decisions.json` | *you* write this; **Apply Decisions** executes it |
@@ -213,6 +228,7 @@ MediaOrganizer.exe --cli apply      # executes data\decisions.json
 MediaOrganizer.exe --cli plex       # report only, see below
 MediaOrganizer.exe --cli prune-rows # rows left behind by a source you removed (rows only)
 MediaOrganizer.exe --cli split      # files holding two or three episodes: cut points, one output per episode
+MediaOrganizer.exe --cli split-encode # encode the staged episode files with HandBrakeCLI
 MediaOrganizer.exe --cli plan       # what is staged for review, and what you excluded
 MediaOrganizer.exe --cli apply-plan # release it: this is what changes files
 MediaOrganizer.exe --cli exclude --action=QUARANTINE --path=Q:\Video\Thumbs.db

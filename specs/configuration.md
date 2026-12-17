@@ -34,6 +34,8 @@ is never refilled. `--cli paths` prints every resolved location.
 | `plex_drives` | string[] | - | roots of the **already curated** library (the folders a Plex server serves). Scanned into the same inventory, but marked `source_kind='plex'` and left out of the organizing jobs |
 | `split_roots` | string[] | - | roots that hold **split-file encodes**: one file holding two or three episodes (`S01E29E30`). These are not source drives - the files stay where they are and episode files are copied *out of* them, so this list is crawled only by the Split Files job and never by scan/cleanup/duplicates/tv/movies. Set from the Settings field **Split-encode folders (;)**, which has the same list editor as the two drive lists. A multi-episode file found under a source drive is still noticed, through its name, without being listed here |
 | `split_output_root` | string | "" | where the per-episode files go. `""` means beside the source: each `split_roots` entry gets a sibling folder named `<root> - Output`, with the source's path under the root mirrored inside it, so one batch of outputs sits alongside the folder it came from and a re-run finds what it already made. Anything else is that folder instead, still mirroring the relative path. Set from the Settings field **Split encode output folder**, which has the same folder picker as the data folder |
+| `split_handbrake_path` | string | "" | the HandBrakeCLI executable used by **Encode Episodes**; `""` means find it (see §14). Settings field **HandBrakeCLI path**, with a file picker that starts at the last one that was found |
+| `split_preset` | string | `BHP-720p` | the name of a preset in your own HandBrake **GUI** preset list, which is what the encode batch uses. Settings field **Encode preset** (see §14) |
 | `tv_destination_root` | string | — | destination for organized TV |
 | `movie_destination_root` | string | — | destination for organized movies |
 | `quarantine_dir` | string | — | quarantine destination |
@@ -370,8 +372,9 @@ maybe an interstitial bumper between the episodes, credit bumpers at the end. Th
 TV job cannot file such a file - it parses as the *first* episode, so the second
 episode is invisible and the file gets renamed as though it were one episode. The
 Split Files job recognizes those files, works out in seconds which part of the
-file each episode occupies, and stages one output file per episode. Encoding is a
-later release; what this one stages is a plan.
+file each episode occupies, and stages one output file per episode. **Encode
+Episodes** then runs HandBrakeCLI over that plan and writes those files; both jobs
+are switchable here, and both are dry runs until *Dry run* is off.
 
 The three sources of truth, in the order they are used - the file name (season,
 episode numbers, release titles), then TheTVDB (the real numbers and names, which
@@ -391,6 +394,17 @@ rather than the whole 45 minutes). Full contracts and the arithmetic are in
 | `split_scan_window_seconds` | 240 | how much of the file each of the three scanned windows covers (clamped 30..1800). A file shorter than 900 s is scanned whole instead |
 | `split_scan_timeout_seconds` | 2400 | allowance for one window scan (clamped 60..14400). A scan that runs out of time says so in the row's notes and falls back; it does not stop the run |
 | `split_max_parts` | 4 | the most episodes one file is ever split into (clamped 2..8). A name claiming more - `S01E01-E12` - is a numbering slip in the release label, not twelve episodes |
+| `split_encode_flagged` | `false` | encode a chunk whose cut was **estimated** (the `flag` rows) rather than measured from a black seam. Off, those chunks report `skipped` and wait: an estimate can sit a few seconds inside an episode, and several minutes of encoding is the wrong way to find that out. Settings label: **Encode estimated cuts** |
+| `split_encode_timeout_seconds` | 7200 | how long one chunk's encode may run before HandBrakeCLI is killed and the chunk is `failed` (clamped 60..86400). A two-pass 720p half-hour episode is a few minutes; a film's part can be most of an hour. Settings label: **Encode max (s)** |
+| `split_encode_passes` | 3 | how many times the batch goes back over the chunks that failed (clamped 1..10). Each extra pass pauses 15 s and checks the output folder answers first, which is what recovers a chunk that died on a share hiccup rather than a bad plan. Settings label: **Retry passes** |
+
+The encode pass also reads two ordinary Settings fields, which are not Advanced
+because they are set once and then forgotten:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `split_handbrake_path` | `""` | the HandBrakeCLI executable. `""` means find it: `HandBrakeCLI.exe` through `SearchPathW` and a `PATH` walk, then `Program Files\HandBrake`, then `Program Files (x86)\HandBrake`. HandBrake's installer does not touch `PATH`, and this library's build is a portable one, so the field normally holds the full path (its **...** picker sets it, and it starts where the last one was found). A configured path that does not exist is reported as the problem - the job does not go looking for a different encoder. When nothing is found the job stops with one message and encodes nothing |
+| `split_preset` | `BHP-720p` | the **name** of a preset in your own HandBrake GUI preset list, passed as `--preset-import-gui --preset "<name>"`, so the quality chosen in the GUI is the quality the batch uses and no encoder options are duplicated in this program. A name that is not in that list is HandBrake's error to report, and it lands in that chunk's log |
 
 The looser second pass, used when a file cuts on a soft fade that never reaches
 the strict threshold, has its thresholds fixed (`d=1.0`, `pix_th=0.25`, windows of

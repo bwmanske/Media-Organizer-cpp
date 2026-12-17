@@ -69,10 +69,22 @@ real change.
   The parts are found from the file itself - a blackness scan of its head, middle and tail,
   a softer second scan for a fade, and the episode lengths from the metadata source only as
   a share of the file - never from the container's timestamps alone. Where a cut point had
-  to be estimated, the row is reported as flagged rather than skipped or hidden. The job
-  reads media and writes the plan: it does not create the episode files in this release.
-  Its folders are configured separately from the source roots, because those files stay
+  to be estimated, the row is reported as flagged rather than skipped or hidden. Its
+  folders are configured separately from the source roots, because those files stay
   where they are and episode files are copied out of them.
+
+- FR15 — The plan becomes files: an encode pass runs an external encoder (HandBrakeCLI,
+  using a preset from the user's own HandBrake GUI) over that plan and writes one file
+  per episode, without ever modifying or moving the source. Every result is verified
+  before it is trusted - the encoder writes a part file, its duration is measured, and
+  the planned name is reached only by renaming a part whose length matches what was
+  asked for - and an estimated cut is not encoded until the user says so. The pass must
+  survive what a multi-hour batch on a network share does to it: a share that blinks, an
+  output still held by something when it is renamed, an encoder killed by Cancel, and a
+  program closed and reopened, all without re-encoding work that is already done. An
+  encoder that cannot open a long path - it has the 260-character limit NFR2 works
+  around, and does not accept the extended-path spelling - is given a shorter spelling
+  of the same file through a drive mapping rather than failing.
 
 ## Non-functional requirements
 
@@ -94,7 +106,9 @@ real change.
   spellings keeps the row holding more state. Controlled by `normalize_paths`
   (default on).
 - NFR3 — Jobs must be cancellable at file boundaries without leaving
-  half-moved files.
+  half-moved files. From 0.18 that includes a job whose unit of work is a
+  *running tool*: Cancel has to stop the child process, not wait for it, and the
+  half-finished output has to be left in a state the next run can check.
 - NFR4 — Never overwrite an existing destination; disambiguate with a
   suffix.
 - NFR5 — Network integrations are optional at runtime: missing keys or

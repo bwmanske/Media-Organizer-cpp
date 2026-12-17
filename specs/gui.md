@@ -113,21 +113,38 @@ GDI+; any toolkit (Qt, wxWidgets, SwiftUI, web) can satisfy them.
   it needs the **Forget rows for missing sources** switch under Settings > Advanced
   to do even that. What it removes is rows, never files, and the log names each
   root with its row count.
-- **Split Files** tab, toolbar: **Detect Split Files** with its **Show each episode**
-  checkbox. The tab reports the files that hold two or three episodes in one file
-  (`S01E29E30`), the cut points found inside each of them, and the one output file
-  planned per episode; it reads the media but writes no media, so it is safe to run
-  as often as the library changes. It is a report tab, not a review tab: nothing here
-  is released row by row. The staged plan is kept in the program's own tables
-  (`split_sources`, `split_chunks`), so opening the tab after a restart still shows
-  what is waiting, and **Show each episode** swaps the grid between the two views of
-  that one plan - one row per source file (series, season, the episodes it holds, the
-  source, its duration, the cut points, the part lengths, the output folder, the
-  status, the notes) and one row per planned episode file (episode, part, title,
-  start, stop, length, output file, status, notes, source file). A cut plan that had
-  to be estimated is listed with a status of `flag` and the reason in its notes, not
-  hidden; the notes say which of the file's own black seams, the softer fade pass or
-  the runtime proportions each number came from.
+- **Split Files** tab, toolbar: **Detect Split Files** and **Encode Episodes**, each with
+  its **Show each episode** / **Show encode run** checkbox. The tab reports the files that
+  hold two or three episodes in one file (`S01E29E30`), the cut points found inside each
+  of them, and the one output file planned per episode; the detect pass reads the media
+  but writes nothing, so it is safe to run as often as the library changes. The encode
+  pass is the one that writes files - new ones, in the output folder, never touching the
+  source - and it follows the same review-then-apply rule as every other job, so a dry
+  run reports how many episodes and how many minutes of media it would encode and touches
+  nothing. It is a report tab, not a review tab: nothing here is released row by row. The
+  staged plan is kept in the program's own tables (`split_sources`, `split_chunks`), so
+  opening the tab after a restart still shows what is waiting, and the grid has three
+  views of that one plan: one row per source file (series, season, the episodes it holds,
+  the source, its duration, the cut points, the part lengths, the output folder, the
+  status, the notes), one row per planned episode file (episode, part, title, start,
+  stop, length, output file, status, notes, source file), and - after an encode run - the
+  run itself (episode, part, source, start, stop, length, output file, **status**,
+  **encode**, notes). **Show encode run** is only drawn once a run has reported something
+  to show. A cut plan that had to be estimated is listed with a status of `flag` and the
+  reason in its notes, not hidden; the notes say which of the file's own black seams, the
+  softer fade pass or the runtime proportions each number came from. The same care runs
+  through the encode statuses: `done` was encoded **and** measured against the plan,
+  `failed` says what the encoder did, `skipped` is an estimated cut left for a decision,
+  `cancelled` was stopped or never reached, and the notes name the chunk's own log file
+  where the encoder's output is kept.
+- Settings tab: the encoder gets two fields of its own, **HandBrakeCLI path** and
+  **Encode preset**, because both are set once and then forgotten. The path field has a
+  **...** button that opens an exe picker (starting at whatever the field already holds,
+  and logging the choice with a reminder to press **Save Settings**) rather than a folder
+  picker: HandBrake is not installed under `Program Files` here, it is a portable exe, and
+  typing a 90-character path by hand is how a batch comes to a stop twelve episodes in.
+  The form is 19 rows and the Advanced block carries 17 numbers, both of which now reach
+  the scrolling path on a short window.
 - Settings tab: form for the non-secret config keys (paths, flags,
   weights, templates, extension/junk lists) with Save. One field, **Data folder
   (database, logs)**, shows where the inventory, logs, reports and queues go; the
@@ -184,13 +201,15 @@ GDI+; any toolkit (Qt, wxWidgets, SwiftUI, web) can satisfy them.
   "Source drives" in the form, and below it the "Data folder (database,
   logs)" field has a `...` button opening the shell folder-tree picker -
   likewise only the field changes, and Save plus a restart is what moves
-  the working files. The last two rows of the form are the Split Files job's:
+  the working files. The last four rows of the form are the Split Files job's:
   "Split-encode folders (;)", the folders that tab crawls, with the same pencil
   list editor as the two drive lists - it is a folder list, not a source drive,
   since its files stay where they are and episode files are copied out of them -
-  and "Split encode output folder", where the episode files those sources produce
+  "Split encode output folder", where the episode files those sources produce
   go, with the same `...` folder picker as the data folder; empty means beside the
-  source, in a "<split folder> - Output" sibling. Both belong to one job rather
+  source, in a "<split folder> - Output" sibling - then "HandBrakeCLI path", whose
+  `...` button picks an exe rather than a folder, and "Encode preset", the name of a
+  preset in the user's own HandBrake GUI list. All four belong to one job rather
   than to the library, which is why they close the form rather than joining the
   paths at its top.
 
@@ -199,7 +218,11 @@ GDI+; any toolkit (Qt, wxWidgets, SwiftUI, web) can satisfy them.
 - Jobs run off the UI thread; log lines, progress, and completion are
   marshaled to the UI asynchronously (message queue / signals).
 - Starting a job clears its tab's grid; completion repopulates it and
-  re-enables buttons; Cancel completes the current file then stops.
+  re-enables buttons; Cancel completes the current file then stops. One job is
+  different because its unit of work is a running tool rather than a file: an encode
+  is waited for in two-second pieces, so Cancel stops the encoder instead of waiting
+  out a five-minute encode, and the chunk is reported `cancelled` with its part file
+  left for the next run to verify.
 - Header interaction is separate from row interaction: a point within a few
   pixels of a header border grabs the width, anywhere else in the header sorts,
   and only the body takes row selection / check-box clicks. A double-click

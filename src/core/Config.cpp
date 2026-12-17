@@ -139,6 +139,8 @@ Config ConfigManager::load(std::wstring* errorOut) const {
         // outputs land in "<root> - Output" beside them.
         cfg.splitRoots          = getStrArray(j, "split_roots", cfg.splitRoots);
         cfg.splitOutputRoot     = getStr(j, "split_output_root", cfg.splitOutputRoot);
+    cfg.splitHandBrakePath  = getStr(j, "split_handbrake_path", cfg.splitHandBrakePath);
+    cfg.splitPreset         = getStr(j, "split_preset", cfg.splitPreset);
         cfg.tvDestinationRoot   = getStr(j, "tv_destination_root", cfg.tvDestinationRoot);
         cfg.movieDestinationRoot= getStr(j, "movie_destination_root", cfg.movieDestinationRoot);
         cfg.quarantineDir       = getStr(j, "quarantine_dir", cfg.quarantineDir);
@@ -257,6 +259,15 @@ Config ConfigManager::load(std::wstring* errorOut) const {
             const double maxParts = getNum(adv, "split_max_parts",
                                            static_cast<double>(cfg.splitMaxParts));
             cfg.splitMaxParts = static_cast<int>(std::clamp(maxParts, 2.0, 8.0));
+    // The encode pass.
+    cfg.splitEncodeFlagged =
+        getBool(adv, "split_encode_flagged", cfg.splitEncodeFlagged);
+    const double encTimeout = getNum(adv, "split_encode_timeout_seconds",
+                                     static_cast<double>(cfg.splitEncodeTimeoutSeconds));
+    cfg.splitEncodeTimeoutSeconds = static_cast<int>(std::clamp(encTimeout, 60.0, 86400.0));
+    const double passes = getNum(adv, "split_encode_passes",
+                                 static_cast<double>(cfg.splitEncodePasses));
+    cfg.splitEncodePasses = static_cast<int>(std::clamp(passes, 1.0, 10.0));
         }
 
         cfg.useLlmFallback   = getBool(j, "use_llm_fallback", cfg.useLlmFallback);
@@ -354,6 +365,8 @@ bool ConfigManager::save(const Config& cfg, std::wstring* errorOut) const {
     j["plex_drives"]              = toJsonArray(cfg.plexDrives);
     j["split_roots"]              = toJsonArray(cfg.splitRoots);
     j["split_output_root"]        = wideToJson(cfg.splitOutputRoot);
+    j["split_handbrake_path"]     = wideToJson(cfg.splitHandBrakePath);
+    j["split_preset"]             = wideToJson(cfg.splitPreset);
     j["tv_destination_root"]      = wideToJson(cfg.tvDestinationRoot);
     j["movie_destination_root"]   = wideToJson(cfg.movieDestinationRoot);
     j["quarantine_dir"]           = wideToJson(cfg.quarantineDir);
@@ -414,6 +427,9 @@ bool ConfigManager::save(const Config& cfg, std::wstring* errorOut) const {
         { "split_scan_window_seconds", cfg.splitScanWindowSeconds },
         { "split_scan_timeout_seconds", cfg.splitScanTimeoutSeconds },
         { "split_max_parts", cfg.splitMaxParts },
+        { "split_encode_flagged", cfg.splitEncodeFlagged },
+        { "split_encode_timeout_seconds", cfg.splitEncodeTimeoutSeconds },
+        { "split_encode_passes", cfg.splitEncodePasses },
     };
     j["advanced"]["language_no_dialogue_titles"] = toJsonArray(cfg.languageNoDialogueTitles);
 

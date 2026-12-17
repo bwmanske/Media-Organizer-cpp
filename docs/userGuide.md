@@ -136,6 +136,7 @@ global and persists immediately.
 | Apply | executes `data\decisions.json` (your manual decisions file) |
 | Quarantine | **Quarantine Files** stages unusable files (ffprobe cannot read them) and files whose names could not be worked out; grid lists every candidate with its reason |
 | Plex | **Compare with Plex** scores every title that exists both in the curated Plex library and among the files that are not in it, and says which copy is better; report-only, nothing is moved |
+| Split Files | **Detect Split Files** finds files that hold two or three episodes and plans one output file per episode; **Encode Episodes** runs HandBrakeCLI over that plan and writes those files. The grid shows one row per source, or one row per planned episode file (**Show each episode**), or the last encode run (**Show encode run**) |
 | Settings | edits `config.json` (paths, extensions, scoring weights, templates); the four API-key fields are read from the environment or `config_local.json` and saved back only to that file, never to `config.json` |
 
 The grids answer to their headers. **Click a column header to sort by that column,
@@ -177,7 +178,7 @@ and stops at the oldest one that fits, so the bottom of the pane is never blank,
 and a new line brings it back to the bottom. On the **Settings** tab the form comes
 first: its rows are drawn on the window itself, so there the pane shows only as much of
 its height as is left under the last settings row - and if that is not enough room for
-fifteen rows, the rows pack closer together rather than disappearing under the log, down
+nineteen rows, the rows pack closer together rather than disappearing under the log, down
 to a readable floor. **What still does not fit is scrolled**: roll the wheel over the tab,
 or drag the narrow thumb at its right edge, or click the track above or below the thumb to
 page. A field that has scrolled out of view is hidden, so nothing is half-drawn and no
@@ -313,6 +314,9 @@ plain checkbox.
 | Scan window (s) | `split_scan_window_seconds` | 240 | how much of the file each of the three scanned windows covers - head, middle, tail. A file shorter than 15 minutes is scanned whole instead |
 | Scan max (s) | `split_scan_timeout_seconds` | 2400 | the allowance for one window scan; a scan that runs out of time says so and falls back rather than stalling the run |
 | Max parts | `split_max_parts` | 4 | the most episodes one file is ever cut into - a name claiming more (`S01E01-E12`) is a numbering slip, not twelve episodes |
+| Encode estimated cuts | `split_encode_flagged` | off | encode an episode whose seam was **estimated** (proportional) rather than found as a black gap. Off, those chunks report `skipped` and wait for a look: an estimate can sit a few seconds inside an episode, and an hour of encoding is the wrong way to find that out |
+| Encode max (s) | `split_encode_timeout_seconds` | 7200 | how long one episode encode may run before the encoder is stopped and that chunk is marked `failed`. A two-pass 720p half-hour episode takes several minutes; a feature film's part can take most of an hour |
+| Retry passes | `split_encode_passes` | 3 | how many times the whole batch goes back over the chunks that failed. Each extra pass waits 15s and checks the output folder answers first, which is what recovers an encode that died on a share hiccup |
 | Plex rows = curated | `plex_mark_curated` | on | files found under **Plex drives** are recorded as part of the curated library (`source_kind='plex'`); off scans them as ordinary files |
 | Hash Plex files | `plex_hash_files` | on | compute the quick hash for curated files too, so byte-identical copies on both sides are recognized; off saves reading a large library and the comparison says "same size, unverified" instead |
 | Refresh probe detail | `plex_backfill_probe` | on | one-time re-probe of rows written before codec profile and per-track languages were stored, so the comparison has something to score |
@@ -652,9 +656,61 @@ S05E02  1  One Crazy Summoner          32.00 → 654.58   622.6 s
         Summoner.mp4                                                    planned
 ```
 
-Nothing is written to the library yet: this release plans. The encodes themselves
-are the next one. Until then the outputs it names are only names, and the source
-file is left exactly where it is.
+**Making the files: Encode Episodes.** Once a plan is staged, **Encode Episodes** runs
+the encoder over it - HandBrakeCLI, using one of the presets from your own HandBrake
+GUI (**Encode preset** in Settings, `BHP-720p` by default). Leave *Dry run* on the
+first time and it answers the two questions worth asking before an afternoon of
+encoding: how many files, and how many minutes of media.
+
+```
+2 episode file(s) staged, 2 would be encoded (4 minutes of media). Dry run: nothing
+encoded. Report: split_encode_encode_plan_2026-12-17_10-07-18.csv
+```
+
+Switch *Dry run* off and it encodes. Each output is written as `<name>.part.mp4`
+first, measured with ffprobe, and only renamed to its planned name if the length
+matches what the plan asked for - so an interrupted run leaves a `.part.mp4` beside
+the finished files rather than a half-episode wearing a real name, and the next run
+finishes that part instead of encoding it again. The grid then shows the run's own
+report, which **Show encode run** brings back afterwards:
+
+```
+episode  part  start    stop      length  output file                     status  encode
+S01E29   1     24.500   152.500   128.000 Sample Show.S01E01.mp4          done    4s
+S01E02   2     152.500  283.500   131.000 Sample Show.S01E02.mp4          done    4s
+```
+
+`done` means the encoder ran **and** the output's length was checked against the
+plan. The other statuses, and what happens to the file:
+
+| Status | What it means |
+|---|---|
+| `done` | encoded, measured, published under the planned name. `already on disk` in the notes means the file was there already and nothing was re-encoded |
+| `failed` | the encoder stopped, ran out of time, wrote nothing, or wrote something whose length does not match the plan. The bad part file is deleted; the chunk's log under `<data>\logs\split_encode\` has the encoder's own words, starting with the command that was run |
+| `skipped` | its cut points are estimated and *Encode estimated cuts* is off, so the row waits for a look rather than for an encoder |
+| `cancelled` | you pressed Cancel while it was encoding, or it never got reached. Its part file stays where it is for the next run to check and publish |
+
+A batch that runs for hours on a network share assumes trouble: a folder that cannot
+be created waits up to 15 minutes for the share to answer, a rename that a locked
+file refuses is tried eight times, and the batch goes over its failures again
+(*Retry passes*, 3 by default) after a pause. **Cancel** stops the encode that is
+running within a couple of seconds instead of waiting for it to finish; everything
+still queued keeps its place, so the next run starts there.
+
+**Flagged rows are not encoded by default.** A `flag` source means its seam was
+estimated rather than measured, and an estimate can sit a few seconds inside an
+episode. Those chunks report `skipped` until you either improve the plan (point
+*Scan window (s)* or *Black pixels (%)* at the fade, or check the file by eye) or
+switch on *Encode estimated cuts* and accept the risk.
+
+**The source is never touched.** No split file is renamed, moved or re-written by
+this job: the outputs are new files. So an encode you do not like can simply be
+deleted and re-run, and if something else filed the outputs into the library
+meanwhile, the plan still reads `done`.
+
+Nothing is written to the library by this job: **Detect Split Files** plans, **Encode
+Episodes** writes the output folder, and moving those finished files into the library
+is still the TV job's (or your) decision.
 
 **What can go wrong, and what it says.** A cut point is a guess about a picture, so
 the tab never hides one. A row whose status is `flag` needs a look, and its notes
@@ -682,13 +738,29 @@ named from the release's own titles instead.
 `<the split folder> - Output`, with the source's path under that folder mirrored
 inside it. One batch of encodes therefore sits next to the folder it came from, and a
 re-run finds what it already made instead of making it again. Set **Split encode
-folder** in Settings to put them somewhere else instead; the relative path is still
+output folder** in Settings to put them somewhere else instead; the relative path is still
 mirrored.
 
-**Cost.** Reading a file is the slow part: about 20 seconds per file for the three
-scan windows of a 1080p half-hour encode on a share. A folder of 24 split files is a
-ten-minute run. A scan that runs out of its time (*Scan max*) says so in the notes
-and falls back; it does not stop the run.
+One thing about that path is worth knowing: HandBrakeCLI cannot open a path longer
+than about 260 characters, even though ffprobe reads the same file without complaint -
+and a deep share folder full of long release names gets there easily. The job works
+around it on its own: it shortens the paths it hands the encoder through a mapped
+drive, reusing a mapping the machine already has and otherwise mapping the deepest
+folder it can (`net use W: \\server\share`, a letter chosen from the ones Explorer
+shows), then unmapping everything it mapped when the run finishes. A path that still
+cannot be shortened is reported with its length in the note, because that is the one
+thing you can do something about.
+
+**Cost.** Reading a file is the slow part of the detect pass: about 20 seconds per file
+for the three scan windows of a 1080p half-hour encode on a share. A folder of 24 split
+files is a ten-minute run. A scan that runs out of its time (*Scan max*) says so in the
+notes and falls back; it does not stop the run.
+
+The encode pass is slower again, and deliberately so: `BHP-720p` is a two-pass x264
+encode at the `slower` preset, several minutes per half-hour episode and roughly an
+afternoon for a folder of 24 split files. That is what *Dry run* is for, and what the
+resumable plan is for: an interrupted batch continues where it stopped, and a chunk
+that is already `done` is never encoded twice.
 
 ## Using the CLI
 
@@ -706,6 +778,7 @@ MediaOrganizer.exe --cli quarantine
 MediaOrganizer.exe --cli plex       # compare uncurated files with the curated Plex copies
 MediaOrganizer.exe --cli prune-rows # rows left behind by a source the config no longer names (needs the switch)
 MediaOrganizer.exe --cli split      # files holding two or three episodes: cut points + one output planned per episode
+MediaOrganizer.exe --cli split-encode # encode those planned episode files with HandBrakeCLI
 MediaOrganizer.exe --cli plan [--script=tv] [--clear]
 MediaOrganizer.exe --cli apply-plan [--script=cleanup]
 MediaOrganizer.exe --cli exclude --action=QUARANTINE --path=Q:\Video\Thumbs.db
@@ -789,8 +862,12 @@ program's own files*):
 
 - `media_inventory.db` — SQLite database (safe to delete; rescan rebuilds)
 - `logs\<job>-<timestamp>.log` — one log per job run
+- `logs\split_encode\<episode>-part<n>.log` — one per encoded episode file, starting
+  with the HandBrakeCLI command line that was run: where to look when a chunk reads
+  `failed`
 - `reports\<plan>_<timestamp>.csv/.json` — machine-readable plans for
-  cleanup/duplicates/tv/movies
+  cleanup/duplicates/tv/movies, the split-file plan (`split_detect_split_plan_*`) and
+  the encode run (`split_encode_encode_plan_*`)
 - `review_queue.json` / `.md` — files needing human attention
 - `decisions.json` — you author this; `apply` executes it
 
@@ -808,6 +885,10 @@ program's own files*):
   tab, where each one is confirmed.
 - Every real move/copy is written to `actions_log` in the database.
 - Name collisions never overwrite: the mover adds a suffix instead.
+- The encode pass writes **new files only**: a split source is never renamed, moved or
+  re-written, and an output is given its planned name only after `ffprobe` has confirmed
+  its length against the plan (within `max(6 s, 3%)`). A part that fails that check is
+  deleted.
 
 ## Troubleshooting
 
@@ -821,6 +902,23 @@ program's own files*):
   says which one is open.
 - **Nothing found on a drive** — `source_drives` entries must exist;
   trailing backslashes are trimmed automatically.
+- **`HandBrakeCLI.exe was not found`** — the encode pass stops with that one message and
+  touches nothing. HandBrake is not installed under `Program Files` on this machine, so
+  set **HandBrakeCLI path** in Settings to the exe (the `...` button finds a portable
+  build anywhere); leaving it empty means look on `PATH`, then
+  `Program Files\HandBrake`.
+- **An encode reads `failed` with no output** — the chunk's own log under
+  `data\logs\split_encode\` has the encoder's words, and the first lines are the command
+  that was run, so the same command can be tried by hand. A part whose length does not
+  match the plan is deleted rather than published, which is what catches an encoder that
+  ignored the range arguments and re-encoded the whole file.
+- **A cancelled encode leaves a `<name>.part.mp4` in the output folder** — that is
+  deliberate. The next run measures it, and if its length matches the plan it is renamed
+  into place rather than encoded again.
+- **The encoder says `unrecognized file type` or `0 valid titles`** on a file ffprobe
+  reads happily — the path is past the 260 characters that tool handles. The job maps a
+  drive letter to shorten it and reports the length in the note when it cannot; the
+  message says so.
 - **Very long paths** — the tool auto-prefixes `\\?\` when a path exceeds
   the limit; set `max_path_length` higher (e.g. 1024) if your
   destinations allow it.

@@ -82,7 +82,8 @@ std::wstring toolCommandLine(const std::wstring& exe,
 }
 
 ToolRun runTool(const std::wstring& exe, const std::vector<std::wstring>& args,
-                int timeoutSeconds, const std::wstring& logPath) {
+                int timeoutSeconds, const std::wstring& logPath,
+                const std::function<bool()>& cancelled) {
     ToolRun bad;
     if (exe.empty()) {
         bad.error = L"no tool to run";
@@ -145,8 +146,18 @@ ToolRun runTool(const std::wstring& exe, const std::vector<std::wstring>& args,
 
     const DWORD waitMs =
         static_cast<DWORD>(std::max(1, timeoutSeconds)) * 1000u;
-    const DWORD wait = WaitForSingleObject(pi.hProcess, waitMs);
-    if (wait == WAIT_TIMEOUT) {
+    // Waited for in two-second pieces so a cancel is seen while the tool runs:
+    // one long WaitForSingleObject would answer the cancel request minutes late.
+    const ULONGLONG deadline = GetTickCount64() + waitMs;
+    DWORD wait = WAIT_TIMEOUT;
+    bool stopAsked = false;
+    while (true) {
+        wait = WaitForSingleObject(pi.hProcess, 2000);
+        if (wait == WAIT_OBJECT_0) break;
+        if (cancelled && cancelled()) { stopAsked = true; break; }
+        if (GetTickCount64() >= deadline) break;
+    }
+    if (wait == WAIT_TIMEOUT || stopAsked) {
         TerminateProcess(pi.hProcess, 1);
         WaitForSingleObject(pi.hProcess, 2000);
         // A tool stuck in a read the kernel will not release is not reaped, so
@@ -159,9 +170,14 @@ ToolRun runTool(const std::wstring& exe, const std::vector<std::wstring>& args,
         CloseHandle(hReader);
         CloseHandle(pi.hProcess);
         CloseHandle(pi.hThread);
-        r.timedOut = true;
-        r.error = baseNameOf(exe) + L" timed out after " +
-                  std::to_wstring(timeoutSeconds) + L"s";
+        if (stopAsked) {
+            r.cancelled = true;
+            r.error = baseNameOf(exe) + L" was stopped at your request";
+        } else {
+            r.timedOut = true;
+            r.error = baseNameOf(exe) + L" timed out after " +
+                      std::to_wstring(timeoutSeconds) + L"s";
+        }
         return r;
     }
 

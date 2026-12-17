@@ -64,8 +64,9 @@ front ends share behavior exactly.
 | `Quarantine` | the eighth job (no Python counterpart): selects unusable/ambiguous inventory rows, re-probes them, applies the share cap, moves them aside |
 | `PlexCompare` | the ninth job (no Python counterpart): pairs uncurated rows with the curated Plex copy of the same title and scores both against the copy preferences; report-only |
 | `StaleRows` | the tenth job (no Python counterpart): the inventory rows whose stored root no configured root covers. `libraryRoots` (sources + Plex roots + the three write roots), `stalePathRows`, `staleRootCounts`, and `jobPruneStaleRows`, which names them in a dry run and deletes rows - never files - in an apply run |
-| `RunTool` | the general external-tool runner: `CreateProcessW` with the command line built by `quoteArg` (the MSVCargv rules in reverse), stdout+stderr merged and drained on a helper thread, an optional timeout that kills the child and returns what was read so far, `started`/`timedOut`/`exitCode`/`error` in the result. `findTool(name)` resolves a tool on `PATH` (then the exe's `tools\` folder), because a missing tool has to be reported as a missing tool rather than as a file with no black frames in it. `ffprobe` deliberately keeps its own runner (`Ffprobe`) with its size-based allowance; `RunTool` exists for the tools that have no such budget to compute |
+| `RunTool` | the general external-tool runner: `CreateProcessW` with the command line built by `quoteArg` (the MSVCargv rules in reverse), stdout+stderr merged and drained on a helper thread, an optional timeout that kills the child and returns what was read so far, `started`/`timedOut`/`exitCode`/`error` in the result, and an optional log file written with the command line first so a run can be replayed by hand. `findTool(name)` resolves a tool with `SearchPathW` and then a walk of `PATH`; `findTool(name, configuredPath)` first takes the configured path itself (a configured path that does not exist is a reported failure, not a cue to search elsewhere), and treats a configured value with no separator in it as another name to look for. A missing tool has to be reported as a missing tool rather than as a file with no black frames in it. The timeout is waited in 2 s pieces and an optional `cancelled` predicate is polled between them, so **Cancel stops a running encode** rather than waiting for it and reporting `ToolRun::cancelled`. `ffprobe` deliberately keeps its own runner (`Ffprobe`) with its size-based allowance; `RunTool` exists for the tools that have no such budget to compute |
 | `SplitFiles` | the eleventh job (the port of the user's completed Python split pipeline): recognizes files that hold two or three episodes, reconciles them with TVDB, finds in seconds where each episode starts and ends, and stages one output file per episode. See *Split-file encodes* below |
+| `SplitEncode` | the twelfth job (no Python counterpart in C++ yet; a port of the same pipeline's encode step): runs HandBrakeCLI over the staged plan, one output per episode, measuring every result before publishing it and resuming where an earlier batch stopped. See *Turning that plan into files* below |
 
 Paths in C++ are UTF-16 (`std::wstring`) end to end; JSON, HTTP payloads
 and the database use UTF-8. This mirrors the Python original's Unicode
@@ -568,8 +569,120 @@ chunk list **except rows already `done`**, matched first by `which` and then by
 output path (a TVDB renumber changes which episode `which` names, not the file it
 writes), so re-running after an interrupted pass costs nothing. A planned output
 that is already on disk - ≥20 MB and `ffprobe` within 3 s of the planned length - is
-recorded as `done` on the spot. This release writes **no media**; the encode pass is
-the next one.
+recorded as `done` on the spot.
+
+### Turning that plan into files: the encode pass
+
+`src/core/SplitEncode.{h,cpp}`, job script `split_encode`, CLI verb `split-encode`,
+the **Encode Episodes** button on the Split Files tab. It takes the staged plan and
+writes one file per episode. This is the first pass in the program that writes media
+into the library, so its whole shape comes from the two ways the audited Python
+pipeline went wrong and from the 1,669 outputs that eventually came right.
+
+**1. The command** (`handBrakeArgs`). One form, and it is not a stylistic choice:
+
+```
+HandBrakeCLI.exe -i "<source>" -o "<out>\<name>.part.mp4"
+    --start-at seconds:24.500 --stop-at seconds:128.000
+    --preset-import-gui --preset "BHP-720p"
+```
+
+`--start-at`/`--stop-at` take a **unit prefix**. A bare number parses without error,
+is **silently ignored**, and the whole file is encoded - the failure is invisible in
+the exit code and in the log. And `--stop-at` is a **duration counted from
+`--start-at`**, not an end position: passing the planned `stop` cuts the part short by
+the length of the intro. Both were verified on HandBrakeCLI 1.9.2 and 1.11.2 and are
+pinned in the tests. The preset comes from the user's own HandBrake GUI preset list,
+which is what `--preset-import-gui` reads (`%APPDATA%\HandBrake\presets.json`), so
+whatever quality they chose in the GUI is what the batch uses.
+
+**2. Nothing is trusted until it is measured** (`classifyEncode`,
+`encodeToleranceSeconds`). The encoder writes `<name>.part.mp4`; `ffprobe` reads that
+file's duration; the planned name is reached **only** by renaming a part whose length
+is within `max(6 s, 3% of the part)` of what was asked. The floor is not slack: a
+keyframe interval and a container's rounding cost more than that on a short part,
+while anything larger than it means the encoder did not honour the range. This single
+check is what catches the silent range-argument bug and anything similar. A part that
+fails is deleted, so the next pass is never handed a file that looks like a partial
+output; a part interrupted by Cancel is **kept**, because the next run measures it,
+publishes it if it matches, and saves re-encoding ten minutes of work.
+
+An output this program did not just write is held tighter
+(`outputLooksDone`, `existingOutputToleranceSeconds`): **≥ 20 MB and within 3 s** of
+the plan. A file we did not write has had no second chance, so only an exact match is
+believed.
+
+**3. Long paths go through a drive letter** (`tooLongForEncoder`, `rootsToMap`,
+`shortSourceFor`, `mapForPath`, `mapDrive`). HandBrakeCLI will not open a path of 260
+characters or more: it reports `unrecognized file type` / `0 valid titles` for a file
+`ffprobe` reads without complaint, and a deep share folder of long release names
+reaches that length easily. `\\?\` prefixing does not help - the tool is not
+wide-aware - so the path is rewritten through a mapping instead: the machine's
+existing mappings are reused (`remoteRootAsUnc` gives their UNC side), otherwise the
+**deepest** root that holds the file is mapped (the folder, then the share), skipping
+the letters Q-T that the shell reserves and any letter already in use.
+`WNetAddConnection2W` is the call `net use` makes; `subst` cannot be used because it
+refuses a UNC target. The mapping is not persistent and everything the run created is
+unmapped when it finishes. `shortSourceFor` is pure and never returns a path longer
+than it was given, which is what makes the arithmetic testable; a path that cannot be
+shortened is reported with its length in the note, because that is the actionable
+fact.
+
+**4. One chunk** (`encodeChunk`). Create the output folder - waiting up to
+`shareWaitSeconds` (900 s) for a share that is not answering, because a batch this
+long will see one blink; is the output already there and believed (`done`, `how =
+existing`); is there a `.part.mp4` from a killed run (measure it, publish or re-encode
+it); otherwise run the encoder with `advanced.split_encode_timeout_seconds` as its
+allowance, writing the tool's own output to
+`<data>\logs\split_encode\<episode>-part<n>.log`, whose first line is the command
+line that was run. Then measure, and rename into place - trying eight times, because
+the encoder's own process, antivirus and the media server all hold a just-written
+file. Nothing throws: whatever went wrong ends up in `note`.
+
+**5. The batch** (`encodeBatch`). Only chunks that are not already `done`, in a stable
+order, with progress ticks per chunk so the bar and **Cancel** stay honest. It makes
+`advanced.split_encode_passes` passes (3) over its failures, pausing
+`retryPauseMs` (15 s) and checking the output folder answers between them - which is
+what recovers a chunk that died on a share hiccup rather than a bad plan. A chunk
+stopped by Cancel is `cancelled`, its part file kept, and the chunks that were never
+reached are counted separately in the summary, so a stopped batch does not read like a
+failing one.
+
+**6. Cancel reaches a running encode** (`src/core/RunTool.{h,cpp}`). `runTool` grew a
+`cancelled` predicate polled on a two-second pulse: it waits for the child in 2 s
+pieces instead of one long wait, kills it when the predicate turns true, and reports
+`ToolRun::cancelled`. Before this, pressing Cancel during a five-minute encode waited
+for the encode to finish.
+
+**7. Flagged cuts are a decision, not an encode** (`skipFlaggedChunk`). A chunk whose
+source row is `flag` - the seam was proportional, not measured - is reported
+`skipped` and left alone unless `advanced.split_encode_flagged` is on. Burning half an
+hour of encoding on a seam that may sit several seconds inside an episode is the wrong
+order: the row says what to change (*Scan window (s)*, *Black pixels (%)*, or look at
+the file) and the switch says when to accept the risk.
+
+**8. The job** (`jobSplitEncode`). Reads the plan back out of `split_chunks` joined to
+`split_sources` - which is what makes a batch resumable across a restart, and what
+makes a re-run after a finished batch cost nothing: *nothing to encode: all N planned
+episode file(s) are already done*. `encoderPath` resolves the tool once
+(`split_handbrake_path`, else `PATH`, else `Program Files[(x86)]\HandBrake`); an
+empty answer stops the job with one message and touches nothing. **Dry run** reports
+the count, the minutes of media, the flagged count and the already-done count, writes
+the same `split_encode_encode_plan_<stamp>.csv/.json` report the apply run writes, and
+encodes nothing - it does not touch a chunk row or a file. **Apply** writes each
+result back onto its chunk row (`setSplitChunkOutcome`: status, measured length,
+encode seconds, log path) and hands the grid the run report, so **Show each episode**
+says what happened to every planned file long after the run.
+
+The GUI's third view on the tab is that run report (episode, part, source, start,
+stop, length, output file, status, encode, notes), reachable afterwards through
+**Show encode run**, which only appears in the toolbar once a run has reported.
+
+End-to-end against the real encoder, on a five-minute sample with an intro black, a
+seam black and a credits black: planned `24.50,152.50,283.50` (status `ok`), the
+`BHP-720p` preset published `Sample Show.S01E01.mp4` at **128.011 s** and
+`.S01E02.mp4` at **131.019 s** against planned 128.000 and 131.000, both `.part.mp4`
+files were gone, both rows read `done`, and the next run reported nothing to encode.
 
 ### The program's own files: home folder and data folder
 
@@ -774,14 +887,20 @@ which excludes or restores that one change and reloads.
 The Split Files tab is neither a plan tab nor an ordinary report tab: its rows come
 from the program's own split tables. `loadSplitTables` reads `split_sources` and
 `split_chunks` into two `PlanTable`s using the same `splitSourceCells`/`splitChunkCells`
-helpers that build the job's report, so the grid, the CSV and the database are the same
-shape by construction; `showSplitView` then puts one of the two into `plans_[TAB_SPLIT]`
-- the sources, or one row per planned episode file when **Show each episode** is ticked.
-A finished split run wins over the stored rows for the source view
+and `splitEncodeCells` helpers that build the jobs' reports, so the grid, the CSV and
+the database are the same shape by construction; `showSplitView` then puts one of the
+three into `plans_[TAB_SPLIT]` - the sources, one row per planned episode file when
+**Show each episode** is ticked, or the last encode run when **Show encode run** is.
+The switch is not drawn until a run has reported something to show, which is why
+`applyJobPlan` rebuilds the toolbar after an encode pass. A finished split run wins
+over the stored rows for the source view
 (`reportScript_[TAB_SPLIT] == kSplitScript`), because a dry run reports without staging
 anything and its report is the fresher answer, but the episode rows are read back from
 `split_chunks` either way: that is what shows what is waiting after a restart, and what
-an interrupted encode pass would resume from.
+an interrupted encode pass resumes from. An encode run's report is the exception - the
+pass rewrites the chunk rows themselves (`done`, `failed`, measured, encode seconds), so
+both the run view and the episode view are re-read from the database afterwards rather
+than kept from the table the job returned.
 
 The grid header is an input surface. `Grid::headerColAt` answers which column a
 point in the header band sits over and `Grid::edgeColAt` which column's right
@@ -836,7 +955,7 @@ window, one row under the next - so a log pane dragged up simply covered the las
 rows, and the two sets of text read as one mixed block. `settingsSplit()`
 (`gui/SettingsLayout.h`) splits that height in one place, and `layoutWidgets` uses its
 two answers on that tab only: `logHeight` is what is left after the form has had room
-for `kFormRows` (15) rows at `kFormMinPitch` (28 px, the height of the edit boxes plus
+for `kFormRows` (19) rows at `kFormMinPitch` (28 px, the height of the edit boxes plus
 a gap), and `rowPitch` is what the rows get from the room that is then left, capped at
 `kFormPitch` (32 px). The log gives way first; only a window too short for both starts
 packing the rows, and neither floor is crossed. The Advanced block is measured into

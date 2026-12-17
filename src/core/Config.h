@@ -230,6 +230,19 @@ struct Config {
     int splitScanWindowSeconds = 240;  // head / middle / tail window size
     int splitScanTimeoutSeconds = 2400;// allowance for one ffmpeg window scan
     int splitMaxParts = 4;             // a release claiming more is a numbering slip
+    // The encode pass. A chunk whose cut points were only estimated is not
+    // encoded unless this is on: an estimate can cut a few seconds into an
+    // episode, and burning ten minutes of encoding on that before looking at the
+    // row is the wrong order. (The plan still lists it, flagged.)
+    bool splitEncodeFlagged = false;
+    // Allowance for one chunk's encode. A two-pass x264 "slower" pass on a
+    // 1080p half-hour file runs to tens of minutes on this machine, so the floor
+    // is minutes rather than the seconds a probe needs.
+    int splitEncodeTimeoutSeconds = 7200;
+    // How many times the batch goes over the chunks that failed. A share that
+    // blinked, or an antivirus holding a just-written file, costs one chunk on
+    // the first pass and usually nothing on the second.
+    int splitEncodePasses = 3;
     // Where split encodes are looked for. These are not source drives: a folder
     // here is only ever read, and its per-episode outputs are written beside it
     // as "<folder> - Output", which the scan picks up like any other folder.
@@ -237,6 +250,15 @@ struct Config {
     // Empty = the "<scan root> - Output" rule above. Set it to collect every
     // split output somewhere else, still mirroring the source's relative path.
     std::wstring splitOutputRoot;
+    // The encoder itself (0.18). Empty path means look for HandBrakeCLI.exe on
+    // PATH, then in the usual install folders - the same lookup ffmpeg uses, so a
+    // missing encoder is reported as a missing encoder rather than as a file that
+    // refused to encode. The preset is a name in the user's own HandBrake GUI
+    // preset list (`%APPDATA%\HandBrake\presets.json`), which is what
+    // `--preset-import-gui` reads: the encode settings stay the ones the user
+    // chose by eye in that GUI, not ones invented here.
+    std::wstring splitHandBrakePath;
+    std::wstring splitPreset = L"BHP-720p";
 
     // --- 3. API credentials (resolved: env > config_local.json > empty) ----
     std::wstring tvdbApiKey;

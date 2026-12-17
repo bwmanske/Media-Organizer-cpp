@@ -393,3 +393,58 @@ episode. Used as a share of the content span they aim the search and detect a pl
 does not look like the episodes it claims; used as times they are wrong more often than
 right. Two sanity notes follow from them: a part more than 30% of `content/parts` away from
 its proportion, and part lengths differing by more than 55% of the longest.
+
+## 11. Encoding one part of the plan (the split-encode job)
+
+**The command is a contract, not a preference.**
+
+```
+HandBrakeCLI -i "<source>" -o "<out>\<name>.part.mp4"
+    --start-at seconds:<start> --stop-at seconds:<stop - start>
+    --preset-import-gui --preset "<preset>"
+```
+
+Two details are load-bearing, and both were learned the expensive way:
+
+- Both range arguments need the `seconds:` unit prefix. A bare number is accepted by the
+  parser, **ignored**, and the whole file is encoded: exit code 0, a log full of
+  encouragement, and an output that is the source again. Verified on HandBrakeCLI 1.9.2 and
+  1.11.2.
+- `--stop-at` is a **duration counted from** `--start-at`, not an end position. Passing
+  the plan's own `stop` makes a part short by exactly the length of the intro.
+
+The preset is imported from the user's HandBrake GUI list (`--preset-import-gui`), so the
+encoder's quality settings live in one place that the user already edits, instead of being
+re-invented as another fifty config keys.
+
+**Then measure the result.** The encoder writes a part file; the program never calls a part
+file by its planned name.
+
+| Check | Rule | Why |
+|---|---|---|
+| encode tolerance | `abs(measured - wanted) <= max(6 s, 3% of wanted)` | a keyframe interval plus a container's rounding costs more than 6 s on a short part, and anything beyond 3% means the encoder did not honour the range |
+| an output already on disk | size >= 20 MB **and** `abs(measured - wanted) <= 3 s` | a file this program did not just write gets no second chance, so only a near-exact match is trusted as already finished |
+| a part file from a stopped run | the encode tolerance, and it is kept when it fails because of a timeout or a cancel | re-encoding ten minutes of work to find the same result is waste; re-publishing a truncated file is worse |
+
+The verdict is a small state machine (`classifyEncode`): `done` + publish, `failed` +
+delete the part, `cancelled` + keep it. Publishing is `rename`, never copy, so an output
+is either the whole measured thing or absent.
+
+**The batch assumes the network is unfriendly.** Per chunk: create the folder (retrying for
+up to 900 s while the share is silent), look for an output already done, look for a
+salvageable part, run the tool with a timeout, measure, rename with up to 8 attempts (the
+encoder's own process, antivirus and the media server all hold a just-created file), record
+the outcome on the chunk row. Whole batch: only chunks not already `done`, then
+`split_encode_passes` passes over the failures with a 15 s pause and a share check between
+passes. Cancel is polled every 2 s while the tool runs, so a chunk interrupted by Cancel
+stops the encode instead of finishing it, and the chunks never reached are counted apart
+from the ones that failed.
+
+**Long paths.** HandBrakeCLI refuses a path of 260 characters or more (`unrecognized file
+type`, `0 valid titles`) on files that `ffprobe` reads happily, and it does not accept
+the `\\?\` spelling either. So the path is shortened instead: reuse a drive the machine
+already maps to that share, otherwise map the deepest root containing the file
+(`WNetAddConnection2W`, not `subst`, which refuses a UNC target) on a letter that is
+free and not one of the Q-T range Explorer shows without telling you, and unmap whatever
+this run made when it ends. A path that still cannot be shortened is reported with its
+length, because that is the part a user can change.
