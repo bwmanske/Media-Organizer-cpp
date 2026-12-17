@@ -31,7 +31,9 @@ is never refilled. `--cli paths` prints every resolved location.
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `source_drives` | string[] | — | roots to crawl (also used by cleanup/duplicates). A root may be a local folder, a mapped drive letter or a network share (`\\server\share\folder`); with `normalize_paths` on, each root is canonicalized before it is crawled - a mapped letter becomes the share it points at, an address becomes the name it resolves to, the host is lower-cased and its local DNS suffix dropped - and roots that name one folder are crawled once |
-| `plex_drives` | string[] | — | roots of the **already curated** library (the folders a Plex server serves). Scanned into the same inventory, but marked `source_kind='plex'` and left out of the organizing jobs |
+| `plex_drives` | string[] | - | roots of the **already curated** library (the folders a Plex server serves). Scanned into the same inventory, but marked `source_kind='plex'` and left out of the organizing jobs |
+| `split_roots` | string[] | - | roots that hold **split-file encodes**: one file holding two or three episodes (`S01E29E30`). These are not source drives - the files stay where they are and episode files are copied *out of* them, so this list is crawled only by the Split Files job and never by scan/cleanup/duplicates/tv/movies. Set from the Settings field **Split-encode folders (;)**, which has the same list editor as the two drive lists. A multi-episode file found under a source drive is still noticed, through its name, without being listed here |
+| `split_output_root` | string | "" | where the per-episode files go. `""` means beside the source: each `split_roots` entry gets a sibling folder named `<root> - Output`, with the source's path under the root mirrored inside it, so one batch of outputs sits alongside the folder it came from and a re-run finds what it already made. Anything else is that folder instead, still mirroring the relative path. Set from the Settings field **Split encode output folder**, which has the same folder picker as the data folder |
 | `tv_destination_root` | string | — | destination for organized TV |
 | `movie_destination_root` | string | — | destination for organized movies |
 | `quarantine_dir` | string | — | quarantine destination |
@@ -360,7 +362,43 @@ until dry run is switched off, only rows are ever deleted - never files - and
 every deletion is recorded in `actions_log` with the root that made it stale.
 Re-adding the source and scanning rebuilds the rows.
 
-## 14. Window state
+## 14. Advanced: split-file encodes (one file, two or three episodes)
+
+A release like `SuperKitties.S01E29E30.Cat.Tree.Caper.-.Showstopper.1080p.DSNP.WEB-DL.DDP5.1.H.264-LAZY.mkv`
+is one Matroska file with two episodes concatenated: a show intro at the front,
+maybe an interstitial bumper between the episodes, credit bumpers at the end. The
+TV job cannot file such a file - it parses as the *first* episode, so the second
+episode is invisible and the file gets renamed as though it were one episode. The
+Split Files job recognizes those files, works out in seconds which part of the
+file each episode occupies, and stages one output file per episode. Encoding is a
+later release; what this one stages is a plan.
+
+The three sources of truth, in the order they are used - the file name (season,
+episode numbers, release titles), then TheTVDB (the real numbers and names, which
+beat the release label: the label is off by one more often than not), then the
+file itself (`ffmpeg`'s `blackdetect` filter, over a head, middle and tail window
+rather than the whole 45 minutes). Full contracts and the arithmetic are in
+[../docs/implementation.md](../docs/implementation.md).
+
+| Key | Default | Meaning |
+|---|---|---|
+| `split_recognize_multi` | `true` | a file whose own name spells two episodes (`S01E29E30`, `S01E01-E02`) is left to the Split Files tab: the tv job skips it rather than renaming it after its first episode and hiding the second inside a file that now claims to be the first. Off, those files are filed as single episodes, as before 0.17 |
+| `split_detect_cuts` | `true` | read the media and find where each episode ends. Off, the bounds come from the TVDB runtime proportions alone and every plan is flagged - faster, and only useful for checking the naming |
+| `split_use_tvdb_runtimes` | `true` | use each episode's TVDB length as a **ratio** of the content, to aim the cut search and to sanity-check what it found. Never as an absolute cut time: for kids series TVDB lists the length of the whole block (a "12 minute" entry may cover two segments), so an absolute target built from it is wrong. Off, the proportions are an even split |
+| `split_allow_estimated_cuts` | `true` | when no black seam can be found - streaming-service masters (SuperKitties, Paw Patrol, Daniel Tiger, Spidey, PJ Masks) have no frame black enough at any threshold - cut at the runtime proportions and **flag the row for a look**. Off, such a file is reported as unplannable and nothing is staged for it |
+| `split_black_seconds` | 0.6 | the shortest black run that counts as a seam (`blackdetect d=`, clamped 0.05..5). Shorter cuts are a single dark shot, not an ending. Settings shows this as a decimal (`0.6`) |
+| `split_black_pixel_percent` | 10 | how black a frame has to be to count, as a percentage of its pixels (`blackdetect pix_th`, clamped 1..100) |
+| `split_scan_window_seconds` | 240 | how much of the file each of the three scanned windows covers (clamped 30..1800). A file shorter than 900 s is scanned whole instead |
+| `split_scan_timeout_seconds` | 2400 | allowance for one window scan (clamped 60..14400). A scan that runs out of time says so in the row's notes and falls back; it does not stop the run |
+| `split_max_parts` | 4 | the most episodes one file is ever split into (clamped 2..8). A name claiming more - `S01E01-E12` - is a numbering slip in the release label, not twelve episodes |
+
+The looser second pass, used when a file cuts on a soft fade that never reaches
+the strict threshold, has its thresholds fixed (`d=1.0`, `pix_th=0.25`, windows of
+330 s at the head and 280 s at the tail, a seam at most 130 s from its target):
+they are the values the reference pipeline settled on over 800 files, and four
+more numbers in the Settings form would not make them easier to choose.
+
+## 15. Window state
 
 Two keys belong to the window rather than to the library: they say how the grid and
 the log were left, not what the program thinks about the files. The window reads
@@ -371,7 +409,7 @@ run leaves both keys as the window left them.
 | Key | Default | Meaning |
 |---|---|---|
 | `log_height` | 130 | height in pixels of the activity log pane. The divider between the grid and the log drags it. It is clamped between 60 and whatever room the window has left for the grid, so a height saved in a large window is reduced - not applied literally - in a small one |
-| `grid_views` | `{}` | one entry per tab, keyed by the tab's name in lower case: `dashboard`, `inventory`, `cleanup`, `duplicates`, `tv`, `movies`, `review`, `apply`, `quarantine`, `plex` |
+| `grid_views` | `{}` | one entry per tab, keyed by the tab's name in lower case: `dashboard`, `inventory`, `cleanup`, `duplicates`, `tv`, `movies`, `review`, `apply`, `quarantine`, `plex`, `split files` |
 | `grid_views.<tab>.sort_column` | none | the column that tab's grid was left sorted by, stored by **name**. A report with different columns, or a plan not built yet, simply has nothing to sort: the entry is ignored until its column comes back |
 | `grid_views.<tab>.sort_ascending` | `true` | `false` is Z-A |
 | `grid_views.<tab>.column_widths` | `{}` | column title -> width in pixels, as dragged or as fitted to content, between a 44 px floor and a 2,400 px ceiling. The numbers are stored as given and drawn as stored: a window narrower than they ask for scrolls the grid sideways rather than scaling them down, so a wide `file_path` column stays readable and widening the window simply shows more of the same widths. A resize never rewrites these numbers |

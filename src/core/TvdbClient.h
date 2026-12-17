@@ -18,6 +18,18 @@ struct TvdbEpisode {
     long long id = 0;
     std::wstring name;        // localized name from the extended endpoint
     std::wstring nameLanguage;
+    // Season and episode number as TVDB lists them, -1 when the row carries
+    // neither (a specials entry). TvdbSeriesInfo keys its map by these; the
+    // paginated allEpisodes() list carries them in the row itself.
+    int seasonNumber = -1;
+    int number = -1;
+    // Reported length in MINUTES (v4 reports minutes, sometimes spelled as a
+    // string), 0 when TVDB leaves it out. The split-file cut search uses these
+    // as RATIOS of the whole file, never as absolute cut times: for kids series
+    // TVDB's runtime is the length of the whole block (a "12 minute" entry may
+    // cover two segments), so the only sound reading of them is relative.
+    // See core/SplitFiles.h.
+    int runtimeMinutes = 0;
 };
 
 struct TvdbSeriesInfo {
@@ -57,6 +69,14 @@ public:
     std::wstring getEnglishEpisodeName(long long episodeId,
                                        const TvdbEpisode* fallbackData);
 
+    // Every episode TVDB lists for a series: numbers, names, runtimes. The
+    // paginated endpoint is the one that guarantees the whole list, which the
+    // split-file job needs - it matches episode titles across a whole season and
+    // reads each episode's runtime. Cached for the life of the client, so 900
+    // files in 60 series cost 60 fetches, not 900. An empty result means the
+    // fetch failed (lastError says why) and is not cached.
+    std::vector<TvdbEpisode> allEpisodes(long long tvdbId);
+
 private:
     struct EngInfo { std::wstring engName; std::vector<std::wstring> aliases; };
 
@@ -79,6 +99,7 @@ private:
     std::map<std::pair<std::wstring, int>, TvdbSeriesInfo> seriesCache_;
     std::map<long long, EngInfo> engSeriesCache_;
     std::map<long long, std::wstring> engEpCache_;
+    std::map<long long, std::vector<TvdbEpisode>> epListCache_;
 };
 
 } // namespace mo

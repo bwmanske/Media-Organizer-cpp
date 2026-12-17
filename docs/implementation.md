@@ -64,6 +64,8 @@ front ends share behavior exactly.
 | `Quarantine` | the eighth job (no Python counterpart): selects unusable/ambiguous inventory rows, re-probes them, applies the share cap, moves them aside |
 | `PlexCompare` | the ninth job (no Python counterpart): pairs uncurated rows with the curated Plex copy of the same title and scores both against the copy preferences; report-only |
 | `StaleRows` | the tenth job (no Python counterpart): the inventory rows whose stored root no configured root covers. `libraryRoots` (sources + Plex roots + the three write roots), `stalePathRows`, `staleRootCounts`, and `jobPruneStaleRows`, which names them in a dry run and deletes rows - never files - in an apply run |
+| `RunTool` | the general external-tool runner: `CreateProcessW` with the command line built by `quoteArg` (the MSVCargv rules in reverse), stdout+stderr merged and drained on a helper thread, an optional timeout that kills the child and returns what was read so far, `started`/`timedOut`/`exitCode`/`error` in the result. `findTool(name)` resolves a tool on `PATH` (then the exe's `tools\` folder), because a missing tool has to be reported as a missing tool rather than as a file with no black frames in it. `ffprobe` deliberately keeps its own runner (`Ffprobe`) with its size-based allowance; `RunTool` exists for the tools that have no such budget to compute |
+| `SplitFiles` | the eleventh job (the port of the user's completed Python split pipeline): recognizes files that hold two or three episodes, reconciles them with TVDB, finds in seconds where each episode starts and ends, and stages one output file per episode. See *Split-file encodes* below |
 
 Paths in C++ are UTF-16 (`std::wstring`) end to end; JSON, HTTP payloads
 and the database use UTF-8. This mirrors the Python original's Unicode
@@ -436,6 +438,139 @@ column 0 by id range), and `prune-rows` in `--cli`. Its `PlanTable` goes to the
 Inventory grid through `applyJobPlan` - the tab is not a plan tab, so nothing waits to
 be released there, the grid just shows what the run named.
 
+### Split-file encodes: where one episode ends and the next begins
+
+`src/core/SplitFiles.{h,cpp}`. A release like
+
+```
+SuperKitties.S01E29E30.Cat.Tree.Caper.-.Showstopper.1080p.DSNP.WEB-DL.DDP5.1.H.264-LAZY.mkv
+Daniel.Tiger's.Neighborhood.S01E01-E02-Daniel's.Birthday.AND.Picnic.1080p.WEB-DL.mkv
+```
+
+is **one file holding two (or three) episodes** concatenated: a show intro at the
+front, sometimes an interstitial bumper between the episodes, credit bumpers at the
+end. The TV organize job cannot file it. It parses as the *first* episode only, so
+the second episode is invisible and the file is renamed as though it were one
+episode - which is why `jobOrganizeTv` now skips such rows when
+`advanced.split_recognize_multi` is on and says how many it left to the Split Files
+tab. Nothing else in the program looks inside a file for a second episode.
+
+This is a port of the user's completed Python pipeline (907 sources → 1,669 output
+files, final audit `good=1669 wrong=0 missing=0`), whose contracts are kept here
+deliberately:
+
+| Contract | Why it is the rule |
+|---|---|
+| TVDB's names and numbers beat the release label | the label is off by one more often than not: of 800 sources, 31 name episodes TVDB numbers differently, and matching the release's own titles is what finds that |
+| TVDB runtimes are **ratios only**, never absolute cut times | for kids series TVDB lists the length of the whole block - a "12 minute" entry may cover two segments - so an absolute target built from it cuts the middle of an episode |
+| an estimated cut is **flagged**, never skipped | a proportional cut wrong by a few seconds is worth more than no output, and the flag says spot-check this one |
+| one output path per episode | TVDB does list one episode name under two numbers; two encodes writing one file leaves one survivor |
+
+**1. The name** (`parseSplitName`). Everything from the first resolution token
+(`\b\d{3,4}p\b`) on is release chatter and is cut away first, so `1080p`, `DDP5.1`
+and `H.264-LAZY` reach neither the series query nor the episode titles. Then
+`S(\d{1,2})[\s._-]*E(\d{1,3})(?:[\s._-]*E(\d{1,3}))?` gives the season, the first
+episode and - when present - the last: `E29E30`, `E01-E02`, `E01 - E02` and `E01.E02`
+all match, and a bare second number with no `E` in front of it does not (across 800
+real split files that spelling never appeared). The text before the token is the
+release prefix the output names are built from; when it is empty the **folder**
+carries the series name, and its year, its own resolution chatter and its own
+`Sxx` token are stripped off first. A year inside the prefix (`Aquaman.1967`) is
+kept for naming and pulled out of the TVDB query, because TVDB has an *Aquaman* from
+1967 and one from 2021.
+
+**2. TheTVDB** (`TvdbClient::allEpisodes`). The paginated
+`/series/{id}/episodes/default?page=N` list is what the plan reads: it is the one
+known to be complete and the only one carrying every episode's `runtime`, and it is
+cached in memory per run (400 ms between pages, since the API rate-limits bursts).
+`matchSplitEpisodes` then reconciles the label with what TVDB lists, in this order:
+
+1. TVDB episode names are looked for **in the release's title region**, flattened to
+   letters and digits (`normalizeTitle`, the same folding `TextMatch` uses). Exact
+   substrings first, longest at the same position winning, then a fuzzy fill: a
+   sliding window the needle's length is scored by an LCS ratio
+   (`2·LCS / (|a|+|b|)`, the shape Python's `SequenceMatcher.ratio` produces) and
+   accepted at **0.85**, pre-filtered on shared characters so a window that cannot
+   match is never scored. Placements may not overlap, which is what stops two
+   episode titles matching the same stretch of the release name.
+2. If as many episodes matched as the name claims, **those** are the episodes -
+   renumbered, with a note saying so. That is how `S05E14E15` becomes TVDB E15 and
+   E16.
+3. Otherwise the label's numbering stands, provided TVDB lists all of it.
+4. Otherwise the label's numbering stands anyway and the names come from splitting
+   the release's own title region at ` - `, ` & `, ` - ` or `AND`.
+
+The fuzzy fill is capped at **two** hits because that is what the audited pipeline
+did: a three-episode file therefore keeps the numbering its name spells and gets its
+names from TVDB by number. Changing the cap changes 1,669 audited results, so it is
+a decision, not a detail.
+
+**3. The file itself** (`scanBlackFrames` via `RunTool`). One ffmpeg pass per window:
+
+```
+ffmpeg -hide_banner -copyts [-ss START] -t LEN -i FILE \
+       -vf scale=160:-2,fps=12,blackdetect=d=0.600:pix_th=0.10 -an -f null NUL
+```
+
+`-copyts` keeps the reported `black_start`/`black_end` absolute to the file rather
+than relative to the window, so the three windows' results merge into one timeline.
+The 160 px / 12 fps pre-filter is what makes it affordable: blackdetect is a
+per-pixel test, and decoding a 45-minute 1080p file at full rate takes longer than
+the encode it is guiding. Files under 900 s are scanned in one window instead of
+three. The windows are head (`0..240`), middle (`D/2±240`) and tail (`D-240..D`):
+the intro and the credits are at the ends and a two-episode seam has to be near the
+middle, so scanning all 45 minutes costs about ten times this and finds nothing else.
+Results are parsed with `black_start:([0-9.]+)\s+black_end:([0-9.]+)` and intervals
+whose gap is ≤ 2 s are merged - a fade out and the fade in after it are one seam.
+
+**4. The bounds** (`planCutBounds`, pure: no ffmpeg, no database, so every rule
+below is unit-tested).
+
+- **Where the content starts**: the *end* of the first black that starts 5-200 s in
+  and ends by 260 s. Not found → a softer rescan of `0..330` (`d=1.0`, `pix_th=0.25`,
+  a run of 10-320 s); still nothing → **0**, keeping the front of the file, because
+  an intro that was not found should stay in part 1 rather than be cut off.
+- **Where the content ends**: the *start* of the **last** black in `D-250..D-3` -
+  the last, because a credit bumper inside that window would otherwise cut the final
+  episode short of its own ending. Same soft-rescan fallback (`D-280..D`), then `D`.
+- **The seams between**: the midpoints of the merged blacks inside
+  `spanStart+80 .. spanEnd-80`, assigned greedily in episode order to the
+  proportional targets - nearest first, never out of order, at least
+  `max(100, span/(8·n))` apart. A pool that only fits by landing further than
+  **0.30·span** from a target describes bumpers, not seams, and is rejected.
+- **Soft fade pass**: re-scan `±min(130, span/2n)` around each target at the looser
+  thresholds and take the nearest midpoint. Every target must find one or the whole
+  pass is refused - a half-soft plan is not a plan.
+- **Proportional fallback**: the targets themselves, with a note. Switched off by
+  `advanced.split_allow_estimated_cuts`, and then the file is reported as unplannable
+  rather than cut where nothing says it should be cut.
+- Two sanity notes, neither of which changes the plan: a part more than
+  `0.30·content/n` away from its runtime proportion, and part lengths that differ by
+  more than 55% of the longest. Any note at all makes the row's status `flag`.
+
+The streaming masters have no black seam at any threshold - SuperKitties, Paw
+Patrol, Daniel Tiger, Spidey, PJ Masks cut on a soft fade or not at all - so they
+arrive at the last two rules, and they are the majority of the flagged rows.
+
+**5. The outputs** (`splitOutputDir`, `buildChunks`). Under
+`<split root> - Output\<the source's path under that root>`, or under
+`split_output_root` when that is set, still mirroring the relative path. Names are
+`<release prefix>.S01E29-<Episode.Title>.mp4`, the episode title sanitized to the
+dot form (`sanitizeEpisodeTitle`) and the whole path made unique, because the same
+name planned twice would mean one encode overwriting the other.
+
+**6. What is staged** (`split_sources`, `split_chunks` in the database; the
+`split_plan-<stamp>.csv/.json` report). One source row per file - the plan's numbers
+as text (`bounds` = parts+1 times, two decimals), its status and its notes - and one
+chunk row per planned output: which part, the episode it is, the output path, and
+`start`/`stop`/`length` in seconds. `replaceSplitChunks` rewrites a source's whole
+chunk list **except rows already `done`**, matched first by `which` and then by
+output path (a TVDB renumber changes which episode `which` names, not the file it
+writes), so re-running after an interrupted pass costs nothing. A planned output
+that is already on disk - ≥20 MB and `ffprobe` within 3 s of the planned length - is
+recorded as `done` on the spot. This release writes **no media**; the encode pass is
+the next one.
+
 ### The program's own files: home folder and data folder
 
 Until 0.7.0 the program read `config.json` and wrote `data\` beside the executable,
@@ -582,13 +717,14 @@ sets `QUARANTINED` and records the reason (`Duplicate`, `File Corrupt`,
 
 ## GUI
 
-One top-level window, no child windows except the fourteen Settings EDIT
-controls (native, colored dark via `WM_CTLCOLOREDIT`). Everything else is
+One top-level window, no child windows except the Settings EDIT controls
+(native, colored dark via `WM_CTLCOLOREDIT`). Everything else is
 custom-painted with GDI+ onto a memory DC (manual double buffering) and
 `BitBlt`ed in `WM_PAINT`, so there is no flicker and no control z-order
 problems. The Settings tab paints its field labels itself and lays the
 edits out from `layoutSettingsForm`; the **Advanced** block (the
-`advanced` config block - series-name switches and quarantine rules) is a
+`advanced` config block - series-name switches, quarantine rules, the
+split-file cut search and the Plex library rules) is a
 second area to the right of the path/key fields, and drops below them when
 the client is narrower than 820 px or the fields would be squeezed under
 220 px. Inside that area `advColumn(id)` splits the switches into two
@@ -598,24 +734,27 @@ its numeric fields underneath, stacked by `numericFields()` and
 with the five numbers the probe allowance is built from
 (`probe_timeout_seconds`, `probe_local_mb_per_second`,
 `probe_share_mb_per_second`, `probe_margin_percent`,
-`probe_spinup_seconds`), the next carries `quarantine_max_share_percent`
-and `language_silent_year_before`, and the two Plex target heights go in a
+`probe_spinup_seconds`), the next carries `quarantine_max_share_percent`,
+`language_silent_year_before` and the five numbers the split-file cut search
+works with (`split_black_seconds`, `split_black_pixel_percent`,
+`split_scan_window_seconds`, `split_scan_timeout_seconds`, `split_max_parts`),
+and the two Plex target heights go in a
 third column when there is one and in the right column when there are two;
-at one column all ten stack in id order. `advColumnsFor` adds a column only
+at one column all fifteen stack in id order. `advColumnsFor` adds a column only
 when it really fits beside a still-usable form column, so the block
 collapses back to one stacked column when the window is too narrow. Width comes from `advLabelWidth()`,
 which measures the checkbox labels with the same 12 px Segoe UI the
 widgets draw with - a fixed 8 px-per-character estimate clipped
 `Split 'Show - Episode' titles` at the minimum window size. Because the
-form has 14 field rows and the Advanced block wants three columns of five
-rows (~1000 px at that pitch),
+form has 17 field rows and the Advanced block wants three columns of switches
+and fifteen numbers (~1000 px at that pitch),
 `WM_GETMINMAXINFO` keeps the window at 1000x740: that is the width where
 the path fields, all their numbers and the Plex column are still all
 visible, so those are never clipped. The Advanced block does not fit at
 that width - it collapses to one stacked column, and its tail scrolls
 rather than disappearing under the log; at the 1200x780 default the block
 is two columns beside the fields, and at ~1380 px it is three. The same
-`advOrigin_`/`advCol2X_`/`advColumns_`/`advFieldY_`
+`advOrigin_`/`advCol2X_`/`advCol3X_`/`advColumns_`/`advFieldY_`
 anchors are used by the paint pass and the layout pass so they cannot
 drift apart.
 Widgets (`src/gui/Widgets.*`): tab strip, buttons, checkbox,
@@ -632,6 +771,18 @@ on, marks the rest `Grid::dimmed` so they draw struck through, and fills
 is the exclusion, not a selection: clicking it calls `togglePlanExclusion`,
 which excludes or restores that one change and reloads.
 
+The Split Files tab is neither a plan tab nor an ordinary report tab: its rows come
+from the program's own split tables. `loadSplitTables` reads `split_sources` and
+`split_chunks` into two `PlanTable`s using the same `splitSourceCells`/`splitChunkCells`
+helpers that build the job's report, so the grid, the CSV and the database are the same
+shape by construction; `showSplitView` then puts one of the two into `plans_[TAB_SPLIT]`
+- the sources, or one row per planned episode file when **Show each episode** is ticked.
+A finished split run wins over the stored rows for the source view
+(`reportScript_[TAB_SPLIT] == kSplitScript`), because a dry run reports without staging
+anything and its report is the fresher answer, but the episode rows are read back from
+`split_chunks` either way: that is what shows what is waiting after a restart, and what
+an interrupted encode pass would resume from.
+
 The grid header is an input surface. `Grid::headerColAt` answers which column a
 point in the header band sits over and `Grid::edgeColAt` which column's right
 border it is grabbing (within a few pixels), so `onLButtonDown` tries the border
@@ -645,8 +796,9 @@ that index list with the rows, through `sortTableRows`. Sorting compares with
 episodes have in your head - and folds case and the two path separators; it is in
 the core so the test binary can reach it. Widths live in `colWidths_`, keyed by tab and column
 title, so each tab keeps its own layout; `Grid::maxColumnWidth` caps a drag (or a
-fit-to-content double-click) at the room the grid still has, since the body has no
-horizontal scroll, and never lets a column below 44 px. The sort column and
+fit-to-content double-click) at 2,400 px (`kGridMaxColumnWidth`) and never lets a
+column below 44 px - the ceiling is a number, not the room the grid has, since the
+body scrolls sideways. The sort column and
 direction are per tab as well (`tabSort_`), restored when a tab is selected.
 
 That per-tab state is stored by *name*, not by index, and it outlives the run:

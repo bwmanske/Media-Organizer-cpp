@@ -25,6 +25,15 @@ a scriptable CLI.
 - **Real data** - ffprobe quality metadata, SHA-256 duplicate
   detection with quality-ranked keep decisions, TVDB v4 and TMDB
   lookups with persistent caches.
+- **A file that holds two episodes** - a release labelled `S01E29E30` is one file with
+  two episodes in it, which no organizing job can file as one episode without hiding the
+  second. The **Split Files** tab recognizes those files, reads the media to find where
+  one episode ends and the next begins (ffmpeg's `blackdetect`, a softer second pass for
+  a fade that never reaches black, and the episode lengths from TVDB as a *share* of the
+  file), and plans one output file per episode beside the source. A cut point that had to
+  be estimated is listed as `flag` with its reason, never hidden, and TVDB's numbering
+  beats the release label when the episode titles say so. Planning only for now: the
+  encodes themselves are the next release.
 - **Any folder, anywhere** - source and Plex roots may be local folders, mapped
   drives or shares on another machine (`\\server\share\Video`); files deeper than
   the platform's path limit are inventoried and organized like any other, and an
@@ -82,7 +91,9 @@ ctest --test-dir build -C Debug        # unit tests
 
 Open `build/MediaOrganizer.sln` in Visual Studio to debug.
 `-DMO_BUILD_GUI=OFF` builds just the core library + tests.
-Runtime requirement: `ffprobe.exe` (ffmpeg) on `PATH`.
+Runtime requirements: `ffprobe.exe` (ffmpeg) on `PATH` for the scan, and
+`ffmpeg.exe` as well for the Split Files job, which reads a file's frames to find
+where one episode ends and the next begins.
 
 ## Quick start
 
@@ -109,6 +120,7 @@ MediaOrganizer.exe --cli apply      # executes data\decisions.json
 MediaOrganizer.exe --cli quarantine # unusable, unnameable (+ wrong-language, if switched on)
 MediaOrganizer.exe --cli plex       # compare uncurated files with the curated copies (report only)
 MediaOrganizer.exe --cli prune-rows # rows left by a source you removed (needs the Advanced switch; rows only)
+MediaOrganizer.exe --cli split      # files holding two or three episodes: cut points + one output per episode
 MediaOrganizer.exe --cli plan       # what the jobs staged for review, and what you excluded
 MediaOrganizer.exe --cli apply-plan # release the staged changes: this is what moves files
 MediaOrganizer.exe --cli paths      # where the config, database, logs and reports are
@@ -133,7 +145,7 @@ scratch run. None of it is in git.
 - `docs/tests.md` — test suite
 - `docs/engineEvaluation.md` - measured behaviour on a real library (9,601
   unorganized files plus a 57,987-file curated Plex library, dry runs)
-- `docs/history.md` - version history (current: **0.16.0**)
+- `docs/history.md` - version history (current: **0.17.0**)
 - `specs/` — platform-independent specifications (porting target)
 
 ## Repository layout

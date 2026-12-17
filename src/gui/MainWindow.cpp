@@ -17,6 +17,7 @@
 #include "core/PlexCompare.h"
 #include "core/PlanActions.h"
 #include "core/Quarantine.h"
+#include "core/SplitFiles.h"
 #include "core/StaleRows.h"
 #include "core/TmdbClient.h"
 #include "core/TvdbClient.h"
@@ -79,7 +80,8 @@ const wchar_t* MainWindow::tabName(int tab) {
     static const wchar_t* names[TAB_COUNT] = {L"Dashboard", L"Inventory", L"Cleanup",
                                               L"Duplicates", L"TV",        L"Movies",
                                               L"Review",     L"Apply",     L"Quarantine",
-                                              L"Plex",       L"Settings"};
+                                              L"Plex",       L"Split Files",
+                                              L"Settings"};
     return names[tab];
 }
 
@@ -95,7 +97,12 @@ const wchar_t* const* MainWindow::fieldLabels() {
         L"Max share moved %", L"Silent year <", L"Plex drives (;)",
         L"Movie height p", L"TV height p", L"Data folder (database, logs)",
         L"Probe min (s)", L"Local MB/s", L"Share MB/s",
-        L"Probe margin %", L"Spin-up (s)"};
+        L"Probe margin %", L"Spin-up (s)",
+        // The split-file cut search, in the Advanced column it belongs to: the
+        // last four are numbers, the folders list is a row of its own.
+        L"Split-encode folders (;)", L"Black seam (s)", L"Black pixels %",
+        L"Scan window (s)", L"Scan max (s)", L"Max parts",
+        L"Split encode output folder"};
     return labels;
 }
 
@@ -214,6 +221,13 @@ void MainWindow::buildToolbar() {
     case TAB_PLEX:
         btn(ID_PLEX, L"Compare with Plex", true);
         break;
+    case TAB_SPLIT:
+        // Reads the media to find where one episode ends and the next starts, and
+        // stages one output file per episode. It never touches the source file, so
+        // it is safe to run as often as the library changes.
+        btn(ID_SPLIT_DETECT, L"Detect Split Files", true);
+        chk(ID_SHOW_SPLIT_CHUNKS, L"Show each episode", &splitChunksView_);
+        break;
     case TAB_SETTINGS:
         btn(ID_SAVE_SETTINGS, L"Save Settings", true);
         btn(ID_TEST_LLM, L"Test LLM");
@@ -235,9 +249,15 @@ void MainWindow::buildToolbar() {
         buttons_.back().icon = Button::kIconPencil;
         btn(ID_EDIT_PLEX_DRIVES, L"");
         buttons_.back().icon = Button::kIconPencil;
+        // The split-encode folders are a list of folders too, so they get the
+        // same editor rather than a longer field to type into.
+        btn(ID_EDIT_SPLIT_ROOTS, L"");
+        buttons_.back().icon = Button::kIconPencil;
         // The data folder is one path, so a shell folder picker is the quicker
-        // way to point at it than typing it.
+        // way to point at it than typing it - and the same for the folder the
+        // split-file episode outputs go in.
         btn(ID_BROWSE_DATA, L"...");
+        btn(ID_BROWSE_SPLIT_OUT, L"...");
         // Advanced switches: drawn in the form body, positioned by
         // layoutSettingsForm, saved by "Save Settings".
         chk(ID_ADV_SPLIT_TITLES, L"Split 'Show - Episode' titles", &splitTitles_);
@@ -266,6 +286,12 @@ void MainWindow::buildToolbar() {
         chk(ID_ADV_LANG_UNKNOWN_SUBS, L"Untagged subs = none", &langUnknownSubs_);
         chk(ID_ADV_LANG_ALIASES, L"Fold language aliases", &langAliases_);
         chk(ID_ADV_LANG_NO_DIALOGUE, L"No-dialogue exempt", &langNoDialogue_);
+        // Files that hold two or three episodes in one file (S01E29E30): left to
+        // the Split Files tab, and how that tab finds the cuts.
+        chk(ID_ADV_SPLIT_MULTI, L"Split files to tab", &splitMulti_);
+        chk(ID_ADV_SPLIT_CUTS, L"Find cuts in media", &splitCuts_);
+        chk(ID_ADV_SPLIT_TVDB, L"TVDB lengths guide", &splitTvdb_);
+        chk(ID_ADV_SPLIT_EST, L"Estimated cuts allowed", &splitEst_);
         // The Plex library: what the scan records for the curated copies.
         chk(ID_ADV_PLEX_MARK, L"Plex rows = curated", &plexMark_);
         chk(ID_ADV_PLEX_HASH, L"Hash Plex files", &plexHash_);
@@ -291,7 +317,7 @@ void MainWindow::setJobButtonsEnabled(bool enabled) {
         const bool jobBtn = b.id == ID_SCAN || b.id == ID_CLEANUP || b.id == ID_DUPES ||
                             b.id == ID_TV || b.id == ID_MOVIES || b.id == ID_REVIEW ||
                             b.id == ID_APPLY || b.id == ID_QUARANTINE || b.id == ID_PLEX ||
-                            b.id == ID_PRUNE_ROWS ||
+                            b.id == ID_PRUNE_ROWS || b.id == ID_SPLIT_DETECT ||
                             b.id == ID_TEST_LLM || b.id == ID_TEST_TVDB ||
                             b.id == ID_TEST_TMDB ||
                             b.id == ID_SAVE_SETTINGS || b.id == ID_APPLY_ALL ||
@@ -894,9 +920,17 @@ void MainWindow::applyJobPlan(const std::wstring& script) {
     // The rows a prune run named - stale or dropped - are worth seeing on the
     // tab whose button starts it. It is not a plan tab: nothing is waiting.
     else if (script == L"prune_stale_rows") tab = TAB_INVENTORY;
+    // The split plan is staged in its own tables, not in plan_actions, so the tab
+    // is a report tab that happens to have a second view of the same plan.
+    else if (script == kSplitScript) tab = TAB_SPLIT;
     if (tab >= 0 && !runner_->lastPlan.columns.empty()) {
         plans_[tab] = runner_->lastPlan;
         reportScript_[tab] = script;
+    }
+    if (tab == TAB_SPLIT && !runner_->lastPlan.columns.empty()) {
+        splitSourceTable_ = plans_[TAB_SPLIT];
+        loadSplitTables();
+        showSplitView();
     }
 }
 
@@ -1398,7 +1432,9 @@ void MainWindow::layoutSettingsForm() {
     // occupy a row of their own). These are the unscrolled positions: how far the
     // content overflows decides whether the tab scrolls at all, and the scroll is
     // only applied to the drawing once that is known.
-    const int formBottom = grid_.rc.Y + (fieldRow(kFieldNoDialogueTitles) + 1) * formPitch_;
+    // The form's last row is the split-encode folders list, so the block below it
+    // starts after kFormRows rows rather than after one named field.
+    const int formBottom = grid_.rc.Y + kFormRows * formPitch_;
     const int advYBase = sideBySide ? grid_.rc.Y : formBottom + 8;
     advWidth_ = advW;
     advColumns_ = columns;
@@ -1438,14 +1474,16 @@ void MainWindow::layoutSettingsForm() {
     if (settingsScrollMax_ == 0)
         settingsBar_ = settingsThumb_ = gp::Rect(0, 0, 0, 0);
 
-    // Both drive lists leave room on their right for a pencil button, and the
-    // data folder leaves room for its "..." picker.
+    // Both drive lists and the split-encode folders leave room on their right for a
+    // pencil button, and the data folder and the split output folder for their
+    // "..." pickers.
     const int drivesW = std::max(120, w - 36);
     for (int i = 0; i < kFieldCount; ++i) {
         // The Advanced numbers follow their column instead of this grid, and the
         // fields with a button beside them get their own width.
         if (!edits_[i]) continue;
         const bool withButton = (i == kFieldSourceDrives || i == kFieldPlexDrives ||
+                                 i == kFieldSplitRoots || i == kFieldSplitOut ||
                                  i == kFieldDataDir);
         if (!withButton && isNumericField(i)) continue;
         const int y = formY0_ + fieldRow(i) * formPitch_;
@@ -1461,6 +1499,8 @@ void MainWindow::layoutSettingsForm() {
     for (auto& b : buttons_) {
         const int field = b.id == ID_EDIT_PLEX_DRIVES ? kFieldPlexDrives
                         : b.id == ID_EDIT_DRIVES      ? kFieldSourceDrives
+                        : b.id == ID_EDIT_SPLIT_ROOTS ? kFieldSplitRoots
+                        : b.id == ID_BROWSE_SPLIT_OUT ? kFieldSplitOut
                         : b.id == ID_BROWSE_DATA      ? kFieldDataDir : -1;
         if (field < 0) continue;
         b.rc = gp::Rect(editX + drivesW + 6, formY0_ + fieldRow(field) * formPitch_ - 1,
@@ -1540,6 +1580,8 @@ const int* MainWindow::numericFields() {
         kFieldMovieHeight, kFieldTvHeight,
         kFieldProbeTimeout, kFieldProbeLocalMB, kFieldProbeShareMB,
         kFieldProbeMargin, kFieldProbeSpinUp,
+        kFieldSplitBlackSeconds, kFieldSplitBlackPixels, kFieldSplitWindow,
+        kFieldSplitTimeout, kFieldSplitMaxParts,
     };
     return fields;
 }
@@ -1550,9 +1592,10 @@ int MainWindow::numericColumn(int index, int columns) {
     // levels in the matching column, the share cap and the silent year under what a
     // job may move, the two Plex target heights in the Plex column (column 0 when
     // there is no third), and the five numbers the probe allowance is built from
-    // with the switches about reading files.
+    // with the switches about reading files. The split-file numbers join the
+    // switches that use them, in the second column.
     static const int raw[kNumFieldCount] = {
-        0, 1, 1, -1, -1, 0, 0, 0, 1, 1,
+        0, 1, 1, -1, -1, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1,
     };
     const int plexCol = columns >= 3 ? 2 : 0;
     const int col = raw[index] < 0 ? plexCol : raw[index];
@@ -1591,6 +1634,9 @@ bool MainWindow::isNumericField(int field) {
 // static
 const wchar_t* MainWindow::subCaption(int id, int columns) {
     if (id == ID_ADV_LANG) return L"Audio language rule";
+    // The five numbers under these switches belong to them, and a caption is the
+    // only thing that says so.
+    if (id == ID_ADV_SPLIT_MULTI) return L"Split-file encodes";
     if (id == ID_ADV_PLEX_MARK && columns < 3) return L"Plex library";
     if (id == ID_ADV_PLEX_CODEC && columns == 2) return L"Plex copy rules";
     return nullptr;
@@ -1671,6 +1717,20 @@ void MainWindow::loadSettingsForm() {
     set(kFieldProbeShareMB, std::to_wstring(cfg.probeShareMBPerSecond));
     set(kFieldProbeMargin, std::to_wstring(cfg.probeMarginPercent));
     set(kFieldProbeSpinUp, std::to_wstring(cfg.probeSpinUpSeconds));
+    set(kFieldSplitBlackPixels, std::to_wstring(cfg.splitBlackPixelPercent));
+    set(kFieldSplitWindow, std::to_wstring(cfg.splitScanWindowSeconds));
+    set(kFieldSplitTimeout, std::to_wstring(cfg.splitScanTimeoutSeconds));
+    set(kFieldSplitMaxParts, std::to_wstring(cfg.splitMaxParts));
+    // The shortest black run that counts as a cut seam is a fraction of a second,
+    // and the field should read "0.6" rather than "0.600000".
+    {
+        std::wstring secs = std::to_wstring(cfg.splitBlackSeconds);
+        while (secs.size() > 1 && secs.back() == L'0') secs.pop_back();
+        if (secs.size() > 1 && secs.back() == L'.') secs.pop_back();
+        set(kFieldSplitBlackSeconds, secs);
+    }
+    set(kFieldSplitRoots, joinList(cfg.splitRoots));
+    set(kFieldSplitOut, cfg.splitOutputRoot);
     set(kFieldDataDir, cfg.dataDir);
     std::wstring noDialogue;
     for (size_t i = 0; i < cfg.languageNoDialogueTitles.size(); ++i) {
@@ -1703,6 +1763,10 @@ void MainWindow::loadSettingsForm() {
     langUnknownSubs_ = cfg.languageUnknownSubsAreMissing;
     langAliases_ = cfg.languageMatchAliasTags;
     langNoDialogue_ = cfg.languageExemptNoDialogue;
+    splitMulti_ = cfg.splitRecognizeMulti;
+    splitCuts_ = cfg.splitDetectCuts;
+    splitTvdb_ = cfg.splitUseTvdbRuntimes;
+    splitEst_ = cfg.splitAllowEstimatedCuts;
     plexMark_ = cfg.plexMarkCurated;
     plexHash_ = cfg.plexHashFiles;
     plexDetail_ = cfg.plexBackfillProbe;
@@ -1742,6 +1806,8 @@ void MainWindow::saveSettingsForm() {
     Config cfg = cfgMgr_.load(); // merge with current file/env state
     cfg.sourceDrives = splitSemi(get(kFieldSourceDrives));
     cfg.plexDrives = splitSemi(get(kFieldPlexDrives));
+    cfg.splitRoots = splitSemi(get(kFieldSplitRoots));
+    cfg.splitOutputRoot = get(kFieldSplitOut);
     cfg.tvDestinationRoot = get(1);
     cfg.movieDestinationRoot = get(2);
     cfg.quarantineDir = get(3);
@@ -1771,10 +1837,22 @@ void MainWindow::saveSettingsForm() {
             std::max(0, std::min(1000, std::stoi(get(kFieldProbeMargin))));
         cfg.probeSpinUpSeconds =
             std::max(0, std::min(3600, std::stoi(get(kFieldProbeSpinUp))));
+        // The split-file cut search, in the same ranges Config.cpp clamps to.
+        // The shortest seam is a fraction of a second, so that one field is read
+        // as a decimal and the rest as whole numbers.
+        cfg.splitBlackSeconds = std::max(0.05, std::min(5.0, std::stod(get(kFieldSplitBlackSeconds))));
+        cfg.splitBlackPixelPercent =
+            std::max(1, std::min(100, std::stoi(get(kFieldSplitBlackPixels))));
+        cfg.splitScanWindowSeconds =
+            std::max(30, std::min(1800, std::stoi(get(kFieldSplitWindow))));
+        cfg.splitScanTimeoutSeconds =
+            std::max(60, std::min(14400, std::stoi(get(kFieldSplitTimeout))));
+        cfg.splitMaxParts = std::max(2, std::min(8, std::stoi(get(kFieldSplitMaxParts))));
     } catch (...) {
-        addLocalLog(3, L"Max path/name, folder levels, quarantine share, silent year and "
-                       L"the probe allowance (minimum, MB/s, margin, spin-up) must be "
-                       L"numbers.");
+        addLocalLog(3, L"Max path/name, folder levels, quarantine share, silent year, "
+                       L"the probe allowance (minimum, MB/s, margin, spin-up) and the "
+                       L"split-file numbers (black seam, black pixels, window, scan "
+                       L"limit, parts) must be numbers.");
         return;
     }
     cfg.dryRun = dryRun_;
@@ -1802,6 +1880,10 @@ void MainWindow::saveSettingsForm() {
     cfg.languageUnknownSubsAreMissing = langUnknownSubs_;
     cfg.languageMatchAliasTags = langAliases_;
     cfg.languageExemptNoDialogue = langNoDialogue_;
+    cfg.splitRecognizeMulti = splitMulti_;
+    cfg.splitDetectCuts = splitCuts_;
+    cfg.splitUseTvdbRuntimes = splitTvdb_;
+    cfg.splitAllowEstimatedCuts = splitEst_;
     cfg.plexMarkCurated = plexMark_;
     cfg.plexHashFiles = plexHash_;
     cfg.plexBackfillProbe = plexDetail_;
@@ -1845,26 +1927,27 @@ void MainWindow::saveSettingsForm() {
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
-// The "..." beside the data-folder field: the shell folder picker. Like the drive
-// list editor it only changes the field; "Save Settings" is what stores it, and the
-// database itself is only opened again at the next start.
-static int CALLBACK DataDirBrowseCallback(HWND hwnd, UINT msg, LPARAM, LPARAM data) {
+// A "..." beside a folder field: the shell folder picker. Like the drive list
+// editor it only changes the field; "Save Settings" is what stores it, and for the
+// data folder the database itself is only opened again at the next start.
+static int CALLBACK FolderBrowseCallback(HWND hwnd, UINT msg, LPARAM, LPARAM data) {
     if (msg == BFFM_INITIALIZED && data)
         SendMessageW(hwnd, BFFM_SETSELECTIONW, TRUE, data);
     return 0;
 }
 
-void MainWindow::browseDataDir() {
+void MainWindow::browseFolder(int field, const wchar_t* title) {
+    if (!edits_[field]) return;
     wchar_t cur[8192] = L"";
-    if (edits_[kFieldDataDir]) GetWindowTextW(edits_[kFieldDataDir], cur, 8192);
+    GetWindowTextW(edits_[field], cur, 8192);
 
     const HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     const bool ownCom = SUCCEEDED(hr);
     BROWSEINFOW bi{};
     bi.hwndOwner = hwnd_;
-    bi.lpszTitle = L"Pick the folder for the database, logs and reports:";
+    bi.lpszTitle = title;
     bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE | BIF_EDITBOX;
-    bi.lpfn = DataDirBrowseCallback;
+    bi.lpfn = FolderBrowseCallback;
     bi.lParam = reinterpret_cast<LPARAM>(cur);
     std::wstring picked;
     if (const PIDLIST_ABSOLUTE pidl = SHBrowseForFolderW(&bi)) {
@@ -1875,10 +1958,15 @@ void MainWindow::browseDataDir() {
     if (ownCom) CoUninitialize();
 
     if (picked.empty()) return;
-    if (edits_[kFieldDataDir]) SetWindowTextW(edits_[kFieldDataDir], picked.c_str());
-    addLocalLog(2, L"Data folder set to " + picked
-                      + L" - press \"Save Settings\" to store it, and restart to move"
-                      + L" the database and job logs there.");
+    SetWindowTextW(edits_[field], picked.c_str());
+    if (field == kFieldDataDir) {
+        addLocalLog(2, L"Data folder set to " + picked
+                          + L" - press \"Save Settings\" to store it, and restart to move"
+                          + L" the database and job logs there.");
+    } else {
+        addLocalLog(2, L"Split encode output folder set to " + picked
+                          + L" - press \"Save Settings\" to store it.");
+    }
 }
 
 
@@ -1895,10 +1983,58 @@ void MainWindow::openDrivesDialog(int fieldIndex) {
             joined += drives[i];
         }
         if (edits_[fieldIndex]) SetWindowTextW(edits_[fieldIndex], joined.c_str());
-        const std::wstring which = fieldIndex == kFieldPlexDrives
-                                       ? L"Plex drives" : L"Source drives";
+        const std::wstring which = fieldIndex == kFieldPlexDrives    ? L"Plex drives"
+                                 : fieldIndex == kFieldSplitRoots    ? L"Split-encode folders"
+                                                                     : L"Source drives";
         addLocalLog(2, which + L" list edited - press \"Save Settings\" to store it.");
     }
+}
+
+// ------------------------------------------------------------- the split tab
+//
+// A split-file encode is one file holding two or three episodes. The detector
+// records where each episode starts and ends and names one output file per
+// episode; this tab answers the two questions about that plan one at a time -
+// "did it find the cuts?" (one row per source file) and "what would an encode
+// make?" (one row per planned episode file). Both views come out of the database,
+// so the tab still says what is waiting after the program is closed and opened
+// again, and both use the job's own table shape (core/SplitFiles.h) so the grid
+// and the CSV report cannot drift apart.
+void MainWindow::loadSplitTables() {
+    splitSourceTable_.columns = splitSourceColumns();
+    splitChunkTable_.columns = splitChunkColumns();
+    if (!db_.isOpen()) return;
+
+    // The source rows: the split job's own report when one has run in this
+    // session (a dry run reports without staging anything, and its report is the
+    // fresher answer), otherwise whatever an earlier session staged.
+    if (reportScript_[TAB_SPLIT] != kSplitScript) {
+        std::map<std::wstring, std::vector<SplitChunkRow>> bySource;
+        for (const auto& c : db_.splitChunks())
+            bySource[toLowerAscii(c.sourcePath)].push_back(c);
+        splitSourceTable_.rows.clear();
+        for (const auto& s : db_.splitSources()) {
+            const auto it = bySource.find(toLowerAscii(s.sourcePath));
+            static const std::vector<SplitChunkRow> kNone;
+            splitSourceTable_.rows.push_back(
+                splitSourceCells(s, it == bySource.end() ? kNone : it->second));
+        }
+    }
+
+    // The episode rows are the staged plan, so they are read back rather than
+    // kept in memory: that is also what makes a re-run after an interrupted
+    // batch pick up where it stopped.
+    splitChunkTable_.rows.clear();
+    for (const auto& c : db_.splitChunks()) splitChunkTable_.rows.push_back(splitChunkCells(c));
+    if (splitChunkTable_.rows.empty() && !splitChunkTable_.columns.empty()) {
+        std::vector<std::wstring> row(splitChunkTable_.columns.size());
+        row[0] = L"nothing staged yet: run \"Detect Split Files\" with Dry run off";
+        splitChunkTable_.rows.push_back(std::move(row));
+    }
+}
+
+void MainWindow::showSplitView() {
+    plans_[TAB_SPLIT] = splitChunksView_ ? splitChunkTable_ : splitSourceTable_;
 }
 
 // -------------------------------------------------------------------- input
@@ -1925,6 +2061,7 @@ void MainWindow::onLButtonDown(POINT p) {
                     if (tab_ == TAB_SETTINGS) layoutSettingsForm();
                     buildToolbar();
                     if (isPlanTab(tab_)) buildPlanTable(tab_);
+                    if (tab_ == TAB_SPLIT) { loadSplitTables(); showSplitView(); }
                     refreshGrid();
                     syncPlanButtons();
                     InvalidateRect(hwnd_, nullptr, FALSE);
@@ -1992,6 +2129,13 @@ void MainWindow::onLButtonDown(POINT p) {
                 // Ask for the withdrawn rows: they come back struck through.
                 reloadPlanRows();
                 buildPlanTable(tab_);
+                refreshGrid();
+            }
+            if (c.id == ID_SHOW_SPLIT_CHUNKS) {
+                // The same staged plan seen the other way round: one row per
+                // episode file rather than one row per source file.
+                loadSplitTables();
+                showSplitView();
                 refreshGrid();
             }
             InvalidateRect(hwnd_, nullptr, FALSE);
@@ -2383,6 +2527,11 @@ void MainWindow::onCommand(WPARAM wParam) {
             return jobPruneStaleRows(ctx);
         });
         break;
+    case ID_SPLIT_DETECT:
+        runJob(kSplitScript, [](JobContext& ctx) {
+            return jobSplitDetect(ctx);
+        });
+        break;
     case ID_SAVE_SETTINGS:
         saveSettingsForm();
         break;
@@ -2392,8 +2541,15 @@ void MainWindow::onCommand(WPARAM wParam) {
     case ID_EDIT_PLEX_DRIVES:
         openDrivesDialog(kFieldPlexDrives);
         break;
+    case ID_EDIT_SPLIT_ROOTS:
+        openDrivesDialog(kFieldSplitRoots);
+        break;
     case ID_BROWSE_DATA:
-        browseDataDir();
+        browseFolder(kFieldDataDir, L"Pick the folder for the database, logs and reports:");
+        break;
+    case ID_BROWSE_SPLIT_OUT:
+        browseFolder(kFieldSplitOut,
+                     L"Pick the folder for the episode files made from split encodes:");
         break;
     case ID_TEST_LLM:
     case ID_TEST_TVDB:

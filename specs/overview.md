@@ -62,6 +62,18 @@ real change.
   deletes those rows and never their files, each deletion audited. Off by default; a
   configuration that names no root makes no row stale.
 
+- FR14 — Split-file encodes: a file whose release name spells two or more episodes
+  (`S01E29E30`) holds more than one episode, so no organizing job may treat it as one:
+  the TV job leaves it where it is (switchable), and a separate job recognizes it, works
+  out which part of the file each episode occupies, and plans one output file per episode.
+  The parts are found from the file itself - a blackness scan of its head, middle and tail,
+  a softer second scan for a fade, and the episode lengths from the metadata source only as
+  a share of the file - never from the container's timestamps alone. Where a cut point had
+  to be estimated, the row is reported as flagged rather than skipped or hidden. The job
+  reads media and writes the plan: it does not create the episode files in this release.
+  Its folders are configured separately from the source roots, because those files stay
+  where they are and episode files are copied out of them.
+
 ## Non-functional requirements
 
 - NFR1 — Non-ASCII file names must survive end to end (Unicode paths;

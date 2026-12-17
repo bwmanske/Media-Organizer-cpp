@@ -44,6 +44,24 @@ static long long jsonId(const json& v) {
     return 0;
 }
 
+// A TVDB episode length in minutes. The API usually reports a number, but a
+// payload has been seen to spell it ("25") and to leave it null; anything that
+// is not a positive number is "unknown" (0), which the split-file cut search
+// reads as "no ratio", not as "an episode of no length".
+static int jsonRuntimeMinutes(const json& ep) {
+    if (!ep.contains("runtime")) return 0;
+    const json& v = ep["runtime"];
+    if (v.is_number()) {
+        const double d = v.get<double>();
+        return d > 0.0 ? static_cast<int>(d) : 0;
+    }
+    if (v.is_string()) {
+        const long long n = extractId(v.get<std::string>());
+        return n > 0 && n < 100000 ? static_cast<int>(n) : 0;
+    }
+    return 0;
+}
+
 std::vector<SearchResult> parseTvdbSearchResults(const std::string& body) {
     std::vector<SearchResult> results;
     json j;
@@ -224,6 +242,7 @@ TvdbSeriesInfo TvdbClient::lookupSeries(const std::wstring& title,
                                     e.name = wideFromUtf8(ep["name"].get<std::string>());
                                 if (ep.contains("nameLanguage") && ep["nameLanguage"].is_string())
                                     e.nameLanguage = wideFromUtf8(ep["nameLanguage"].get<std::string>());
+                                e.runtimeMinutes = jsonRuntimeMinutes(ep);
                                 info.episodesMap[{sNum, eNum}] = e;
                             }
                         }
@@ -340,6 +359,62 @@ std::wstring TvdbClient::getEnglishEpisodeName(long long episodeId,
     if (definitive)
         db_.tvdbEpisodeEngPut(episodeId, engName);
     return engName;
+}
+
+std::vector<TvdbEpisode> TvdbClient::allEpisodes(long long tvdbId) {
+    if (tvdbId <= 0) return {};
+    const auto cached = epListCache_.find(tvdbId);
+    if (cached != epListCache_.end()) return cached->second;
+
+    std::vector<TvdbEpisode> out;
+    bool complete = true;
+    for (int page = 0; page < 60; ++page) {
+        const auto resp = get(L"/series/" + std::to_wstring(tvdbId) +
+                              L"/episodes/default?page=" + std::to_wstring(page));
+        if (!resp.ok()) { complete = false; break; }
+        bool hasNext = false;
+        try {
+            const json j = json::parse(resp.body);
+            if (j.contains("data") && j["data"].is_object() &&
+                j["data"].contains("episodes") && j["data"]["episodes"].is_array()) {
+                for (const auto& ep : j["data"]["episodes"]) {
+                    if (!ep.is_object()) continue;
+                    TvdbEpisode e;
+                    e.id = ep.contains("id") ? jsonId(ep["id"]) : 0;
+                    if (ep.contains("seasonNumber")) {
+                        const long long s = jsonId(ep["seasonNumber"]);
+                        if (s >= 0 && s <= 100) e.seasonNumber = static_cast<int>(s);
+                    }
+                    if (ep.contains("number")) {
+                        const long long n = jsonId(ep["number"]);
+                        if (n >= 0 && n <= 100000) e.number = static_cast<int>(n);
+                    }
+                    if (ep.contains("name") && ep["name"].is_string())
+                        e.name = wideFromUtf8(ep["name"].get<std::string>());
+                    if (ep.contains("nameLanguage") && ep["nameLanguage"].is_string())
+                        e.nameLanguage = wideFromUtf8(ep["nameLanguage"].get<std::string>());
+                    e.runtimeMinutes = jsonRuntimeMinutes(ep);
+                    out.push_back(std::move(e));
+                }
+            }
+            // v4 puts the next page's URL in links.next, and null when the list
+            // is done. Anything else (a malformed payload) ends the walk with
+            // what has been read, and `complete` stays false so the partial list
+            // is not cached as if it were the whole season.
+            if (j.contains("links") && j["links"].is_object() &&
+                j["links"].contains("next") && !j["links"]["next"].is_null())
+                hasNext = true;
+        } catch (const json::exception&) {
+            complete = false;
+            break;
+        }
+        if (!hasNext) break;
+        // TVDB rate-limits hard; the pipeline this replaces learned that the
+        // hard way across a 900-file batch.
+        std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    }
+    if (complete) epListCache_[tvdbId] = out;
+    return out;
 }
 
 } // namespace mo

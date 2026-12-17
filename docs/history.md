@@ -1,5 +1,95 @@
 # Version History
 
+## 0.17.0 - 2026-12-17 (a file that holds two episodes is recognized, and cut into two files)
+
+The library holds releases that are not one episode per file:
+`SuperKitties.S01E29E30.Cat.Tree.Caper.-.Showstopper.1080p.DSNP.WEB-DL.DDP5.1.H.264-LAZY.mkv`
+is one file with two episodes in it - intro, episode 29, a bumper, episode 30, credit
+bumpers - and the release label spells both episode numbers. Filed by the TV job such a
+file parses as its *first* episode: it is renamed as one episode, and the second episode
+inside it is invisible to the library, the counts and the lookup. So the C++ port now
+carries the whole pipeline that handles them, ported from the Python project that was
+built and audited against this library's 907 split files (final audit `good=1669`,
+`wrong=0`, `missing=0`).
+
+- **`src/core/SplitFiles.{h,cpp}`, the eleventh job.** Its name parser reads the season,
+  the first and last episode and the release's title region out of the file name, cutting
+  everything from the first resolution token (`1080p`) onwards away first, recovering the
+  series from the folder when the file name has none, and keeping a year that sits inside
+  the prefix (`Aquaman.1967`) out of the TVDB query. `S01E29E30`, `S01E01-E02`,
+  `S01E01.E02` and `S01E01 - E02` all read as two episodes; a second number with no `E`
+  in front of it does not (across 800 real split files that spelling never appeared).
+- **TheTVDB beats the release label.** `TvdbClient::allEpisodes` reads the paginated
+  episode list, the one known to be complete and the only one carrying every runtime, and
+  `matchSplitEpisodes` looks for each episode's TVDB title inside the release's own title
+  region - exact folded substrings first, then a sliding-window LCS score accepted at
+  0.85, placements not allowed to overlap. When as many episodes match as the name
+  claims, those are the episodes: `S05E14E15` becomes TVDB's E15 and E16, with a note
+  saying it was renumbered. Otherwise the label's numbering stands and the names come
+  from TVDB by number, or from splitting the release title at ` - `, ` & ` or `AND`.
+- **The cut points come from the file.** ffmpeg's `blackdetect` over a head, middle and
+  tail window (`scale=160:-2,fps=12,blackdetect=d=0.6:pix_th=0.10`, `-copyts` so the three
+  windows report one timeline), a whole-file scan for anything under 15 minutes, intervals
+  merged across a gap of 2 s. Content starts at the end of the first intro black, ends at
+  the start of the **last** black in the tail window - the last, so a credit bumper cannot
+  cut the final episode short - and the seams between are the midpoints of the merged
+  blacks, assigned in episode order to the runtime-proportion targets and rejected if the
+  best fit lands more than 30% of the span away from one. A softer second pass
+  (`d=1.0`, `pix_th=0.25`) rescans the head, the tail and a window around each target for
+  a fade that never reaches true black; failing that, the split is proportional and the
+  row is **flagged, never skipped**.
+- **TVDB runtimes are ratios, never absolute cut times.** For kids series TVDB lists the
+  length of a whole block - a "12 minute" entry may cover two segments - so a cut time
+  built straight from it lands in the middle of an episode. The lengths aim the search and
+  sanity-check the result; they do not decide it.
+- **The plan is staged, and resumable.** `split_sources` (one row per source file, its
+  bounds and lengths as text, its status and its notes) and `split_chunks` (one row per
+  planned output file, with `start`/`stop`/`length` and, later, what the output actually
+  measured). `replaceSplitChunks` rewrites a source's chunk list but keeps rows already
+  `done`, matched first by part number and then by output path, so re-running after an
+  interrupted batch costs nothing; a planned output already on disk (≥ 20 MB and `ffprobe`
+  within 3 s of the planned length) is recorded as `done` on the spot. This release
+  **writes no media** - the encodes themselves are 0.18.
+- **The new Split Files tab**, between Plex and Settings, is a report tab with two views
+  of that one plan: one row per source file, or one row per planned episode file with
+  **Show each episode**. It reads the program's own tables, so opening it after a restart
+  still shows what is waiting. The column lists and the cell text live in `SplitFiles.h`
+  (`splitSourceColumns`/`splitChunkColumns`/`splitSourceCells`/`splitChunkCells`), so the
+  grid, the CSV/JSON report and the database cannot drift apart.
+- **The TV job leaves these files alone** (`advanced.split_recognize_multi`, on):
+  `jobOrganizeTv` skips a row whose own name spells two episodes, counts them in the log
+  line and says in the summary that the Split Files tab handles them.
+- **Settings:** a new form field, **Split-encode folders (;)**, with the same pencil-button
+  list editor as the two drive lists, and **Split encode output folder** with a `...`
+  picker; `split_roots` and `split_output_root` in `config.json`. Those roots are crawled
+  only by this job - a split folder is not a source drive, since its files stay where they
+  are and episode files are copied *out of* them. Under **Advanced**, a *Split-file encodes*
+  group (multi-episode files go to the tab, find cuts in the media, TVDB lengths guide the
+  cuts, estimated cuts allowed) and five numbers (black seam s, black pixels %, scan window
+  s, scan max s, max parts). The black-seam length is the form's one decimal field.
+- **`src/core/RunTool.{h,cpp}`**: the general external-tool runner the detector uses -
+  merged stdout+stderr drained on a helper thread, a timeout that kills the child and
+  returns what was read, and `findTool` so a missing ffmpeg is reported as a missing tool
+  rather than as a file with no black frames in it. `ffprobe` deliberately keeps its own
+  runner with its size-based allowance.
+- **Verified against the audited pipeline, not just against itself.** Dry runs over three
+  real folders - broadcast encodes with real seams, three-episode Woody Woodpecker
+  releases, streaming masters with none - give 29 source files whose cut points reproduce
+  the reference `work/cutpoints.csv` **to the hundredth of a second, every one of them**,
+  and the two the reference flags are flagged here for the same reason
+  (`end_to_eof`/`even_split_fallback` and `soft_fade_detect`): `31.58,461.54,882.38,1332.42`
+  and `43.17,449.12,856.17,1262.00` are the same numbers on both sides. One real bug that
+  comparison caught: `runtimeRatios` normalized `1.0` per part instead of each part's own
+  runtime, so a two-part file's seam target landed 60 s into the intro and every file in
+  the folder fell back to an estimated cut. **13,885 checks, 0 failures**, including
+  `tests/test_split_files.cpp`: the name forms, the blackdetect parse and merge, the scan
+  windows, seven `planCutBounds` cases with worked numbers (real seams, no intro, a bumper
+  in the tail, three episodes, no blacks at all, estimated cuts switched off, a soft fade
+  found only by the looser pass, a soft seam outside the content span refused, a badly
+  shaped pool rejected), the ratio arithmetic, the title spelling and splitting, TVDB
+  renumbering against a fallback list, output-path uniqueness, the table shapes and the
+  database round trip that keeps a `done` chunk through a re-plan.
+
 ## 0.16.0 - 2026-12-17 (the grid scrolls sideways, so a column can be wider than the window)
 
 The header bar has resized columns since 0.9.0, but a column could never be wider than

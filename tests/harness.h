@@ -66,3 +66,4 @@ void tests_logview();
 void tests_progress();
 void tests_settings_layout();
 void tests_grid_scroll();
+void tests_split_files();

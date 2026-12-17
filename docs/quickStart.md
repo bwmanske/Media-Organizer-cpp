@@ -131,6 +131,14 @@ Each tab has one button. Click through them in this order, still in dry run:
    categories - exotic containers, and audio in a language outside your
    `preferred_languages` - are off until you switch them on under
    Settings → Advanced.
+7. **Split Files → Detect Split Files** - only if some of your files hold two
+   episodes in one file (`S01E29E30`). It crawls the folders listed under
+   Settings → **Split-encode folders (;)** rather than the source drives, reads each
+   of those files to find where one episode ends and the next begins, and lists one
+   output file per episode, with the cut points in seconds. Reading media is the
+   slow part (about 20 s per file), and the job writes no media: the source file
+   stays exactly where it is. A file whose cut point could not be found is listed
+   with a status of `flag` and the reason, not left out.
 
 Each job fills its tab's grid with the plan and writes a CSV and JSON report of
 the same thing. Reading those reports is the point of the dry run. From 0.8 the
@@ -204,6 +212,7 @@ MediaOrganizer.exe --cli quarantine
 MediaOrganizer.exe --cli apply      # executes data\decisions.json
 MediaOrganizer.exe --cli plex       # report only, see below
 MediaOrganizer.exe --cli prune-rows # rows left behind by a source you removed (rows only)
+MediaOrganizer.exe --cli split      # files holding two or three episodes: cut points, one output per episode
 MediaOrganizer.exe --cli plan       # what is staged for review, and what you excluded
 MediaOrganizer.exe --cli apply-plan # release it: this is what changes files
 MediaOrganizer.exe --cli exclude --action=QUARANTINE --path=Q:\Video\Thumbs.db

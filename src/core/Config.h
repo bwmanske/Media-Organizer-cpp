@@ -198,6 +198,46 @@ struct Config {
     int plexMovieHeight = 1080;  // the size a movie should be
     int plexTvHeight = 720;      //   ... and a TV episode
 
+    // --- 2f. Split-file encodes (Settings tab > "Advanced") -----------------
+    // One file holding two (or three) episodes - "S01E29E30", "S01E01-E02" - is
+    // not one episode. The name says it, the duration says it (two 11-minute
+    // episodes arrive as a 26-minute file), and the ordinary TV job would rename
+    // it after the first episode and hide the second one inside. These switches
+    // decide what the organizer does about that; the work itself is
+    // core/SplitFiles.h and the Split Files tab.
+    // Leave those files to the Split Files tab instead of filing them: the TV
+    // job skips a row whose name spells more than one episode. On by default,
+    // because the alternative is worse - a 2-in-1 file renamed as
+    // "Show S01E29 - Title.mkv" loses the evidence that E30 is inside it.
+    bool splitRecognizeMulti = true;
+    // Ask ffmpeg's blackdetect for the fades between the episodes. This is the
+    // slow part (three windows of each file, decoded at 12 fps to 160 px wide),
+    // and the only part that finds the seam where it actually is; off, the plan
+    // cuts at the runtime proportions alone and every chunk is flagged.
+    bool splitDetectCuts = true;
+    // Use TheTVDB's per-episode runtimes to steer the seam search - as RATIOS of
+    // the content span, never as absolute cut times (TVDB lists aggregate block
+    // lengths for kids series, so an absolute target from them is meaningless).
+    // Off means an even split into `parts`.
+    bool splitUseTvdbRuntimes = true;
+    // Plan a cut even when no black seam was found: a looser soft-fade rescan
+    // around each target, and failing that the proportional split. Every such
+    // file is flagged for a spot-check. Off means those files are reported and
+    // not planned.
+    bool splitAllowEstimatedCuts = true;
+    double splitBlackSeconds = 0.6;    // a black run this short is not a seam
+    int splitBlackPixelPercent = 10;   // how black a frame must be, of its pixels
+    int splitScanWindowSeconds = 240;  // head / middle / tail window size
+    int splitScanTimeoutSeconds = 2400;// allowance for one ffmpeg window scan
+    int splitMaxParts = 4;             // a release claiming more is a numbering slip
+    // Where split encodes are looked for. These are not source drives: a folder
+    // here is only ever read, and its per-episode outputs are written beside it
+    // as "<folder> - Output", which the scan picks up like any other folder.
+    std::vector<std::wstring> splitRoots;
+    // Empty = the "<scan root> - Output" rule above. Set it to collect every
+    // split output somewhere else, still mirroring the source's relative path.
+    std::wstring splitOutputRoot;
+
     // --- 3. API credentials (resolved: env > config_local.json > empty) ----
     std::wstring tvdbApiKey;
     std::wstring tvdbPin;

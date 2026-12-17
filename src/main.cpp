@@ -27,6 +27,7 @@
 #include "core/PlexCompare.h"
 #include "core/PlanActions.h"
 #include "core/Quarantine.h"
+#include "core/SplitFiles.h"
 #include "core/StaleRows.h"
 #include "gui/MainWindow.h"
 
@@ -58,6 +59,9 @@ namespace fs = std::filesystem;
         L"  plex        compare uncurated files with the curated Plex library (report only)\n"
         L"  prune-rows  forget inventory rows for a root the config no longer names\n"
         L"                (rows only, never files; needs advanced.prune_missing_source_rows)\n"
+        L"  split       find files that hold two or three episodes (S01E29E30), work out\n"
+        L"                where each episode starts and ends, and stage one output file\n"
+        L"                per episode (reads the media, writes no media)\n"
         L"  plan        list the staged actions and the changes you excluded\n"
         L"  apply-plan  release the staged actions (this is what changes files)\n"
         L"  exclude     withdraw one staged change for good, until you restore it\n"
@@ -261,6 +265,9 @@ static int runCli(int argc, wchar_t** argv) {
     } else if (job == L"prune-rows") {
         script = L"prune_stale_rows";
         fn = [](JobContext& c) { return jobPruneStaleRows(c); };
+    } else if (job == L"split" || job == L"split-detect") {
+        script = kSplitScript;
+        fn = [](JobContext& c) { return jobSplitDetect(c); };
     } else {
         std::wcout << L"Unknown job: " << job << L"\n";
         cliUsage();

@@ -153,6 +153,47 @@ struct PlanActionRunResult {
     explicit operator bool() const { return ok; }
 };
 
+// One split-file source (one file holding two or three episodes) and the cut
+// plan worked out for it. See core/SplitFiles.h. `bounds` holds parts+1 times
+// in seconds, `lengths` the parts lengths - the same numbers the encode job
+// asks HandBrake for, kept as text so the plan is readable in the database.
+struct SplitSourceRow {
+    std::wstring sourcePath;   // primary key
+    long long fileId = 0;      // media_files.id, 0 = the file is not in the inventory
+    std::wstring seriesQuery;  // what the name says the series is called
+    std::wstring tvdbSeries;   // "SuperKitties#421910", "" when TVDB did not match
+    std::wstring prefix;       // release prefix the output names are built from
+    std::wstring outDir;       // where the per-episode files go
+    std::wstring detectStatus; // ok | flag | error
+    std::wstring notes;
+    long long tvdbId = 0;
+    std::optional<int> year;
+    int season = 0, epFirst = 0, epLast = 0, parts = 0;
+    double duration = 0.0;
+    std::wstring bounds;       // "31.417,473.625,1274.583"
+    std::wstring lengths;      // "442.2,801.0"
+    std::wstring plannedAt, updatedAt;
+};
+
+// One planned output: the part of the source that is one episode, and what
+// became of encoding it.
+struct SplitChunkRow {
+    long long id = 0;
+    std::wstring sourcePath;
+    int which = 1;             // 1-based part within the source
+    int season = 0, episode = 0;
+    std::wstring title;        // episode title as the file name spells it
+    std::wstring outPath;
+    std::wstring status;       // planned | done | failed
+    std::wstring note;
+    std::wstring logPath;      // the encoder's log for this chunk
+    double start = 0.0, stop = 0.0, length = 0.0;
+    double measured = 0.0;     // ffprobe's duration of the output
+    bool hasMeasured = false;
+    double encodeSeconds = 0.0;
+    std::wstring plannedAt, updatedAt;
+};
+
 class Database {
 public:
     Database();
@@ -252,6 +293,36 @@ public:
     // One action executed on its own ("release this one"). -1 = no such row.
     long long findPlanActionByPath(const std::wstring& script,
                                    const std::wstring& sourcePath);
+
+    // split_sources / split_chunks ------------------------------------------
+    // The split-file plan (core/SplitFiles.h): one row per multi-episode source
+    // with its cut bounds, and one row per planned per-episode output. These
+    // rows are the encode job's work list and its resume record.
+    bool upsertSplitSource(const SplitSourceRow& row, std::wstring* errorOut = nullptr);
+    bool getSplitSource(const std::wstring& sourcePath, SplitSourceRow& out);
+    std::vector<SplitSourceRow> splitSources();
+    // Writes one source's whole chunk list. A chunk that is already `done` keeps
+    // its status, measurement and log, so an interrupted batch does not encode
+    // the same episode twice. Matching is by (source_path, which), then by the
+    // output path when the plan renumbered the episode.
+    bool replaceSplitChunks(const std::wstring& sourcePath,
+                            const std::vector<SplitChunkRow>& chunks,
+                            std::wstring* errorOut = nullptr);
+    std::vector<SplitChunkRow> splitChunks(const std::wstring& statusFilter = std::wstring());
+    bool splitChunkById(long long id, SplitChunkRow& out);
+    // What the encoder came back with. `measured` is only written when
+    // hasMeasured is true, so a chunk whose output could not be probed does not
+    // look like a zero-second output.
+    bool setSplitChunkOutcome(long long id, const std::wstring& status,
+                              double measured, bool hasMeasured,
+                              const std::wstring& note = std::wstring(),
+                              const std::wstring& logPath = std::wstring(),
+                              double encodeSeconds = 0.0);
+    // planned | done | failed counts, in one pass: the tab's summary strip.
+    struct SplitTally {
+        long long sources = 0, planned = 0, done = 0, failed = 0, flagged = 0;
+    };
+    SplitTally splitTallies();
 
     // plan_exclusions -------------------------------------------------------------
     // Durable "do not propose this again" records, keyed by action + source path

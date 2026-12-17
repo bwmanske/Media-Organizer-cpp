@@ -116,8 +116,12 @@ APPLY: quarantine losers (reason `Duplicate`), failures marked `FAILED`.
 ## tv
 
 1. Rows: TV + (`PARSED`/`PLANNED`, or `NEEDS_REVIEW` whose review reason this
-   job can resolve — `No TVDB API key`, and with `tv_retry_unmatched` also the
-   two metadata failures, which are otherwise never looked at twice).
+   job can resolve - `No TVDB API key`, and with `tv_retry_unmatched` also the
+   two metadata failures, which are otherwise never looked at twice). A row whose
+   own name spells two episodes (`S01E29E30`) is left out while
+   `split_recognize_multi` is on: filed as one episode it would be named after its
+   first episode and the second one inside it would disappear from the library, so
+   it belongs to the `split` job (see below) and the run says how many it left.
 2. Group by show + season. Skip incomplete seasons unless
    `organize_partial_seasons`.
 3. TVDB: login (required — job fails loudly if credentials missing);
@@ -255,6 +259,40 @@ touches a file, so it stages nothing for review in either mode.
    row and the summary says how many are left. The plan table goes to the
    Inventory grid for display, it is not staged for review.
 
+## split (files that hold two or three episodes)
+
+Neither a planning job nor a file job in 0.17: it reads media and writes the program's
+own plan tables. No media file is created, moved or renamed.
+
+1. Crawls `split_roots` only (not `source_drives`): a split-file folder is not a source,
+   because its files stay where they are and episode files are copied *out of* them. A
+   multi-episode file found on a source drive is still recognized by name, and the tv job
+   leaves it alone while `split_recognize_multi` is on.
+2. A candidate is a media-extension file whose name spells two or more episodes
+   (`S01E29E30`, `S01E01-E02`, `S01E01.E02`); `split_max_parts` bounds what one file may
+   be cut into.
+3. Series name, season and episode numbers come from the name, then TheTVDB: when the
+   release's own titles are the titles TVDB lists for *other* numbers of that season, the
+   TVDB numbers win and the row is noted as renumbered. See section 10 of
+   [core-algorithms.md](core-algorithms.md) for the matching rule and the
+   [configuration.md](configuration.md) split section for the thresholds.
+4. The cut points come from the file: a frame-blackness scan of a head, middle and tail
+   window (whole file under 15 minutes), intervals merged across a short gap, the content
+   span taken from the first intro black and the last tail black, and the seams as midpoints
+   nearest the targets the episode-length proportions imply. A softer second scan looks for
+   a fade that never reaches black. Failing both, the split is proportional - and with
+   `split_allow_estimated_cuts` off, such a file gets no plan instead.
+5. Outputs: one file per episode, under `<split root> - Output\<path under the root>` (or
+   `split_output_root` + that relative path), named `<release prefix>.SxxExx-<Episode.Title>.mp4`.
+   Two parts never share one output path.
+6. Plan columns: `series, season, episodes, source file, duration, parts, cut points,
+   part lengths, output folder, status, notes`; report `split_detect_split_plan_*.{csv,json}`.
+   APPLY also stages `split_sources` (one row per source) and `split_chunks` (one row per
+   planned output) so the plan survives a restart, a re-run reuses a cut plan instead of
+   scanning again, and an interrupted encode pass resumes. A chunk whose output already
+   exists on disk and measures within 3 s of the planned length counts as `done` without
+   being made. The tab's second view has one row per chunk.
+
 ## Recommended run order
 
 scan (source drives, then Plex drives) → cleanup → duplicates → tv → movies →
@@ -262,4 +300,6 @@ review → (human edits decisions.json) → apply → quarantine, with
 `plex` any time after both kinds of scan have finished. All first passes in dry
 run. `prune-rows` belongs right after a source list changes: dry run it first and
 read the list, because what it forgets for those files is the parse, the hash and
-any review entry.
+any review entry. `split` belongs before `tv`: it is the job that says which files are
+not one episode, and while it does not file anything itself, it is the reason the tv job
+can safely leave those files where they are.

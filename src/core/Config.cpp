@@ -134,6 +134,11 @@ Config ConfigManager::load(std::wstring* errorOut) const {
     if (j.is_object()) {
         cfg.sourceDrives        = getStrArray(j, "source_drives", cfg.sourceDrives);
         cfg.plexDrives          = getStrArray(j, "plex_drives", cfg.plexDrives);
+        // Read-only folders of split-file encodes (core/SplitFiles.h). Not
+        // source drives: nothing in them is ever moved, and the per-episode
+        // outputs land in "<root> - Output" beside them.
+        cfg.splitRoots          = getStrArray(j, "split_roots", cfg.splitRoots);
+        cfg.splitOutputRoot     = getStr(j, "split_output_root", cfg.splitOutputRoot);
         cfg.tvDestinationRoot   = getStr(j, "tv_destination_root", cfg.tvDestinationRoot);
         cfg.movieDestinationRoot= getStr(j, "movie_destination_root", cfg.movieDestinationRoot);
         cfg.quarantineDir       = getStr(j, "quarantine_dir", cfg.quarantineDir);
@@ -228,6 +233,30 @@ Config ConfigManager::load(std::wstring* errorOut) const {
             const double tvH = getNum(adv, "plex_tv_height",
                                       static_cast<double>(cfg.plexTvHeight));
             cfg.plexTvHeight = static_cast<int>(std::clamp(tvH, 0.0, 4321.0));
+
+            // Split-file encodes: one file, two or three episodes.
+            cfg.splitRecognizeMulti =
+                getBool(adv, "split_recognize_multi", cfg.splitRecognizeMulti);
+            cfg.splitDetectCuts =
+                getBool(adv, "split_detect_cuts", cfg.splitDetectCuts);
+            cfg.splitUseTvdbRuntimes =
+                getBool(adv, "split_use_tvdb_runtimes", cfg.splitUseTvdbRuntimes);
+            cfg.splitAllowEstimatedCuts =
+                getBool(adv, "split_allow_estimated_cuts", cfg.splitAllowEstimatedCuts);
+            const double blackSec = getNum(adv, "split_black_seconds", cfg.splitBlackSeconds);
+            cfg.splitBlackSeconds = std::clamp(blackSec, 0.05, 5.0);
+            const double blackPix = getNum(adv, "split_black_pixel_percent",
+                                           static_cast<double>(cfg.splitBlackPixelPercent));
+            cfg.splitBlackPixelPercent = static_cast<int>(std::clamp(blackPix, 1.0, 100.0));
+            const double scanWin = getNum(adv, "split_scan_window_seconds",
+                                          static_cast<double>(cfg.splitScanWindowSeconds));
+            cfg.splitScanWindowSeconds = static_cast<int>(std::clamp(scanWin, 30.0, 1800.0));
+            const double scanTimeout = getNum(adv, "split_scan_timeout_seconds",
+                                              static_cast<double>(cfg.splitScanTimeoutSeconds));
+            cfg.splitScanTimeoutSeconds = static_cast<int>(std::clamp(scanTimeout, 60.0, 14400.0));
+            const double maxParts = getNum(adv, "split_max_parts",
+                                           static_cast<double>(cfg.splitMaxParts));
+            cfg.splitMaxParts = static_cast<int>(std::clamp(maxParts, 2.0, 8.0));
         }
 
         cfg.useLlmFallback   = getBool(j, "use_llm_fallback", cfg.useLlmFallback);
@@ -323,6 +352,8 @@ bool ConfigManager::save(const Config& cfg, std::wstring* errorOut) const {
     json j;
     j["source_drives"]            = toJsonArray(cfg.sourceDrives);
     j["plex_drives"]              = toJsonArray(cfg.plexDrives);
+    j["split_roots"]              = toJsonArray(cfg.splitRoots);
+    j["split_output_root"]        = wideToJson(cfg.splitOutputRoot);
     j["tv_destination_root"]      = wideToJson(cfg.tvDestinationRoot);
     j["movie_destination_root"]   = wideToJson(cfg.movieDestinationRoot);
     j["quarantine_dir"]           = wideToJson(cfg.quarantineDir);
@@ -374,6 +405,15 @@ bool ConfigManager::save(const Config& cfg, std::wstring* errorOut) const {
         { "plex_rule_anime", cfg.plexRuleAnime },
         { "plex_movie_height", cfg.plexMovieHeight },
         { "plex_tv_height", cfg.plexTvHeight },
+        { "split_recognize_multi", cfg.splitRecognizeMulti },
+        { "split_detect_cuts", cfg.splitDetectCuts },
+        { "split_use_tvdb_runtimes", cfg.splitUseTvdbRuntimes },
+        { "split_allow_estimated_cuts", cfg.splitAllowEstimatedCuts },
+        { "split_black_seconds", cfg.splitBlackSeconds },
+        { "split_black_pixel_percent", cfg.splitBlackPixelPercent },
+        { "split_scan_window_seconds", cfg.splitScanWindowSeconds },
+        { "split_scan_timeout_seconds", cfg.splitScanTimeoutSeconds },
+        { "split_max_parts", cfg.splitMaxParts },
     };
     j["advanced"]["language_no_dialogue_titles"] = toJsonArray(cfg.languageNoDialogueTitles);
 

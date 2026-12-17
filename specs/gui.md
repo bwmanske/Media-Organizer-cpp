@@ -7,7 +7,7 @@ GDI+; any toolkit (Qt, wxWidgets, SwiftUI, web) can satisfy them.
 
 - Single window. Tab strip with exactly these tabs, in order:
   **Dashboard, Inventory, Cleanup, Duplicates, TV, Movies, Review,
-  Apply, Quarantine, Plex, Settings.**
+  Apply, Quarantine, Plex, Split Files, Settings.**
 - Tab body areas:
   - *Grid*: the active tab's plan table (sticky header, column
     scrolling, selectable rows). Each tab keeps its last plan; switching
@@ -113,6 +113,21 @@ GDI+; any toolkit (Qt, wxWidgets, SwiftUI, web) can satisfy them.
   it needs the **Forget rows for missing sources** switch under Settings > Advanced
   to do even that. What it removes is rows, never files, and the log names each
   root with its row count.
+- **Split Files** tab, toolbar: **Detect Split Files** with its **Show each episode**
+  checkbox. The tab reports the files that hold two or three episodes in one file
+  (`S01E29E30`), the cut points found inside each of them, and the one output file
+  planned per episode; it reads the media but writes no media, so it is safe to run
+  as often as the library changes. It is a report tab, not a review tab: nothing here
+  is released row by row. The staged plan is kept in the program's own tables
+  (`split_sources`, `split_chunks`), so opening the tab after a restart still shows
+  what is waiting, and **Show each episode** swaps the grid between the two views of
+  that one plan - one row per source file (series, season, the episodes it holds, the
+  source, its duration, the cut points, the part lengths, the output folder, the
+  status, the notes) and one row per planned episode file (episode, part, title,
+  start, stop, length, output file, status, notes, source file). A cut plan that had
+  to be estimated is listed with a status of `flag` and the reason in its notes, not
+  hidden; the notes say which of the file's own black seams, the softer fade pass or
+  the runtime proportions each number came from.
 - Settings tab: form for the non-secret config keys (paths, flags,
   weights, templates, extension/junk lists) with Save. One field, **Data folder
   (database, logs)**, shows where the inventory, logs, reports and queues go; the
@@ -136,7 +151,9 @@ GDI+; any toolkit (Qt, wxWidgets, SwiftUI, web) can satisfy them.
   names, low-confidence parses, re-probe before moving, then the audio
   language rule under its own sub-caption: wrong audio language,
   preferred subs count, no audio language tag, untagged subs = none,
-  fold language aliases, no-dialogue exempt) and *Plex library* (curated
+  fold language aliases, no-dialogue exempt), *Split-file encodes* (multi-episode
+  files go to the tab, find cuts in the media, TVDB lengths guide the cuts,
+  estimated cuts allowed - under their own sub-caption) and *Plex library* (curated
   marking, hashing curated files, refresh probe detail, re-probe while
   comparing, whether the jobs may move curated rows, then the copy rules
   under their own sub-caption: preferred encode, target size, preferred
@@ -144,7 +161,9 @@ GDI+; any toolkit (Qt, wxWidgets, SwiftUI, web) can satisfy them.
   Plex switches split across them under their own captions; with one they
   stack. The columns also hold
   their numeric fields (series folder levels and the five probe numbers in
-  one column, max share moved % and silent year in the next, movie and TV
+  one column, max share moved %, silent year and the five split-file numbers -
+  black seam s, black pixels %, scan window s, scan max s, max parts - in the
+  next, movie and TV
   target heights in the Plex column), and the no-dialogue title
   list is a semicolon field
   in the left-hand form. The columns sit beside the path/key fields in
@@ -152,7 +171,10 @@ GDI+; any toolkit (Qt, wxWidgets, SwiftUI, web) can satisfy them.
   the log view if the row pitch can make it fit; where it cannot, the pitch
   shrinks to its floor and the rest of the block is scrolled (see the log
   pane above), so the smallest window still reaches every switch and number.
-- The "Source drives" and "Plex drives" fields each have a pencil edit
+  One number is a fraction of a second - the shortest black run that counts as a
+  cut seam - so that field, and only that one, takes a decimal.
+- The "Source drives", "Plex drives" and "Split-encode folders" fields each have a
+  pencil edit
   button opening the same modal
   list editor: one entry per line, edit the selected line (Update or
   Enter), add typed entries, add via the shell folder-tree picker,
@@ -162,7 +184,15 @@ GDI+; any toolkit (Qt, wxWidgets, SwiftUI, web) can satisfy them.
   "Source drives" in the form, and below it the "Data folder (database,
   logs)" field has a `...` button opening the shell folder-tree picker -
   likewise only the field changes, and Save plus a restart is what moves
-  the working files.
+  the working files. The last two rows of the form are the Split Files job's:
+  "Split-encode folders (;)", the folders that tab crawls, with the same pencil
+  list editor as the two drive lists - it is a folder list, not a source drive,
+  since its files stay where they are and episode files are copied out of them -
+  and "Split encode output folder", where the episode files those sources produce
+  go, with the same `...` folder picker as the data folder; empty means beside the
+  source, in a "<split folder> - Output" sibling. Both belong to one job rather
+  than to the library, which is why they close the form rather than joining the
+  paths at its top.
 
 ## Behavior
 

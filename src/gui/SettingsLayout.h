@@ -21,9 +21,11 @@ namespace mo {
 // there is room, and never tighter than kFormMinPitch (the edit boxes are 26 tall).
 constexpr int kFormPitch = 32;
 constexpr int kFormMinPitch = 28;
-// Rows the form occupies: rows 0..fieldRow(kFieldNoDialogueTitles). The Advanced
-// numbers sit in the Advanced columns instead of on rows of their own.
-constexpr int kFormRows = 15;
+// Rows the form occupies: rows 0..fieldRow(kFieldSplitOut) - the split-encode
+// folders and the folder their episode files go to close the form, on the rows
+// after the no-dialogue titles. The Advanced numbers sit in the Advanced columns
+// instead of on rows of their own.
+constexpr int kFormRows = 17;
 // Air kept between the last form row and the log divider.
 constexpr int kFormLogGap = 4;
 

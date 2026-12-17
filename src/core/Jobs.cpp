@@ -5,6 +5,7 @@
 #include "core/NameParse.h"
 #include "core/PathSafety.h"
 #include "core/PlanActions.h"
+#include "core/SplitFiles.h"
 #include "core/TmdbClient.h"
 #include "core/TextMatch.h"
 #include "core/TvdbClient.h"
@@ -821,10 +822,31 @@ JobOutcome jobOrganizeTv(JobContext& ctx) {
     const auto selection = tvRowSelection(cfg.tvRetryUnmatched);
     auto rows = db.getFiles(selection.first + plexRowFilter(cfg), selection.second);
     std::vector<MediaFile> onDisk;
-    for (const auto& r : rows)
+    long long multiEpisodeRows = 0;
+    for (const auto& r : rows) {
+        // A file whose own name spells two episodes is not one episode. Filing
+        // it renames it after the first episode ("Show S01E29 - Title.mkv") and
+        // the second one disappears inside a file that now claims to be the
+        // first. Those files belong to the Split Files tab
+        // (core/SplitFiles.h), which works out where one episode ends and the
+        // next begins and makes one file per episode out of them.
+        if (cfg.splitRecognizeMulti && isMultiEpisodeName(r.filePath)) {
+            ++multiEpisodeRows;
+            continue;
+        }
         if (pathExists(r.filePath)) onDisk.push_back(r);
+    }
+    if (multiEpisodeRows) {
+        log.info(L"Leaving " + std::to_wstring(multiEpisodeRows) +
+                 L" multi-episode file(s) to the Split Files tab.");
+        ctx.stats.push_back({ L"multi-episode files left to split", multiEpisodeRows });
+    }
     log.info(L"Considering " + std::to_wstring(onDisk.size()) + L" TV files on disk.");
-    if (onDisk.empty()) return { true, L"Nothing to do." };
+    if (onDisk.empty()) {
+        if (!multiEpisodeRows) return { true, L"Nothing to do." };
+        return { true, L"Nothing to file: " + std::to_wstring(multiEpisodeRows) +
+                        L" TV row(s) are multi-episode files, left for the Split Files tab." };
+    }
 
     // TheTVDB availability.
     if (cfg.tvdbApiKey.empty() || cfg.tvdbApiKey == L"YOUR_THETVDB_V4_API_KEY_HERE") {
@@ -1168,6 +1190,9 @@ JobOutcome jobOrganizeTv(JobContext& ctx) {
                       L" nothing has been moved yet.";
         releasePlanWithoutReview(ctx, script);
     }
+    if (multiEpisodeRows)
+        ctx.summary += L" " + std::to_wstring(multiEpisodeRows) +
+                       L" multi-episode file(s) left for the Split Files tab.";
     log.info(ctx.summary);
     return { true, ctx.summary };
 }

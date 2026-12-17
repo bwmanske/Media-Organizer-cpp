@@ -260,8 +260,9 @@ the hash and anything parked in review.
 
 The right-hand side of the Settings tab holds the **Advanced** block in captioned
 columns: *Matching & general* (how a name is derived and what a job may clean
-up), *Quarantine rules* (which files a job is allowed to move) and *Plex
-library* (what the scan records about curated files, and which copy of a title
+up), *Quarantine rules* (which files a job is allowed to move), *Split-file
+encodes* (what counts as a cut point inside a file that holds two episodes) and
+*Plex library* (what the scan records about curated files, and which copy of a title
 counts as better). How many columns fit depends on the window width: three in a
 wide window, two with the Plex switches grouped under their own caption, and one
 column stacked under the path/key fields in a narrow one. TheTVDB only answers
@@ -303,6 +304,15 @@ plain checkbox.
 | No-dialogue exempt | `language_exempt_no_dialogue` | on | silent films and titles with no spoken language are never "wrong language" |
 | Silent year < | `language_silent_year_before` | 1931 | a release dated before this year is treated as silent (0 turns it off) |
 | No-dialogue titles (;) | `language_no_dialogue_titles` | empty | titles you know have no dialogue; matched against the parsed title, the official title and the file name |
+| Split files to tab | `split_recognize_multi` | on | a file whose own name spells two episodes (`S01E29E30`) is left to the **Split Files** tab instead of being filed as its first episode; off, the TV job renames it as one episode and the second one inside it is lost to the library |
+| Find cuts in media | `split_detect_cuts` | on | read each split file with ffmpeg and find where its episodes meet. Off, the cut points come from the TVDB runtime proportions alone and every row is flagged |
+| TVDB lengths guide | `split_use_tvdb_runtimes` | on | use each episode's TVDB length as a **share** of the file to aim the search and to sanity-check what was found. Never as an absolute time: for kids series TVDB lists the whole block, so a "12 minute" entry may cover two segments |
+| Estimated cuts allowed | `split_allow_estimated_cuts` | on | when no seam is found anywhere in the file, cut at the runtime proportions and **flag the row** for a look. Off, such a file gets no plan at all |
+| Black seam (s) | `split_black_seconds` | 0.6 | the shortest run of black frames that counts as the end of one episode and the start of the next (the only decimal field in the block). Too short and a single dark shot looks like a cut; too long and a real fade is missed |
+| Black pixels (%) | `split_black_pixel_percent` | 10 | how much of a frame has to be near-black for the frame to count |
+| Scan window (s) | `split_scan_window_seconds` | 240 | how much of the file each of the three scanned windows covers - head, middle, tail. A file shorter than 15 minutes is scanned whole instead |
+| Scan max (s) | `split_scan_timeout_seconds` | 2400 | the allowance for one window scan; a scan that runs out of time says so and falls back rather than stalling the run |
+| Max parts | `split_max_parts` | 4 | the most episodes one file is ever cut into - a name claiming more (`S01E01-E12`) is a numbering slip, not twelve episodes |
 | Plex rows = curated | `plex_mark_curated` | on | files found under **Plex drives** are recorded as part of the curated library (`source_kind='plex'`); off scans them as ordinary files |
 | Hash Plex files | `plex_hash_files` | on | compute the quick hash for curated files too, so byte-identical copies on both sides are recognized; off saves reading a large library and the comparison says "same size, unverified" instead |
 | Refresh probe detail | `plex_backfill_probe` | on | one-time re-probe of rows written before codec profile and per-track languages were stored, so the comparison has something to score |
@@ -597,6 +607,89 @@ pairs, 93 were decided by the H.264 High 4.1 rule and 83 carry a
 that the parser could not read on one side simply does not appear, so scanning
 and parsing the uncurated files first is what makes the report complete.
 
+## Files that hold two episodes in one file
+
+Some releases are not one episode per file. `SuperKitties.S01E29E30.Cat.Tree.Caper.-.
+Showstopper.1080p.DSNP.WEB-DL.DDP5.1.H.264-LAZY.mkv` is one file with two episodes
+in it: the show's intro, episode 29, a bumper, episode 30, credit bumpers. A release
+label that spells two episode numbers - `E29E30`, `E01-E02`, `E01.E02`, three with
+`E01-E03` - is how these files say what they are.
+
+They are the one thing the TV job cannot file. Read as a normal file that name is
+just episode 29, so the job would rename it after episode 29 and the second episode
+would be invisible: not in the library, not in the counts, and the file named as
+though it were something it is not. So when *Split files to tab* is on (it is), the
+TV job leaves such a file where it is and says how many it left. The **Split Files**
+tab deals with them.
+
+**What the tab does.** Name **Detect Split Files** and the job crawls the folders in
+**Split-encode folders (;)** (the last row of the Settings form; it has the same list
+editor as the two drive lists). For every file whose name spells two or three
+episodes it works out, in seconds, which part of the file each episode is, and plans
+one output file per episode:
+
+```
+S05E02-E03 One Crazy Summoner Guess What's Coming To Dinner.mkv   22:54  2 parts
+  cut points   32.00, 654.58, 1336.67      part lengths  622.6, 682.1     ok
+```
+
+Those cut points mean: the show's intro ends at 32 s, the two episodes meet at
+654.58 s, and the episode content ends at 1336.67 s - the last 38 seconds are credit
+bumpers, left out of both outputs. The numbers come from the file itself, from
+ffmpeg looking for the black frames that separate one episode from the next; the
+scan covers the first four minutes, the middle four and the last four, plus a scan
+of the whole file when it is short.
+
+**The plan is kept.** Unlike the other report tabs, what this one finds is written
+to the program's own tables, so opening the tab the next day still shows what is
+waiting. The grid has two views of the same plan: one row per source file (above),
+or one row per planned episode file with **Show each episode** -
+
+```
+S05E02  1  One Crazy Summoner          32.00 → 654.58   622.6 s
+        The Grim Adventures of Billy and Mandy S05 - Output\The Grim Adventures of
+        Billy and Mandy S05\The.Grim.Adventures.of.Billy.&.Mandy.S05E02-One.Crazy.
+        Summoner.mp4                                                    planned
+```
+
+Nothing is written to the library yet: this release plans. The encodes themselves
+are the next one. Until then the outputs it names are only names, and the source
+file is left exactly where it is.
+
+**What can go wrong, and what it says.** A cut point is a guess about a picture, so
+the tab never hides one. A row whose status is `flag` needs a look, and its notes
+say what was guessed and why:
+
+| Note | What it means |
+|---|---|
+| `no seam found in the file; split at the runtime proportions` | no black frame anywhere in the scanned windows was black enough to be a cut. Most streaming-service kids masters (SuperKitties, Paw Patrol, Daniel Tiger, Spidey, PJ Masks) cut on a soft fade or not at all, so they are cut where the episode lengths say the meeting point should be. Usually within a few seconds; watch the seam once |
+| `intro not found; part 1 starts at the beginning of the file` | nothing that looks like an intro was found at the front, so part 1 keeps whatever is there rather than cutting something that might be the show |
+| `end not found; part N runs to the end of the file` | same at the back: the credits stay in the last part |
+| `intro found by soft scan` / `end found by soft scan` / `seams found by soft fade scan` | the first look (only truly black frames) found nothing, so those points came from a second, looser look for a fade to near-black |
+| `part 2 off proportion` | the parts are a long way from the lengths the episode list implies, so one of the numbers is probably wrong |
+| `part lengths differ a lot (622.6 s vs 1275.0 s)` | two episodes of very unlike length - usually a real problem with the plan rather than with the show |
+| `no cut points found, and estimated cuts are switched off` | you turned off *Estimated cuts allowed*, so this file has no plan at all |
+
+The other thing that can differ from what the file's name says is the numbering, and
+the tab follows TheTVDB rather than the release: a release labelled `S05E14E15`
+whose titles are the ones TVDB lists as E15 and E16 is planned as **E15 and E16**,
+with a note saying it was renumbered. That happens because release groups get the
+numbering of a season wrong more often than not, while the episode *titles* they
+print are usually right. If TVDB does not know the episode names, the output is
+named from the release's own titles instead.
+
+**Where the outputs go.** Beside the source, in a sibling folder named
+`<the split folder> - Output`, with the source's path under that folder mirrored
+inside it. One batch of encodes therefore sits next to the folder it came from, and a
+re-run finds what it already made instead of making it again. Set **Split encode
+folder** in Settings to put them somewhere else instead; the relative path is still
+mirrored.
+
+**Cost.** Reading a file is the slow part: about 20 seconds per file for the three
+scan windows of a 1080p half-hour encode on a share. A folder of 24 split files is a
+ten-minute run. A scan that runs out of its time (*Scan max*) says so in the notes
+and falls back; it does not stop the run.
+
 ## Using the CLI
 
 Same engines, for scripting:
@@ -612,6 +705,7 @@ MediaOrganizer.exe --cli apply
 MediaOrganizer.exe --cli quarantine
 MediaOrganizer.exe --cli plex       # compare uncurated files with the curated Plex copies
 MediaOrganizer.exe --cli prune-rows # rows left behind by a source the config no longer names (needs the switch)
+MediaOrganizer.exe --cli split      # files holding two or three episodes: cut points + one output planned per episode
 MediaOrganizer.exe --cli plan [--script=tv] [--clear]
 MediaOrganizer.exe --cli apply-plan [--script=cleanup]
 MediaOrganizer.exe --cli exclude --action=QUARANTINE --path=Q:\Video\Thumbs.db

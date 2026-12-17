@@ -31,7 +31,7 @@ private:
     enum Tab {
         TAB_DASHBOARD = 0, TAB_INVENTORY, TAB_CLEANUP, TAB_DUPES, TAB_TV,
         TAB_MOVIES, TAB_REVIEW, TAB_APPLY, TAB_QUARANTINE, TAB_PLEX,
-        TAB_SETTINGS, TAB_COUNT,
+        TAB_SPLIT, TAB_SETTINGS, TAB_COUNT,
     };
     static const wchar_t* tabName(int tab);
     static std::wstring viewKey(int tab);  // this tab's key in config.json
@@ -42,7 +42,13 @@ private:
         ID_APPLY, ID_OPEN_DATA, ID_REFRESH, ID_SAVE_SETTINGS, ID_TEST_LLM,
         ID_TEST_TVDB, ID_TEST_TMDB, ID_CANCEL, ID_DRYRUN, ID_REFRESH_ALL, ID_LLMFALLBACK,
         ID_EDIT_DRIVES, ID_EDIT_PLEX_DRIVES, ID_BROWSE_DATA,
-        ID_QUARANTINE, ID_PLEX, ID_PRUNE_ROWS,
+        ID_QUARANTINE, ID_PLEX, ID_PRUNE_ROWS, ID_SPLIT_DETECT,
+        // The split tab lists one row per source file; this checkbox swaps in
+        // the per-episode rows instead (core/SplitFiles.h).
+        ID_SHOW_SPLIT_CHUNKS,
+        // Pencil button beside the split-encode folders field, and the "..." folder
+        // picker beside the folder its episode files are written to.
+        ID_EDIT_SPLIT_ROOTS, ID_BROWSE_SPLIT_OUT,
         // The staged plan (0.8): release one action, withdraw one, apply all.
         ID_APPLY_ALL, ID_RELEASE_ONE, ID_EXCLUDE_ONE, ID_SHOW_EXCLUDED,
         // Settings > Advanced (the "advanced" block of config.json)
@@ -55,6 +61,8 @@ private:
         // Settings > Advanced, the language rule
         ID_ADV_LANG, ID_ADV_LANG_SUBS, ID_ADV_LANG_UNKNOWN_AUDIO,
         ID_ADV_LANG_UNKNOWN_SUBS, ID_ADV_LANG_ALIASES, ID_ADV_LANG_NO_DIALOGUE,
+        // Settings > Advanced, files that hold two or three episodes in one file
+        ID_ADV_SPLIT_MULTI, ID_ADV_SPLIT_CUTS, ID_ADV_SPLIT_TVDB, ID_ADV_SPLIT_EST,
         // Settings > Advanced, the Plex library
         ID_ADV_PLEX_MARK, ID_ADV_PLEX_HASH, ID_ADV_PLEX_DETAIL,
         ID_ADV_PLEX_PROBE, ID_ADV_PLEX_PROCESS,
@@ -99,7 +107,11 @@ private:
     void loadSettingsForm();
     void saveSettingsForm();
     void openDrivesDialog(int fieldIndex);
-    void browseDataDir();
+    // The Split Files tab: both views of the staged plan, read out of the
+    // database, and the one the grid is showing right now.
+    void loadSplitTables();
+    void showSplitView();
+    void browseFolder(int field, const wchar_t* title);
     void runJob(const wchar_t* script, std::function<JobOutcome(JobContext&)> fn);
     void setJobButtonsEnabled(bool enabled);
     void testIntegration(int id);
@@ -170,6 +182,11 @@ private:
     bool langUnknownSubs_ = true;   // untagged subtitles count as no subtitles
     bool langAliases_ = true;       // fre/fra, ger/deu, chi/zho are the same tag
     bool langNoDialogue_ = true;    // silent / zxx / listed titles are exempt
+    // Settings > Advanced: files that hold two or three episodes in one file
+    bool splitMulti_ = true;        // S01E29E30 is left to the Split Files tab
+    bool splitCuts_ = true;         // the black-frame search finds where they end
+    bool splitTvdb_ = true;         // TVDB lengths guide where the seams are
+    bool splitEst_ = true;          // a proportional cut is allowed, and flagged
     // Settings > Advanced: the Plex library (curated content)
     bool plexMark_ = true;          // rows under the Plex drives are marked curated
     bool plexHash_ = true;          // they are hashed like any other file
@@ -191,6 +208,14 @@ private:
     bool lastJobOk_ = true;
 
     PlanTable plans_[TAB_COUNT]; // last plan table per tab (grid source)
+
+    // The Split Files tab lists the same staged plan two ways: one row per
+    // multi-episode source file (where the cuts were found), or one row per
+    // planned episode file (what an encode pass would make). Both come out of the
+    // split_sources / split_chunks tables, so the tab still says what is waiting
+    // after the program is closed and opened again.
+    PlanTable splitSourceTable_;
+    PlanTable splitChunkTable_;
 
     // The staged plan (0.8). A planning job records the changes it proposes in
     // plan_actions and touches nothing on disk; an action only runs when it is
@@ -230,6 +255,9 @@ private:
     long long pendingTotal_ = 0;       // pending actions, every job together
     long long pendingBytes_ = 0;
     bool showExcluded_ = false;        // plan tabs: also list the withdrawn rows
+    // The Split Files tab: one row per source file, or one row per planned
+    // episode file. The checkbox on its toolbar switches between the two.
+    bool splitChunksView_ = false;
 
     // widgets
     std::vector<Button> buttons_;
@@ -268,21 +296,30 @@ private:
     gp::Rect cancelRect_{0, 0, 0, 0};
 
     // settings form
-    static const int kFieldCount = 25;
+    static const int kFieldCount = 32;
     static const int kFieldSourceDrives = 0;   // the two drive lists each get a
     static const int kFieldPlexDrives = 16;    //   pencil button beside their row
     static const int kFieldNoDialogueTitles = 12; // the no-dialogue title list
     static const int kFieldDataDir = 19;       // where the database and logs live
+    // The folders that hold split-file encodes (one file, two or three
+    // episodes). Not source drives: these files are left where they are and
+    // copied out of, one episode per output file. See core/SplitFiles.h.
+    static const int kFieldSplitRoots = 25;
+    // Where the per-episode files of those sources go. Empty means beside the
+    // source, in a "<split folder> - Output" sibling; anything else is that folder,
+    // with the source's path under its split root mirrored inside it.
+    static const int kFieldSplitOut = 31;
     // The ten Advanced numbers live in the Advanced columns, not beside their own
     // labels, and stack in this order under the column they belong to. They have no
     // row of their own on the form: fieldRow() would put one past the last row, and
     // the label loop and the edit layout both skip numeric fields instead.
-    static const int kNumFieldCount = 10;
+    static const int kNumFieldCount = 15;
     static const int* numericFields();  // folder levels, share %, silent year,
-                                        // Plex movie height, Plex TV height, and the
+                                        // Plex movie height, Plex TV height, the
                                         // five numbers the probe allowance is built
                                         // from (floor, local MB/s, share MB/s,
-                                        // margin %, spin-up s)
+                                        // margin %, spin-up s), and the four that
+                                        // say how a split file is cut
     static bool isNumericField(int field); // ... and whether an index is one
     // Which Advanced column a number stacks under, once the block's column count
     // is known. The layout pass and the vertical budget both come here.
@@ -297,6 +334,15 @@ private:
     static const int kFieldProbeShareMB = 22;
     static const int kFieldProbeMargin = 23;
     static const int kFieldProbeSpinUp = 24;
+    // The split-file cut search: how long a black run has to be to count as a
+    // seam (the only fractional number on the form), how black a frame has to
+    // be, how much of the file gets scanned, how long one scan may take, and
+    // how many episodes one file is ever split into.
+    static const int kFieldSplitBlackSeconds = 26;
+    static const int kFieldSplitBlackPixels = 27;
+    static const int kFieldSplitWindow = 28;
+    static const int kFieldSplitTimeout = 29;
+    static const int kFieldSplitMaxParts = 30;
 
     // Screen row of a field. The Plex drives list is the first thing on the
     // form - it says where the curated library is before anything says where
@@ -306,6 +352,11 @@ private:
     static int fieldRow(int field) {
         if (field == kFieldPlexDrives) return 0;
         if (field == kFieldDataDir) return 1;
+        // The split-encode folders and the folder their episode files go to come
+        // after the last field that was ever on a row of its own, so they keep the
+        // rows after it rather than the ones their indexes would give them.
+        if (field == kFieldSplitRoots) return kFieldNoDialogueTitles + 1 + 2;
+        if (field == kFieldSplitOut) return kFieldNoDialogueTitles + 1 + 3;
         return field + 2;
     }
     // The form's labels and edits step down from the top of the content area by

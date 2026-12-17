@@ -35,6 +35,7 @@ int main() {
     tests_progress();
     tests_settings_layout();
     tests_grid_scroll();
+    tests_split_files();
 
     std::printf("\n%d checks, %d failures\n", checkCount(), failureCount());
     return failureCount() == 0 ? 0 : 1;

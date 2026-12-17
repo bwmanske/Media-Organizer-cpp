@@ -116,11 +116,60 @@ static const char* kSchemaSql = R"SQL(
             created_at TEXT,
             PRIMARY KEY (action, source_path)
         );
+        -- Split-file encodes (0.17): one row per file that holds two or three
+        -- episodes, with the cut bounds worked out for it, and one row per
+        -- planned per-episode output. The chunk rows are the encode job's work
+        -- list and its resume record: a chunk that is `done` is never encoded
+        -- again, which is what makes a batch of 1,700 encodes survivable across
+        -- a reboot. See core/SplitFiles.h.
+        CREATE TABLE IF NOT EXISTS split_sources (
+            source_path TEXT PRIMARY KEY,
+            file_id INTEGER,
+            series_query TEXT,
+            tvdb_series TEXT,
+            tvdb_id INTEGER,
+            prefix TEXT,
+            out_dir TEXT,
+            detect_status TEXT,
+            notes TEXT,
+            year INTEGER,
+            season INTEGER,
+            ep_first INTEGER,
+            ep_last INTEGER,
+            parts INTEGER,
+            duration REAL,
+            bounds TEXT,
+            lengths TEXT,
+            planned_at TEXT,
+            updated_at TEXT
+        );
+        CREATE TABLE IF NOT EXISTS split_chunks (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            source_path TEXT NOT NULL,
+            which INTEGER NOT NULL,
+            season INTEGER,
+            episode INTEGER,
+            title TEXT,
+            out_path TEXT,
+            status TEXT,
+            note TEXT,
+            log_path TEXT,
+            start_sec REAL,
+            stop_sec REAL,
+            length_sec REAL,
+            measured REAL,
+            encode_seconds REAL,
+            planned_at TEXT,
+            updated_at TEXT,
+            UNIQUE (source_path, which)
+        );
         CREATE INDEX IF NOT EXISTS idx_media_status ON media_files(status);
         CREATE INDEX IF NOT EXISTS idx_media_type ON media_files(media_type);
         CREATE INDEX IF NOT EXISTS idx_media_path ON media_files(file_path);
         CREATE INDEX IF NOT EXISTS idx_plan_script ON plan_actions(script, status);
         CREATE INDEX IF NOT EXISTS idx_plan_path ON plan_actions(source_path);
+        CREATE INDEX IF NOT EXISTS idx_split_chunk_status ON split_chunks(status);
+        CREATE INDEX IF NOT EXISTS idx_split_chunk_out ON split_chunks(out_path);
 )SQL";
 
 // Column order of media_files (must match the schema above, and must stay in
@@ -953,6 +1002,311 @@ bool Database::setFilePath(long long id, const std::wstring& path,
 
 bool Database::deleteFileRow(long long id) {
     return run("DELETE FROM media_files WHERE id=?", { SqlValue::of(id) }, nullptr);
+}
+
+// ------------------------------------------------------------ split plan (0.17)
+//
+// Column order of the two split tables, shared by the SELECTs and the row
+// readers below so a column cannot be read as its neighbour.
+enum SplitSourceCol {
+    SS_PATH = 0, SS_FILE_ID, SS_SERIES_QUERY, SS_TVDB_SERIES, SS_TVDB_ID,
+    SS_PREFIX, SS_OUT_DIR, SS_DETECT_STATUS, SS_NOTES, SS_YEAR, SS_SEASON,
+    SS_EP_FIRST, SS_EP_LAST, SS_PARTS, SS_DURATION, SS_BOUNDS, SS_LENGTHS,
+    SS_PLANNED_AT, SS_UPDATED_AT, SS_COUNT
+};
+enum SplitChunkCol {
+    SC_ID = 0, SC_SOURCE, SC_WHICH, SC_SEASON, SC_EPISODE, SC_TITLE, SC_OUT_PATH,
+    SC_STATUS, SC_NOTE, SC_LOG_PATH, SC_START, SC_STOP, SC_LENGTH, SC_MEASURED,
+    SC_ENCODE_SECONDS, SC_PLANNED_AT, SC_UPDATED_AT, SC_COUNT
+};
+static const char* const kSplitSourceColumns =
+    "source_path, file_id, series_query, tvdb_series, tvdb_id, prefix, out_dir,"
+    " detect_status, notes, year, season, ep_first, ep_last, parts, duration,"
+    " bounds, lengths, planned_at, updated_at";
+static const char* const kSplitChunkColumns =
+    "id, source_path, which, season, episode, title, out_path, status, note,"
+    " log_path, start_sec, stop_sec, length_sec, measured, encode_seconds,"
+    " planned_at, updated_at";
+
+static SplitSourceRow rowToSplitSource(sqlite3_stmt* st) {
+    SplitSourceRow r;
+    r.sourcePath = colText(st, SS_PATH);
+    r.fileId = colInt64Or(st, SS_FILE_ID, 0);
+    r.seriesQuery = colText(st, SS_SERIES_QUERY);
+    r.tvdbSeries = colText(st, SS_TVDB_SERIES);
+    r.tvdbId = colInt64Or(st, SS_TVDB_ID, 0);
+    r.prefix = colText(st, SS_PREFIX);
+    r.outDir = colText(st, SS_OUT_DIR);
+    r.detectStatus = colText(st, SS_DETECT_STATUS);
+    r.notes = colText(st, SS_NOTES);
+    if (auto v = colInt64(st, SS_YEAR)) r.year = static_cast<int>(*v);
+    r.season = static_cast<int>(colInt64Or(st, SS_SEASON, 0));
+    r.epFirst = static_cast<int>(colInt64Or(st, SS_EP_FIRST, 0));
+    r.epLast = static_cast<int>(colInt64Or(st, SS_EP_LAST, 0));
+    r.parts = static_cast<int>(colInt64Or(st, SS_PARTS, 0));
+    r.duration = colDouble(st, SS_DURATION);
+    r.bounds = colText(st, SS_BOUNDS);
+    r.lengths = colText(st, SS_LENGTHS);
+    r.plannedAt = colText(st, SS_PLANNED_AT);
+    r.updatedAt = colText(st, SS_UPDATED_AT);
+    return r;
+}
+
+static SplitChunkRow rowToSplitChunk(sqlite3_stmt* st) {
+    SplitChunkRow c;
+    c.id = sqlite3_column_int64(st, SC_ID);
+    c.sourcePath = colText(st, SC_SOURCE);
+    c.which = static_cast<int>(colInt64Or(st, SC_WHICH, 1));
+    c.season = static_cast<int>(colInt64Or(st, SC_SEASON, 0));
+    c.episode = static_cast<int>(colInt64Or(st, SC_EPISODE, 0));
+    c.title = colText(st, SC_TITLE);
+    c.outPath = colText(st, SC_OUT_PATH);
+    c.status = colText(st, SC_STATUS);
+    c.note = colText(st, SC_NOTE);
+    c.logPath = colText(st, SC_LOG_PATH);
+    c.start = colDouble(st, SC_START);
+    c.stop = colDouble(st, SC_STOP);
+    c.length = colDouble(st, SC_LENGTH);
+    if (sqlite3_column_type(st, SC_MEASURED) != SQLITE_NULL) {
+        c.measured = colDouble(st, SC_MEASURED);
+        c.hasMeasured = true;
+    }
+    c.encodeSeconds = colDouble(st, SC_ENCODE_SECONDS);
+    c.plannedAt = colText(st, SC_PLANNED_AT);
+    c.updatedAt = colText(st, SC_UPDATED_AT);
+    return c;
+}
+
+static std::vector<SqlValue> splitChunkValues(const SplitChunkRow& c) {
+    return {
+        SqlValue::of(c.sourcePath), SqlValue::of(c.which),
+        SqlValue::of(c.season), SqlValue::of(c.episode),
+        SqlValue::fromStr(c.title), SqlValue::fromStr(c.outPath),
+        SqlValue::fromStr(c.status), SqlValue::fromStr(c.note),
+        SqlValue::fromStr(c.logPath),
+        SqlValue::of(c.start), SqlValue::of(c.stop), SqlValue::of(c.length),
+        c.hasMeasured ? SqlValue::of(c.measured) : SqlValue::null(),
+        SqlValue::of(c.encodeSeconds),
+        SqlValue::fromStr(c.plannedAt), SqlValue::fromStr(c.updatedAt),
+    };
+}
+
+// "?,?,?" for a statement with that many parameters.
+static std::string placeholders(int count) {
+    std::string s;
+    for (int i = 0; i < count; ++i) {
+        if (i) s += ',';
+        s += '?';
+    }
+    return s;
+}
+
+bool Database::upsertSplitSource(const SplitSourceRow& input, std::wstring* errorOut) {
+    SplitSourceRow row = input;
+    // A plan is dated whether or not the caller thought about it: the grid's
+    // "planned" column and a re-run's reuse test both read these, and an empty
+    // one would read as "never planned".
+    if (row.plannedAt.empty()) row.plannedAt = wideFromUtf8(nowIso());
+    if (row.updatedAt.empty()) row.updatedAt = wideFromUtf8(nowIso());
+    const std::string sql = std::string("INSERT INTO split_sources (") + kSplitSourceColumns +
+        ") VALUES (" + placeholders(19) + ")"
+        " ON CONFLICT(source_path) DO UPDATE SET"
+        "  file_id=excluded.file_id, series_query=excluded.series_query,"
+        "  tvdb_series=excluded.tvdb_series, tvdb_id=excluded.tvdb_id,"
+        "  prefix=excluded.prefix, out_dir=excluded.out_dir,"
+        "  detect_status=excluded.detect_status, notes=excluded.notes,"
+        "  year=excluded.year, season=excluded.season, ep_first=excluded.ep_first,"
+        "  ep_last=excluded.ep_last, parts=excluded.parts, duration=excluded.duration,"
+        "  bounds=excluded.bounds, lengths=excluded.lengths,"
+        "  updated_at=excluded.updated_at";
+    // planned_at is deliberately not updated: the first plan's date is what the
+    // grid's "planned" column means.
+    return run(sql, {
+        SqlValue::of(row.sourcePath), SqlValue::of(row.fileId),
+        SqlValue::fromStr(row.seriesQuery), SqlValue::fromStr(row.tvdbSeries),
+        SqlValue::of(row.tvdbId), SqlValue::fromStr(row.prefix),
+        SqlValue::fromStr(row.outDir), SqlValue::fromStr(row.detectStatus),
+        SqlValue::fromStr(row.notes), SqlValue::fromOptInt(row.year),
+        SqlValue::of(row.season), SqlValue::of(row.epFirst), SqlValue::of(row.epLast),
+        SqlValue::of(row.parts), SqlValue::of(row.duration),
+        SqlValue::fromStr(row.bounds), SqlValue::fromStr(row.lengths),
+        SqlValue::fromStr(row.plannedAt), SqlValue::fromStr(row.updatedAt),
+    }, errorOut);
+}
+
+bool Database::getSplitSource(const std::wstring& sourcePath, SplitSourceRow& out) {
+    StmtGuard g;
+    std::string sql = std::string("SELECT ") + kSplitSourceColumns +
+                      " FROM split_sources WHERE source_path = ?";
+    if (!prepare(sql, &g.stmt, nullptr)) return false;
+    sqlite3_bind_text(g.stmt, 1, utf8FromWide(sourcePath).c_str(), -1, SQLITE_TRANSIENT);
+    if (sqlite3_step(g.stmt) != SQLITE_ROW) return false;
+    out = rowToSplitSource(g.stmt);
+    return true;
+}
+
+std::vector<SplitSourceRow> Database::splitSources() {
+    std::vector<SplitSourceRow> out;
+    StmtGuard g;
+    std::string sql = std::string("SELECT ") + kSplitSourceColumns +
+                      " FROM split_sources ORDER BY series_query, source_path";
+    if (!prepare(sql, &g.stmt, nullptr)) return out;
+    while (sqlite3_step(g.stmt) == SQLITE_ROW) out.push_back(rowToSplitSource(g.stmt));
+    return out;
+}
+
+bool Database::replaceSplitChunks(const std::wstring& sourcePath,
+                                  const std::vector<SplitChunkRow>& chunks,
+                                  std::wstring* errorOut) {
+    if (!db_) { if (errorOut) *errorOut = L"database not open"; return false; }
+    if (!exec("BEGIN", errorOut)) return false;
+
+    // Anything still waiting is replaced wholesale; a chunk that is already done
+    // stays, whether the new plan still asks for it or not. That is what makes a
+    // re-run after an interrupted batch cost nothing, and what keeps the record
+    // of an output a later renumber no longer plans for.
+    if (!run("DELETE FROM split_chunks WHERE source_path = ? AND status <> 'done'",
+             { SqlValue::of(sourcePath) }, errorOut)) {
+        exec("ROLLBACK");
+        return false;
+    }
+
+    std::vector<SplitChunkRow> existing;
+    {
+        StmtGuard g;
+        std::string sql = std::string("SELECT ") + kSplitChunkColumns +
+                          " FROM split_chunks WHERE source_path = ?";
+        if (!prepare(sql, &g.stmt, errorOut)) { exec("ROLLBACK"); return false; }
+        sqlite3_bind_text(g.stmt, 1, utf8FromWide(sourcePath).c_str(), -1, SQLITE_TRANSIENT);
+        while (sqlite3_step(g.stmt) == SQLITE_ROW) existing.push_back(rowToSplitChunk(g.stmt));
+    }
+    std::vector<bool> consumed(existing.size(), false);
+
+    const std::string insertSql = std::string("INSERT INTO split_chunks (") +
+        kSplitChunkColumns + ") VALUES (NULL, " + placeholders(SC_COUNT - 1) + ")";
+
+    for (SplitChunkRow c : chunks) {
+        c.sourcePath = sourcePath;
+        // Match the previous row for this part first, then by output path: a
+        // series renumbered by TVDB changes which episode `which` names, but not
+        // the file it writes.
+        long long priorId = 0;
+        for (size_t i = 0; i < existing.size(); ++i) {
+            if (consumed[i]) continue;
+            if (existing[i].which == c.which ||
+                (!existing[i].outPath.empty() && existing[i].outPath == c.outPath)) {
+                priorId = existing[i].id;
+                if (existing[i].status == L"done") {
+                    c.status = existing[i].status;
+                    c.measured = existing[i].measured;
+                    c.hasMeasured = existing[i].hasMeasured;
+                    c.encodeSeconds = existing[i].encodeSeconds;
+                    c.logPath = existing[i].logPath;
+                    c.plannedAt = existing[i].plannedAt;
+                }
+                consumed[i] = true;
+                break;
+            }
+        }
+        if (c.plannedAt.empty()) c.plannedAt = wideFromUtf8(nowIso());
+        c.updatedAt = wideFromUtf8(nowIso());
+
+        if (priorId) {
+            if (!run("UPDATE split_chunks SET which=?, season=?, episode=?, title=?,"
+                     " out_path=?, status=?, note=?, log_path=?, start_sec=?, stop_sec=?"
+                     ", length_sec=?, measured=?, encode_seconds=?, planned_at=?"
+                     ", updated_at=? WHERE id=?",
+                     { SqlValue::of(c.which), SqlValue::of(c.season),
+                       SqlValue::of(c.episode), SqlValue::fromStr(c.title),
+                       SqlValue::fromStr(c.outPath), SqlValue::fromStr(c.status),
+                       SqlValue::fromStr(c.note), SqlValue::fromStr(c.logPath),
+                       SqlValue::of(c.start), SqlValue::of(c.stop),
+                       SqlValue::of(c.length),
+                       c.hasMeasured ? SqlValue::of(c.measured) : SqlValue::null(),
+                       SqlValue::of(c.encodeSeconds),
+                       SqlValue::fromStr(c.plannedAt), SqlValue::fromStr(c.updatedAt),
+                       SqlValue::of(priorId) }, errorOut)) {
+                exec("ROLLBACK");
+                return false;
+            }
+        } else {
+            std::vector<SqlValue> v = splitChunkValues(c);
+            if (!run(insertSql, v, errorOut)) { exec("ROLLBACK"); return false; }
+        }
+    }
+    return exec("COMMIT", errorOut);
+}
+
+std::vector<SplitChunkRow> Database::splitChunks(const std::wstring& statusFilter) {
+    std::vector<SplitChunkRow> out;
+    StmtGuard g;
+    std::string sql = std::string("SELECT ") + kSplitChunkColumns + " FROM split_chunks";
+    std::vector<SqlValue> params;
+    if (!statusFilter.empty()) { sql += " WHERE status = ?"; params.push_back(SqlValue::of(statusFilter)); }
+    sql += " ORDER BY source_path, which";
+    if (!prepare(sql, &g.stmt, nullptr)) return out;
+    bindAll(g.stmt, params);
+    while (sqlite3_step(g.stmt) == SQLITE_ROW) out.push_back(rowToSplitChunk(g.stmt));
+    return out;
+}
+
+bool Database::splitChunkById(long long id, SplitChunkRow& out) {
+    StmtGuard g;
+    std::string sql = std::string("SELECT ") + kSplitChunkColumns +
+                      " FROM split_chunks WHERE id = ?";
+    if (!prepare(sql, &g.stmt, nullptr)) return false;
+    sqlite3_bind_int64(g.stmt, 1, id);
+    if (sqlite3_step(g.stmt) != SQLITE_ROW) return false;
+    out = rowToSplitChunk(g.stmt);
+    return true;
+}
+
+bool Database::setSplitChunkOutcome(long long id, const std::wstring& status,
+                                    double measured, bool hasMeasured,
+                                    const std::wstring& note,
+                                    const std::wstring& logPath,
+                                    double encodeSeconds) {
+    return run("UPDATE split_chunks SET status = ?, measured = ?, note = ?,"
+               " log_path = CASE WHEN ? = '' THEN log_path ELSE ? END,"
+               " encode_seconds = CASE WHEN ? = 0 THEN encode_seconds ELSE ? END,"
+               " updated_at = ? WHERE id = ?",
+               { SqlValue::of(status),
+                 hasMeasured ? SqlValue::of(measured) : SqlValue::null(),
+                 SqlValue::fromStr(note),
+                 SqlValue::of(logPath), SqlValue::fromStr(logPath),
+                 SqlValue::of(encodeSeconds), SqlValue::of(encodeSeconds),
+                 SqlValue::of(wideFromUtf8(nowIso())), SqlValue::of(id) });
+}
+
+Database::SplitTally Database::splitTallies() {
+    SplitTally t;
+    if (!db_) return t;
+    {
+        StmtGuard g;
+        if (prepare("SELECT count(*) FROM split_sources", &g.stmt, nullptr))
+            if (sqlite3_step(g.stmt) == SQLITE_ROW) t.sources = sqlite3_column_int64(g.stmt, 0);
+    }
+    {
+        StmtGuard g;
+        if (prepare("SELECT status, count(*) FROM split_chunks GROUP BY status",
+                    &g.stmt, nullptr)) {
+            while (sqlite3_step(g.stmt) == SQLITE_ROW) {
+                const std::wstring s = colText(g.stmt, 0);
+                const long long n = sqlite3_column_int64(g.stmt, 1);
+                if (s == L"done") t.done += n;
+                else if (s == L"failed") t.failed += n;
+                else t.planned += n;
+            }
+        }
+    }
+    {
+        StmtGuard g;
+        if (prepare("SELECT count(*) FROM split_sources WHERE detect_status = 'flag'",
+                    &g.stmt, nullptr))
+            if (sqlite3_step(g.stmt) == SQLITE_ROW)
+                t.flagged = sqlite3_column_int64(g.stmt, 0);
+    }
+    return t;
 }
 
 } // namespace mo

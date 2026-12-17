@@ -319,3 +319,77 @@ With no root configured at all, nothing is stale - a broken config must not empt
 the library. Only rows are deleted, never files, every deletion goes to
 `actions_log` (`DROP_ROW`, with the root that made it stale), and both modes
 write the list as a CSV/JSON report first. A dry run deletes nothing.
+
+## 10. Split-file encodes (the split job)
+
+One file, two or three episodes. A release like
+`SuperKitties.S01E29E30.Cat.Tree.Caper.-.Showstopper.1080p.DSNP.WEB-DL.DDP5.1.H.264-LAZY`
+is the show's intro, episode 29, sometimes an interstitial bumper, episode 30 and credit
+bumpers, in one container. Four questions have to be answered: which files are like this,
+which episodes they hold, where each one starts and ends inside the file, and what the
+outputs are called.
+
+**Which files.** The name decides: after the release chatter is cut away (everything from
+the first resolution token - three or four digits followed by `p` - onwards), a season
+token `S##` followed by two or more episode tokens `E###` separated by nothing, `-`, `.`,
+`_` or whitespace is a split file. A second number with no `E` in front of it is *not*
+one: across 800 such files in a real library that spelling never appeared, and `S01E01 2`
+reads more plausibly as a count. The part count is bounded (`split_max_parts`, default 4):
+a label claiming `S01E01-E12` is a numbering slip in the release, not twelve episodes.
+
+**Which episodes.** The file name gives season and the first/last numbers. The metadata
+source can then contradict it, and does: release groups number a season wrong more often
+than they print episode titles wrong. So each of that series' TVDB episode names is looked
+for in the release's title region - both sides flattened to letters and digits, exact
+substrings first (longest at a position winning), then a sliding window scored by an
+LCS-derived ratio accepted at 0.85, matches not allowed to overlap. If as many episodes
+matched as the name claims, **those** episode numbers are used and the row is noted as
+renumbered. Otherwise the label's numbering stands (TVDB's names being used where it has
+them), and the names come from the release's own title region, split at ` - `, ` & `,
+` - ` or `AND`, when there is nothing else to call the file.
+
+**Where each part starts and ends.** From the file, in seconds:
+
+- A frame-blackness scan (`blackdetect`-style: the shortest black run that counts,
+  `split_black_seconds` 0.6, and how many pixels must be near-black to make a frame black,
+  `split_black_pixel_percent` 10) over a head, middle and tail window
+  (`split_scan_window_seconds`, default 240 s each) rather than the whole file: the intro,
+  the credits and - for a two-part file - the meeting point are all near an end or the
+  middle, and scanning 45 minutes costs about ten times as much for nothing else. A file
+  under 15 minutes is scanned whole. The scan reports times absolute to the file, so the
+  windows merge into one timeline; black intervals within 2 s of each other merge, a fade
+  out and the fade in after it being one seam.
+- Content **starts** at the end of the first black interval that begins 5-200 s in and
+  ends by 260 s. Nothing qualifies: the front of the file is kept (an intro that was not
+  found should stay in part 1 rather than be cut off) and the row is noted.
+- Content **ends** at the start of the **last** black interval in the tail window. The last
+  rather than the first, because a credit bumper inside that window would otherwise end the
+  final episode early.
+- The seams between the parts are the midpoints of the merged intervals inside the content
+  span, assigned in episode order to the targets the episode lengths imply - nearest first,
+  never out of order, at least `max(100 s, span/(8·parts))` apart. A pool that fits only by
+  landing further than 30% of the span from a target describes bumpers, not seams, and is
+  rejected.
+- A second scan at looser thresholds (`d=1.0`, 25% of the pixels) looks again at the head,
+  the tail and a window around each target, for a file that cuts on a fade to near-black.
+  Every target must produce one or the pass is refused: a half-estimated plan is not a plan.
+- Failing that, the split is **proportional** and the row is flagged. Some
+  streaming-service masters have no frame black enough at any threshold, and a cut wrong by
+  a few seconds beats no output at all - provided the user is told which numbers are
+  estimates. `split_allow_estimated_cuts` off removes the fallback: the file is reported as
+  unplannable instead.
+
+**What the parts are called.** `<release prefix>.SxxExx-<Episode Title>.mp4`, the title
+dotted and made filesystem-safe, in `<split root> - Output\` mirroring the source's path
+under the root (or `split_output_root` + that relative path). Output paths are made unique:
+TVDB does list one episode name under two numbers, and two encodes writing one file would
+leave one survivor.
+
+**The one contract that is easy to get wrong.** Episode lengths from the metadata source
+are a **ratio**, never an absolute cut time. For kids series especially, the listed runtime
+is the length of the whole broadcast block - a "12 minute" entry can cover two segments -
+so a target built by adding runtimes to the start of the content cuts the middle of an
+episode. Used as a share of the content span they aim the search and detect a plan that
+does not look like the episodes it claims; used as times they are wrong more often than
+right. Two sanity notes follow from them: a part more than 30% of `content/parts` away from
+its proportion, and part lengths differing by more than 55% of the longest.

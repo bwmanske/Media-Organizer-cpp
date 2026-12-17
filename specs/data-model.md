@@ -115,6 +115,51 @@ pass must not stage it - in any job, which is why the key has no `script`.
 Exclusions outlive every plan: `--cli restore` (or clearing the row's check box)
 is what removes one.
 
+## `split_sources` (0.17)
+
+One row per file the Split Files job read that holds two or three episodes - the
+plan, in the order it is read: the source path is the key, so a re-run updates the
+same row.
+
+| Column | Meaning |
+|---|---|
+| `source_path` | TEXT PK - the file holding several episodes |
+| `file_id` | `media_files.id` when the inventory happens to know the file, 0 when it does not (a `split_roots` folder is not a source drive, so most rows have 0) |
+| `series_query`, `prefix`, `year` | what the name said: the series to ask TVDB about (year removed), the release prefix the output names are built from, and the year when one sat inside the prefix |
+| `tvdb_series`, `tvdb_id` | the series TVDB was resolved to, as `name#id` - a key into `tvdb_cache`, and proof the lookup happened |
+| `out_dir` | where this file's episode files go |
+| `season`, `ep_first`, `ep_last`, `parts` | what the name claimed, after any TVDB renumbering |
+| `duration` | ffprobe seconds |
+| `bounds` | the cut points as text: `parts + 1` times, two decimals, the start of part 1, each seam, the end of the last part |
+| `lengths` | the part lengths as text, same order |
+| `detect_status` | `ok` (every seam came from the file), `flag` (the plan needs a look: estimated or something odd) or `error` (nothing could be planned) |
+| `notes` | the reasons, `;`-joined: where each number came from and what looks wrong |
+| `planned_at`, `updated_at` | ISO-8601 local |
+
+## `split_chunks` (0.17)
+
+One row per **planned output file**, which is what an encode pass picks up and what
+resumes after an interrupted one.
+
+| Column | Meaning |
+|---|---|
+| `id` | INTEGER PK AUTOINCREMENT |
+| `source_path`, `which` | the source file and which part of it this is (1-based); `UNIQUE (source_path, which)` |
+| `season`, `episode`, `title`, `name_from` | the episode this part is (`TVDB` or `filename` for where the title came from) |
+| `out_path` | the file planned for it, already made unique |
+| `status` | `planned` \| `done` \| `failed` \| `skipped` |
+| `note`, `log_path` | what was estimated or went wrong; an encode pass's log |
+| `start`, `stop`, `length` | the part's place in the source file, seconds |
+| `measured` | the length the output actually has, once measured (`NULL` until then) |
+| `encode_seconds` | how long an encode of it took |
+| `planned_at`, `updated_at` | ISO-8601 local |
+
+`replaceSplitChunks` rewrites one source's whole list, but **keeps rows already
+`done`** - matched first by `which`, then by `out_path`, because a TVDB renumbering
+changes which episode a part is without changing the file it writes. A chunk whose
+planned output is already on disk (≥ 20 MB, and `ffprobe` within 3 s of the planned
+length) is recorded as `done` without being made again.
+
 ## Output files (under `data/`)
 
 - `logs/<script>-<YYYY-MM-DD_HH-MM-SS-ffffff>.log` — one per job run;
