@@ -689,14 +689,32 @@ void testChunkParts() {
 // ---------------------------------------------------------------------------
 void testMissingEncoder() {
     BEGIN_TEST("finding HandBrakeCLI, or saying it is not there");
+    const fs::path dir = scratch(L"mo_split_encoder_lookup");
+
+    // A configured path is the whole answer. When it exists, that exact file is
+    // the encoder, even on a machine that also has a HandBrake under Program
+    // Files - which is the case that used to go wrong.
+    const fs::path chosen = dir / L"HandBrakeCLI-chosen.exe";
+    writeFile(chosen, 1024);
     Config cfg;
+    cfg.splitHandBrakePath = chosen.wstring();
+    CHECK_W(encoderPath(cfg), chosen.wstring());
+
+    // And when a configured path does not exist, that is the report rather than
+    // a trip to the next place a HandBrake might be. Both spellings of "gone":
+    // not in a folder that exists, and not in Program Files at all.
+    cfg.splitHandBrakePath = (dir / L"HandBrakeCLI-gone.exe").wstring();
+    CHECK(encoderPath(cfg).empty());
+    cfg.splitHandBrakePath = L"C:\\Program Files\\HandBrake\\HandBrakeCLI-nope.exe";
+    CHECK(encoderPath(cfg).empty());
+    // A bare name in the config is another thing to look for, not a path to open -
+    // and when that search comes up empty, nothing else is tried either.
     cfg.splitHandBrakePath = L"definitely-not-here-0_18.exe";
     CHECK(encoderPath(cfg).empty());
-    // A bare name in the config is another thing to look for, not a path to open.
     cfg.splitHandBrakePath = L"HandBrakeCLI-1.11.2-not-here";
     CHECK(encoderPath(cfg).empty());
-    // An empty path means look where the program is usually installed. Whatever
-    // this machine has, it must be HandBrakeCLI or nothing.
+    // An empty path means look where the program is usually installed: PATH, then
+    // Program Files. Whatever this machine has, it must be HandBrakeCLI or nothing.
     const std::wstring found = encoderPath(Config{});
     if (!found.empty()) CHECK(iequals(baseNameOf(found), L"HandBrakeCLI.exe"));
 }

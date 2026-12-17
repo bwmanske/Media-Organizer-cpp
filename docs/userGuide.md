@@ -661,9 +661,9 @@ the encoder over it - HandBrakeCLI, using one of the presets from your own HandB
 GUI (**Encode preset** in Settings, `BHP-720p` by default). The encoder is already
 installed here at `C:\Program Files\HandBrake\HandBrakeCLI.exe` - the official CLI build
 of the same 1.11.2 as the HandBrake GUI - so **HandBrakeCLI path** can stay empty and the
-program finds it. Leave *Dry run* on the
-first time and it answers the two questions worth asking before an afternoon of
-encoding: how many files, and how many minutes of media.
+program finds it. Leave *Dry run* on the first time and it answers the two questions
+worth asking before an afternoon of encoding: how many files, and how many minutes of
+media.
 
 ```
 2 episode file(s) staged, 2 would be encoded (4 minutes of media). Dry run: nothing
@@ -911,7 +911,10 @@ program's own files*):
   **HandBrakeCLI path** looks in, so this means that install has moved or gone: either
   put it back, or point **HandBrakeCLI path** at whichever exe you want (the `...`
   button picks one anywhere). The other places it looks are `PATH` and
-  `Program Files (x86)\HandBrake`.
+  `Program Files (x86)\HandBrake`. When **HandBrakeCLI path** is filled in, that field is
+  the only place tried — the message quotes the path it could not open, and the job will
+  not settle for a different build than the one you named. Clear the field to go back to
+  the installed one.
 - **An encode reads `failed` with no output** — the chunk's own log under
   `data\logs\split_encode\` has the encoder's words, and the first lines are the command
   that was run, so the same command can be tried by hand. A part whose length does not

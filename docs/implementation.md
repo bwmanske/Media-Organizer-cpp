@@ -664,9 +664,12 @@ the file) and the switch says when to accept the risk.
 **8. The job** (`jobSplitEncode`). Reads the plan back out of `split_chunks` joined to
 `split_sources` - which is what makes a batch resumable across a restart, and what
 makes a re-run after a finished batch cost nothing: *nothing to encode: all N planned
-episode file(s) are already done*. `encoderPath` resolves the tool once
-(`split_handbrake_path`, else `PATH`, else `Program Files[(x86)]\HandBrake`); an
-empty answer stops the job with one message and touches nothing. **Dry run** reports
+episode file(s) are already done*. `encoderPath` resolves the tool once: a configured
+`split_handbrake_path` is the whole answer (a configured build that cannot be opened is
+reported, not searched around - encoding the batch with a different encoder than the one
+on the settings screen is the failure mode worth refusing), and an empty one means
+`PATH`, then `Program Files[(x86)]\HandBrake`. An empty answer stops the job with one
+message naming what was looked for, and touches nothing. **Dry run** reports
 the count, the minutes of media, the flagged count and the already-done count, writes
 the same `split_encode_encode_plan_<stamp>.csv/.json` report the apply run writes, and
 encodes nothing - it does not touch a chunk row or a file. **Apply** writes each

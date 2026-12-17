@@ -16,8 +16,9 @@ program actually performs; nothing here changes a file until you say so.
   build of HandBrake 1.11.2 is installed at
   `C:\Program Files\HandBrake\HandBrakeCLI.exe`, which the program finds on its own, so
   nothing needs setting up; a different build is pointed at from Settings →
-  **HandBrakeCLI path**. Without any of them the encode pass stops with one message and
-  writes nothing.
+  **HandBrakeCLI path** - and a path set there is the only one tried, so the field
+  chooses a build rather than covering a missing one. Without an encoder the encode pass
+  stops with one message and writes nothing.
 - To build: Visual Studio (Community is enough) with the *Desktop development
   with C++* workload, and CMake 3.21 or newer.
 - Optional, and all of them genuinely optional: a TVDB v4 API key and PIN (the

@@ -631,12 +631,19 @@ std::vector<ChunkResult> encodeBatch(const std::vector<EncodeJob>& jobs,
 
 std::wstring encoderPath(const Config& cfg)
 {
-    if (const std::wstring found = findTool(L"HandBrakeCLI", cfg.splitHandBrakePath);
-        !found.empty())
+    // A configured path is an answer, not a hint. If the user named a build and
+    // that build is gone, the job has to say so: falling back to whichever
+    // HandBrake happens to be installed encodes the whole batch with something
+    // other than what the settings screen shows, and the only clue that it
+    // happened is a different encoder in the per-chunk logs.
+    if (!cfg.splitHandBrakePath.empty())
+        return findTool(L"HandBrakeCLI", cfg.splitHandBrakePath);
+    // Nothing configured: find it. HandBrake's installer does not add itself to
+    // PATH, so a normal install is found by looking where the installer offers
+    // to put it. Anything else - a portable build in a tools folder - is what
+    // the config field is for.
+    if (const std::wstring found = findTool(L"HandBrakeCLI"); !found.empty())
         return found;
-    // HandBrake's installer does not add itself to PATH, so a normal install is
-    // found by looking where the installer offers to put it. Anything else - a
-    // portable build in a tools folder - is what the config field is for.
     std::vector<std::wstring> dirs;
     if (const std::wstring pf = knownFolder(CSIDL_PROGRAM_FILES); !pf.empty())
         dirs.push_back(joinPath(pf, L"HandBrake"));
@@ -695,8 +702,12 @@ JobOutcome jobSplitEncode(JobContext& ctx)
     if (exe.empty()) {
         ctx.plan = table;
         out.ok = false;
-        out.message = L"HandBrakeCLI.exe was not found. Point "
-                      L"\"HandBrakeCLI path\" at it (Settings), or install it and put it on PATH.";
+        out.message = cfg.splitHandBrakePath.empty()
+            ? std::wstring(L"HandBrakeCLI.exe was not found. Install the CLI build of "
+                           L"HandBrake in Program Files\\HandBrake, put it on PATH, or point \"HandBrakeCLI path\" at it (Settings).")
+            : L"HandBrakeCLI.exe was not found at the configured path \"" + cfg.splitHandBrakePath +
+              L"\". Fix or clear \"HandBrakeCLI path\" (Settings) - the job will not encode "
+              L"with a different build than the one that was asked for.";
         return out;
     }
 

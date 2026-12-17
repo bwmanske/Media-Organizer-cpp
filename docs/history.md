@@ -1,5 +1,46 @@
 # Version History
 
+## 0.18.1 - 2026-12-17 (a build you named is the build you get)
+
+Putting the HandBrake CLI into `Program Files\HandBrake` (the follow-up to 0.18) exposed a
+behaviour that had been wrong since the encode pass was written, and could only show once
+a *second* encoder existed on the machine: `encoderPath` treated **HandBrakeCLI path** as
+a hint rather than a decision. A configured path that did not exist fell through to the
+`PATH` and `Program Files` lookups, so a batch whose setting pointed at a moved, renamed
+or deleted exe encoded quite happily - with a different HandBrake than the one the
+settings screen was showing, and with nothing to show for it but a different encoder name
+in the per-chunk logs. Two unit checks began failing on this same machine state for the
+same reason: they had assumed no HandBrake lived under `Program Files`.
+
+- **A configured path is the whole lookup.** With **HandBrakeCLI path** set
+  (`split_handbrake_path`), that is the answer: the file itself when it exists, otherwise
+  *not found* - no `PATH`, no `Program Files`, no substitute build. An empty field keeps
+  the search as it was: `PATH`, then `Program Files\HandBrake`, then
+  `Program Files (x86)\HandBrake`.
+- **The message says which case it is.** An empty field is the old advice (install it, put
+  it on `PATH`, or point the field at it); a set field quotes the path that was not found
+  and says plainly that the job will not encode with a different build than the one asked
+  for. Either way it is one message, nothing encoded, nothing touched.
+- **`tests/test_split_encode.cpp`:** that test went from 3 checks to 6 - a configured path
+  that exists must be returned verbatim (the regression: it used to be replaced by the
+  installed one), and a configured path that does not exist answers empty whether the
+  missing file sits in a folder that exists or in `Program Files` itself. Bare names in
+  the field still count as another thing to search for, and still stop there.
+  **14,009 checks, 0 failures**, four more than 0.18 (three of them new, the fourth being
+  the empty-field check, which only runs on a machine that has an encoder to find).
+
+Verified against three real encoders, not just the fakes, in a scratch home with four
+synthetic pairs staged one at a time:
+
+| **HandBrakeCLI path** | what ran | result |
+|---|---|---|
+| empty | `C:\Program Files\HandBrake\HandBrakeCLI.exe`, named in all six chunk logs of a 6-episode batch (22 s) | six files published, none left as `.part.mp4` |
+| `…\Split-File Encodes\tools\HandBrakeCLI-1.9.2.exe` | that 1.9.2 build, per the chunk log | `done` - 128.000 s and 131.000 s against planned 128.000 and 131.000, where 1.11.2 publishes 128.011 s and 131.019 s for the same cuts: both inside the tolerance, which is why the check is a band and not equality |
+| `C:\Program Files\HandBrake\HandBrakeCLI-NOPE.exe`, while the real 1.11.2 sits in that same folder | nothing | `FAILED: HandBrakeCLI.exe was not found at the configured path "…"`, 0 outputs, 0 part files, chunk rows untouched |
+
+The earlier 0.18 verification of the bad-path case had looked correct only because
+`Program Files` had no HandBrake CLI in it yet.
+
 ## 0.18.0 - 2026-12-17 (the plan becomes files: HandBrakeCLI cuts the episodes out)
 
 0.17 could find the seams and stage a plan; nothing yet turned that plan into one file
