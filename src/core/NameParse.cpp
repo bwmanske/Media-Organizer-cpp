@@ -144,6 +144,16 @@ ParsedName ruleParse(const std::wstring& filename) {
             episode = std::stoi(me[1].str());
             work = std::regex_replace(work, seasonWordRe, L" ");
             work = std::regex_replace(work, episodeWordRe, L" ");
+        } else if (std::regex_search(work, me, episodeWordRe)) {
+            // The episode spelled out with no season word anywhere - "Slow Start
+            // Episode 01", "The Apothecary Diaries - Episode 25 - Maomao". 117 of
+            // the names this library cannot read say the episode that way, and the
+            // season usually lives in the folder ("Slow Start (2018) S01 E12"),
+            // which is the step that finishes the row. Reading it here is what
+            // makes that possible: on its own it is still an episode with no
+            // season, so it stays unresolved.
+            episode = std::stoi(me[1].str());
+            work = std::regex_replace(work, episodeWordRe, L" ");
         }
     }
     static_cast<void>(lower);
@@ -180,11 +190,29 @@ ParsedName ruleParse(const std::wstring& filename) {
 
     if (!season && !episode && !year) {
         // Anime-style trailing episode: "<title> - NN" (2-3 digits, not a year).
+        // The trailing bracket groups are the release's own annotations, and this
+        // library writes them space-separated - "CASTLE TOWN DANDELION - 09
+        // (BD 1080P HI10 FLAC) [B6B9A1EF]" - so spaces between them are allowed
+        // (0.19.1); the download manager's " [8F3C21D0]" tail is on thousands of
+        // names here, and a rule that only accepted them glued together never saw
+        // one of those.
         static const std::wregex animeRe(
-            LR"([-–]\s*(\d{2,3})(?:v\d+)?\s*(?:\[[^\]]*\]|\([^)]*\))*\s*$)");
+            LR"([-–]\s*(\d{2,3})(?:v\d+)?(?:\s*(?:\[[^\]]*\]|\([^)]*\)))*\s*$)");
+        // ... and the same number in the middle of the name, which is how the
+        // "Show - 07 - Episode Title" convention writes it ("Fairy Tail 100 Years
+        // Quest - 017 - Strength To Live", "Lucky Star - 07 - Image"). A number
+        // with a dash on both sides is the release's episode number: nothing else
+        // in release naming puts a bare number between two dashes. A four-digit
+        // one is a year, and the year step has already taken those, so this only
+        // looks at 1-3 digits.
+        static const std::wregex midNumRe(LR"([-–]\s*(\d{1,3})\s*[-–])");
+        std::wsmatch am;
         if (std::regex_search(work, m, animeRe)) {
             episode = std::stoi(m[1].str());
             work.replace(m.position(0), m.length(0), L" ");
+        } else if (std::regex_search(work, am, midNumRe)) {
+            episode = std::stoi(am[1].str());
+            work.replace(am.position(0), am.length(0), L" - ");
         }
     }
 
@@ -215,13 +243,21 @@ ParsedName ruleParse(const std::wstring& filename) {
         work = rebuilt;
     }
 
-    // Drop trailing release-tag tokens.
+    // Drop trailing release-tag tokens, and the half of a bracket group the cut
+    // above left behind: "[BDRip 1080p HEVC FLAC]" loses everything from "1080p"
+    // onwards, and the "[BDRip" that opens it is not a title's last word (0.19.1).
     auto tokens = splitOn(trimWs(work), L' ');
     auto isTag = [](const std::wstring& tok) {
         const std::wstring t = toLowerAscii(tok);
         return kReleaseTags.count(t) > 0 || isResolutionToken(t);
     };
-    while (tokens.size() > 1 && isTag(tokens.back()))
+    auto isDanglingBracket = [](const std::wstring& tok) {
+        if (tok.empty()) return false;
+        const wchar_t open = tok.front();
+        if (open != L'[' && open != L'(') return false;
+        return tok.find(L']') == std::wstring::npos && tok.find(L')') == std::wstring::npos;
+    };
+    while (tokens.size() > 1 && (isTag(tokens.back()) || isDanglingBracket(tokens.back())))
         tokens.pop_back();
 
     std::wstring title;
@@ -273,8 +309,52 @@ ParsedName ruleParse(const std::wstring& filename) {
 // Series-name derivation
 // ---------------------------------------------------------------------------
 
+// Folders that say what kind of library they hold rather than naming a title:
+// "Movies", "Film", "Encode HD", "Encode HD 3", "Encode HD Queue", "Legacy Video"
+// (0.19.1). The trailing digits and size markers are one library splitting its
+// encode queue across folders, not a second name, so they are dropped before the
+// comparison. The list is deliberately only the words that mean *movies*: "Video"
+// on its own is the root of both halves of this library, so it decides nothing, and
+// a first version that counted it typed 134 anime episodes as movies.
+static bool isMovieLayoutFolder(const std::wstring& name) {
+    static const std::set<std::wstring> kMovieDirs = {
+        L"movie", L"movies", L"film", L"films", L"home video", L"legacy video",
+        L"encode", L"encode hd", L"encode queue", L"encode hd queue",
+    };
+    std::wstring work;
+    work.reserve(name.size());
+    for (wchar_t ch : name)
+        work += (ch == L'.' || ch == L'_') ? L' ' : ch;
+    std::wstring key;
+    for (const auto& tok : splitOn(trimWs(work), L' ')) {
+        if (tok.empty()) continue;
+        if (isResolutionToken(toLowerAscii(tok))) continue;
+        bool digits = !tok.empty();
+        for (wchar_t ch : tok)
+            if (ch < L'0' || ch > L'9') { digits = false; break; }
+        if (digits) continue;
+        if (!key.empty()) key += L' ';
+        key += toLowerAscii(tok);
+    }
+    return kMovieDirs.count(key) > 0;
+}
+
+// The same idea for the other half of the library: "TV", "Series", "Anime"...
+static bool isTvLayoutFolder(const std::wstring& name) {
+    static const std::set<std::wstring> kTvDirs = {
+        L"tv", L"tvs", L"tv shows", L"tv-shows", L"tv series", L"tv-series",
+        L"series", L"show", L"shows", L"anime", L"hdtv",
+    };
+    std::wstring work;
+    work.reserve(name.size());
+    for (wchar_t ch : name)
+        work += (ch == L'.' || ch == L'_') ? L' ' : ch;
+    return kTvDirs.count(toLowerAscii(trimWs(work))) > 0;
+}
+
 // Folder names that never carry a series name (library layout, not titles).
 static bool isGenericFolder(const std::wstring& name) {
+    if (isMovieLayoutFolder(name) || isTvLayoutFolder(name)) return true;
     static const std::set<std::wstring> kGeneric = {
         L"tv", L"tvs", L"tv shows", L"tv-shows", L"tv series", L"tv-series",
         L"series", L"show", L"shows", L"video", L"videos", L"movie", L"movies",
@@ -309,8 +389,15 @@ static std::wstring cleanFolderSeries(const std::wstring& folder,
     std::wsmatch m;
     static const std::wregex yearRe(LR"([(\[]((?:19|20)\d{2})[)\]])");
     static const std::wregex bracketRe(LR"([\[\(][^\]\)]*[\]\)])");
-    static const std::wregex seRe(LR"(\bS(\d{1,2})[\s.\-_]*E(\d{1,3})\b)", std::regex::icase);
-    static const std::wregex sRe(LR"(\bS(\d{1,2})\b)", std::regex::icase);
+    // The season spelled the way the file-name rule spells it (0.19.1): a small
+    // number, or the four digits of the year that season first aired - the folder
+    // "Tom And Jerry (1940) S1940 1080p BluRay" says season 1940, and reading only
+    // \d{1,2} here found no season at all. The spelled-out form keeps its small
+    // numbers only: "Season 1999" is a year note, not a season label.
+    static const std::wregex seRe(
+        LR"(\bS(\d{1,2}|(?:19|20)\d{2})[\s.\-_]*E(?:p[\s.\-_]*)?(\d{1,3})\b)", std::regex::icase);
+    static const std::wregex sRe(
+        LR"(\bS(\d{1,2}|(?:19|20)\d{2})\b)", std::regex::icase);
     static const std::wregex seasonWordRe(LR"(\bseason[\s.\-_]*(\d{1,2})\b)", std::regex::icase);
 
     if (std::regex_search(work, m, yearRe)) {
@@ -371,12 +458,48 @@ FolderHints folderHints(const std::wstring& filePath, int levels) {
     return h;
 }
 
+// What the nearest layout folder says the file is: "MOVIE", "TV" or empty for
+// nothing said. The closest folder wins, because "Video\Movies\John Wick (2014)"
+// says more about the file than the "Video" above it.
+static std::wstring folderLayoutKind(const std::wstring& filePath, int levels) {
+    std::filesystem::path p(filePath);
+    p = p.parent_path();
+    for (int i = 0; i < levels && !p.empty(); ++i) {
+        const std::wstring folder = p.filename().wstring();
+        if (folder.empty()) break; // reached a drive root
+        if (isMovieLayoutFolder(folder)) return L"MOVIE";
+        if (isTvLayoutFolder(folder)) return L"TV";
+        p = p.parent_path();
+    }
+    return std::wstring();
+}
+
+// A movie library folder decides the type when the name says nothing (0.19.1).
+// The library's "Encode HD" folders hold movies whose names carry no year - "The
+// Lost Boys.mkv", "Whisky Galore.mkv" - and the rules need a year to call anything
+// a movie, so all 35 of them came out UNKNOWN. Typing them MOVIE is not a guess at
+// a year: it sends the row to the movies job, which asks TMDB for the title and
+// takes the year from the answer. A TMDB miss then queues the row as "No metadata
+// match", which is the real reason, instead of "Unparseable filename".
+static void applyMovieFolder(ParsedName& p, const std::wstring& fullPath) {
+    if (p.mediaType != L"UNKNOWN" || p.season || p.episode || p.year || p.title.empty())
+        return;
+    if (folderLayoutKind(fullPath, 2) != L"MOVIE") return;
+    p.mediaType = L"MOVIE";
+    p.confidence = 0.7;
+    p.needsReview = false;
+}
+
 std::optional<SeasonDirName> parseSeasonDirNameLoose(const std::wstring& dirname) {
     if (dirname.empty()) return std::nullopt;
 
     // 1. The season marker, in either spelling, wherever it sits. "S01" needs a
-    //    word boundary on both sides, so "S01E12" is not read as "S01".
-    static const std::wregex sRe(LR"(\bS(\d{1,3})\b)", std::regex::icase);
+    //    word boundary on both sides, so "S01E12" is not read as "S01". Four digits
+    //    only count as the year that season first aired - the spelling the file-name
+    //    rule has read since 0.15 and the folders now have to match (0.19.1), or a
+    //    library that already holds "Tom And Jerry (1940) S1940" is not recognized
+    //    as that season and a second folder gets made beside it.
+    static const std::wregex sRe(LR"(\bS(\d{1,2}|(?:19|20)\d{2})\b)", std::regex::icase);
     static const std::wregex wordRe(LR"(\bseason[\s._\-]+(\d{1,2})\b)", std::regex::icase);
     struct Hit { size_t pos = 0, len = 0; int season = 0; bool found = false; };
     auto first = [&](const std::wregex& re) {
@@ -498,10 +621,24 @@ static void applyFolderSeasons(ParsedName& p, const std::wstring& fullPath) {
             LR"(^(?:(?:episode|ep|e)[\s._\-]*)?(\d{1,3})\b[\s._\-]*(.*)$)",
             std::regex::icase);
         std::wsmatch m;
-        if (!std::regex_match(p.title, m, leadNumRe)) return;
-        p.episode = std::stoi(m[1].str());
-        const std::wstring rest = trimTitleEdges(m[2].str());
-        p.title = rest.empty() && !h.series.empty() ? h.series.front() : rest;
+        if (std::regex_match(p.title, m, leadNumRe)) {
+            p.episode = std::stoi(m[1].str());
+            const std::wstring rest = trimTitleEdges(m[2].str());
+            p.title = rest.empty() && !h.series.empty() ? h.series.front() : rest;
+        } else {
+            // ... and so is a trailing one (0.19.1): "Assault Lily Bouquet 01" in
+            // the folder "Assault Lily Bouquet (2020) S01 E12", "Lv2 kara Cheat 03"
+            // in a folder that names the season. 85 of the unreadable names end
+            // that way. The number must be the last word and something with a
+            // letter has to come before it, which is what keeps a bare "Apollo 13"
+            // from becoming episode 13 of a series called Apollo.
+            static const std::wregex tailNumRe(LR"(^(.+?)[\s._\-]+(\d{2,3})$)");
+            if (!std::regex_match(p.title, m, tailNumRe)) return;
+            const std::wstring head = trimTitleEdges(m[1].str());
+            if (!hasLetter(head)) return;
+            p.episode = std::stoi(m[2].str());
+            p.title = head.empty() && !h.series.empty() ? h.series.front() : head;
+        }
         p.season = h.season;
         p.mediaType = L"TV";
         p.confidence = 0.85;
@@ -566,6 +703,7 @@ ParsedName parseFilename(Database& db, LlmClient* llm,
     const std::wstring filename = baseNameOf(fullPath);
     ParsedName p = ruleParse(filename);
     if (cfg.parseFolderSeasons) applyFolderSeasons(p, fullPath);
+    if (cfg.parseMovieFolders) applyMovieFolder(p, fullPath);
 
     if (!p.needsReview) {
         // TV: keep a year for metadata disambiguation - prefer the filename,

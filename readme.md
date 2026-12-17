@@ -20,8 +20,12 @@ a scriptable CLI.
   (switchable under Settings → Advanced), optional LLM fallback
   (OpenAI-compatible), and a human review queue for everything else. The
   season/episode rules cover the spellings real names use: `S01E02`, `1x02`,
-  `S01EP11`, and a 4-digit season that is really the year that season first
-  aired (`S1950E01`, how cartoon shorts get catalogued).
+  `S01EP11`, a 4-digit season that is really the year that season first aired
+  (`S1950E01`, how cartoon shorts get catalogued), an episode spelled out with no
+  season word (`Show Episode 01`), a number between dashes
+  (`Show - 07 - Episode Title`) or at the end of a name inside a season folder
+  (`Assault Lily Bouquet 01`), and a movie type that comes from the folder
+  (`Encode HD\The Lost Boys.mkv`) with the year left for TMDB to supply.
 - **Real data** - ffprobe quality metadata, SHA-256 duplicate
   detection with quality-ranked keep decisions, TVDB v4 and TMDB
   lookups with persistent caches.
@@ -150,7 +154,7 @@ scratch run. None of it is in git.
 - `docs/tests.md` — test suite
 - `docs/engineEvaluation.md` - measured behaviour on a real library (9,601
   unorganized files plus a 57,987-file curated Plex library, dry runs)
-- `docs/history.md` - version history (current: **0.19.0**)
+- `docs/history.md` - version history (current: **0.19.1**)
 - `specs/` — platform-independent specifications (porting target)
 
 ## Repository layout

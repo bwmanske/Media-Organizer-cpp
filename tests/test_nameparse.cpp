@@ -322,6 +322,120 @@ static void t_season_dir_names() {
     if (bare) { CHECK(bare->show.empty()); CHECK(bare->season == 2); }
 }
 
+static void t_episode_number_spellings() {
+    BEGIN_TEST("rule parse: the episode number on its own");
+    // "Episode NN" with no season word anywhere: the season is the folder's job,
+    // and reading the number here is what lets that happen. 117 of the names this
+    // library could not read are spelled this way.
+    auto p = ruleParse(L"[CsRmX] Slow Start Episode 01 [BDRip 1080p HEVC FLAC].mkv");
+    CHECK(p.episode == 1);
+    CHECK(!p.season);
+    CHECK_W(p.title, L"Slow Start");   // the "[BDRip" left by cutting at "1080p" is gone
+
+    p = ruleParse(L"The Apothecary Diaries - Episode 25 - Maomao and Maomao "
+                  L"1080p BDRip x265 FLAC 2.0 Kira [SEV].mkv");
+    CHECK(p.episode == 25);
+    CHECK_W(p.title, L"The Apothecary Diaries - Maomao and Maomao");
+
+    // The "Show - NN - Episode Title" convention: the number sits between two
+    // dashes instead of ending the name.
+    p = ruleParse(L"[Anime Time] Dark Gathering - 001 - Yayoi Hozuki.mkv");
+    CHECK(p.episode == 1);
+    CHECK_W(p.title, L"Dark Gathering - Yayoi Hozuki");
+
+    p = ruleParse(L"Fairy Tail 100 Years Quest - 017 - Strength To Live.mkv");
+    CHECK(p.episode == 17);
+
+    // A number between dashes is an episode number, not a year and not part of a
+    // hyphenated title: "Apollo 13 - The True Story" has no dash before the 13.
+    p = ruleParse(L"Apollo 13 - The True Story.mkv");
+    CHECK(!p.episode);
+
+    // Trailing brackets the release wrote space-separated - this library's download
+    // manager appends " [8F3C21D0]" to thousands of names.
+    p = ruleParse(L"CASTLE TOWN DANDELION - 09 (BD 1080P HI10 FLAC) [B6B9A1EF].MKV");
+    CHECK(p.episode == 9);
+    CHECK_W(p.title, L"CASTLE TOWN DANDELION");
+
+    // None of these is a resolved row on its own: an episode with no season is
+    // still a row for the folder step or the review queue.
+    p = ruleParse(L"Dark Gathering - 001 - Yayoi Hozuki.mkv");
+    CHECK_W(p.mediaType, L"UNKNOWN");
+    CHECK(p.needsReview);
+}
+
+static void t_folder_layout() {
+    BEGIN_TEST("parse: what the folders say the file is");
+    Database db;
+    Config cfg;
+
+    // A bare trailing number inside a season directory is the episode (the name
+    // says "01", the folder says S01).
+    auto p = parseFilename(db, nullptr,
+                           L"H:\\Overflow\\Video\\Anime Series (complete)\\Assault Lily Bouquet "
+                           L"(2020) S01 E12\\Assault Lily Bouquet 01 [BD 1080p HEVC FLAC].mkv",
+                           cfg);
+    CHECK_W(p.mediaType, L"TV");
+    CHECK(p.season == 1 && p.episode == 1);
+    CHECK_W(p.title, L"Assault Lily Bouquet");
+    CHECK(!p.needsReview);
+
+    // The season spelled with the four digits of the year that season aired, read
+    // from the *folder* - the file name here says nothing but a number.
+    p = parseFilename(db, nullptr,
+                      L"P:\\Animation Series\\Tom And Jerry (1940) S1940 1080p BluRay "
+                      L"10bit EAC3 1 0 x265-iVy\\Tom And Jerry 02.mkv", cfg);
+    CHECK_W(p.mediaType, L"TV");
+    CHECK(p.season && *p.season == 1940 && p.episode == 2);
+
+    // The same season marker in the strict season-directory name the TV job
+    // recognizes when it looks for the folder it already wrote.
+    const auto dir = parseSeasonDirName(L"Tom And Jerry (1950) S1950 E14");
+    CHECK(dir.has_value());
+    if (dir) {
+        CHECK_W(dir->show, L"Tom And Jerry");
+        CHECK(dir->year == 1950 && dir->season == 1950 && dir->eps == 14);
+    }
+
+    // A movie-layout folder with nothing in the name: typed MOVIE, no year
+    // invented - the movies job asks TMDB and takes the year from the answer.
+    p = parseFilename(db, nullptr,
+                      L"H:\\Overflow\\Video\\Legacy Video\\Encode HD 3\\The Lost Boys.mkv", cfg);
+    CHECK_W(p.mediaType, L"MOVIE");
+    CHECK(p.year == std::nullopt);
+    CHECK(!p.needsReview);
+    CHECK(p.confidence > 0.0 && p.confidence < 1.0);
+    CHECK_W(p.title, L"The Lost Boys");
+
+    // "Encode HD 720p" and "Encode HD Queue" are the same folder family, and none
+    // of them names a series.
+    const FolderHints h = folderHints(
+        L"H:\\Overflow\\Video\\Legacy Video\\Encode HD Queue\\Whisky Galore.mkv", 2);
+    CHECK(h.series.empty());
+
+    // "Video" is the root of both halves of the library, so it decides nothing, and
+    // neither does the "Anime Series (unsorted)" folder above it.
+    // an anime in a TV-layout folder is not typed a movie just for being under it.
+    p = parseFilename(db, nullptr,
+                      L"H:\\Overflow\\Video\\Anime Series (unsorted)\\Isekai Shoukan "
+                      L"wa Nidome Desu 01.mkv", cfg);
+    CHECK_W(p.mediaType, L"UNKNOWN");
+
+    // A movie whose name ends in a number is still a movie: the trailing-number
+    // rule only speaks inside a season directory.
+    p = parseFilename(db, nullptr, L"H:\\Video\\Movies\\Apollo 13.mkv", cfg);
+    CHECK_W(p.mediaType, L"MOVIE");
+    CHECK(!p.episode);
+
+    // Switched off, the folder says nothing and the row is unresolved as it was.
+    cfg.parseMovieFolders = false;
+    p = parseFilename(db, nullptr,
+                      L"H:\\Overflow\\Video\\Legacy Video\\Encode HD 3\\The Lost Boys.mkv", cfg);
+    CHECK_W(p.mediaType, L"UNKNOWN");
+    CHECK(p.needsReview);
+    CHECK_W(p.title, L"The Lost Boys");
+}
+
 static void t_cache_json() {
     BEGIN_TEST("LLM cache JSON");
     ParsedName p;
@@ -355,5 +469,7 @@ void tests_nameparse() {
     t_series_name_derivation();
     t_folder_season_parse();
     t_season_dir_names();
+    t_episode_number_spellings();
+    t_folder_layout();
     t_cache_json();
 }

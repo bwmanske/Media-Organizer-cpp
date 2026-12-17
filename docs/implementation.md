@@ -127,6 +127,35 @@ unmatched TV rows sat in a folder that states the series.
   `parse_folder_seasons` additionally fills a missing season/year from a
   `Show (YYYY) S01 E12` directory, which is what turns `Episode 07 -
   Title.mkv` into a parsed episode.
+- **0.19.1 widened what the two steps accept**, measured by running all 1,557
+  names the library could not read through the rules offline (126 resolved, then
+  439 - see `docs/engineEvaluation.md`):
+  - the episode word alone (`Slow Start Episode 01`) fills `episode`, no longer
+    requiring a `Season N` word next to it;
+  - the trailing bracket group list is space-tolerant, so the `[hash]` tail this
+    library's download manager writes no longer hides an anime-style `- 09`;
+  - a number between two dashes (`Show - 001 - Episode Title`) is an episode
+    number, with the dash on both sides required so `Apollo 13 - The True Story`
+    stays a movie;
+  - a title's dangling bracket half (`[BDRip 1080p HEVC]` cut at `1080p` leaves
+    `[BDRip`) is dropped with the release tags;
+  - a trailing bare number is the episode inside a season directory
+    (`Assault Lily Bouquet 01` in `… S01 E12`), which needs `hasLetter` on what
+    precedes it so the rule cannot invent episode 13 for a film called
+    `Apollo 13`;
+  - `applyMovieFolder` (the `parse_movie_folders` switch, Settings → Advanced)
+    types a name with no season, episode or year as `MOVIE` at 0.7 when the
+    closest layout folder says *movies*. `isMovieLayoutFolder` normalizes the
+    folder name by dropping resolution tokens and digit-only tokens, which is
+    what makes `Encode HD`, `Encode HD 3` and `Encode HD 720p` one family;
+    `Video` is deliberately not in the list - it is the root of both halves of
+    this library, and counting it typed 134 anime episodes as movies. Those
+    names also stop becoming *series* names, because `isGenericFolder` now
+    consults both layout lists.
+  Every one of those fills only what the name left empty, so the change is
+  visible only as rows moving out of `Unparseable filename`: nothing that used to
+  parse parses differently (checked by re-running the whole corpus and diffing the
+  126 previously-resolved rows: 0 changed, 0 lost).
 
 `jobOrganizeTv` groups rows by `(first candidate, year)`, tries at most
 **4 distinct names per group** (a name that matches ends the loop) and
@@ -141,7 +170,14 @@ Before moving a season the job asks whether the files already sit in a
 season directory, so it can rename that directory instead of building a
 second one under the destination root. `parseSeasonDirName`
 (`src/core/PathSafety.cpp`) recognizes only the exact shape the job writes,
-`Show (2001) S02 E24`; `parseSeasonDirNameLoose` (`src/core/NameParse.cpp`,
+`Show (2001) S02 E24`; since 0.19.1 the season inside that shape is
+`\d{1,2}` **or** `(19|20)\d{2}`, the same two spellings the file-name rule has
+read since 0.15 - a library that already files its cartoon shorts as
+`Tom And Jerry (1950) S1950 E14` was previously not recognized as that season at
+all, so the job built a second folder beside it. `cleanFolderSeries`, which is
+what reads a season out of a folder for the *hints*, was widened the same way
+(`folderHints` on `… S1940 1080p BluRay …` now finds season 1940); the spelled-out
+`Season 1999` is still not a season, because that is a year note. `parseSeasonDirNameLoose` (`src/core/NameParse.cpp`,
 `loose_season_dirs`) also accepts a missing year or episode count, a
 trailing `(complete)`-style note, empty `()` brackets, a spelled-out
 `Season 2`, encode markers after the season and a year behind it, and
@@ -557,6 +593,20 @@ below is unit-tested).
 - **Where the content ends**: the *start* of the **last** black in `D-250..D-3` -
   the last, because a credit bumper inside that window would otherwise cut the final
   episode short of its own ending. Same soft-rescan fallback (`D-280..D`), then `D`.
+- **The two edges are chosen together** (0.19.1). Both searches keep their
+  candidates instead of taking the first/last answer on the spot, because the head
+  window reaches 260 s into the file and the tail window starts 250 s before the end:
+  on a file under about eight minutes **one gap answers both**, and the span from that
+  gap to itself is negative - which is exactly how the short samples came back as
+  `content span too short to split`, the limitation 0.18 left written down.
+  An edge is kept only if it leaves `2 × edgePadding` (160 s) of content, and the
+  ladder is: earliest intro that pairs with a late enough credits edge; else the intro
+  edge alone (cutting a real intro is worth more than trimming credits, which then
+  stay in the last part); else the credits edge alone; else both ends of the file,
+  with that one gap's midpoint left in the seam pool below so it is cut *there*. Each
+  step notes what it did, so the row is `flag` rather than silently planned, and the
+  error only survives when the file itself is shorter than the padding needs - with
+  the message now quoting the span it found and what it needed.
 - **The seams between**: the midpoints of the merged blacks inside
   `spanStart+80 .. spanEnd-80`, assigned greedily in episode order to the
   proportional targets - nearest first, never out of order, at least
@@ -709,6 +759,17 @@ seam black and a credits black: planned `24.50,152.50,283.50` (status `ok`), the
 `BHP-720p` preset published `Sample Show.S01E01.mp4` at **128.011 s** and
 `.S01E02.mp4` at **131.019 s** against planned 128.000 and 131.000, both `.part.mp4`
 files were gone, both rows read `done`, and the next run reported nothing to encode.
+
+And on the two samples that expose the short-file edge (0.19.1), generated with
+ffmpeg as 300 s files and run through the real `split` job in a scratch home:
+
+- one black gap at `148-152` and nothing else: **`0.00,150.00,300.00`**, status
+  `flag`, notes *"one black is both the first and the last: cut there; content taken
+  from file start; content taken to file end"*. That row was `content span too short
+  to split` before, and the message now says the span it found and what it needed.
+- an intro black at `20-26` plus that same gap: **`26.00,150.00,300.00`**, status
+  `flag`, notes *"credits edge dropped: too close to the intro black"*, i.e. the
+  intro is still cut off and the gap is used as the seam rather than as credits.
 
 ### The program's own files: home folder and data folder
 

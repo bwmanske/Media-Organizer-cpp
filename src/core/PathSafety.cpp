@@ -169,8 +169,12 @@ std::optional<int> yearFromDirs(const std::wstring& path) {
 }
 
 std::optional<SeasonDirName> parseSeasonDirName(const std::wstring& dirname) {
+    // The season is a small number or the four digits of the year that season
+    // first aired (0.19.1) - the same two spellings the name parser reads, so a
+    // folder the template wrote ("Tom And Jerry (1950) S1950 E14") is recognized
+    // when the job looks for the season directory it already made.
     static const std::wregex re(
-        LR"(^(.+?)\s*\((\d{4})\)\s*S(\d{1,3})\s*E(\d{1,4})$)");
+        LR"(^(.+?)\s*\((\d{4})\)\s*S(\d{1,2}|(?:19|20)\d{2})\s*E(\d{1,4})$)");
     std::wsmatch m;
     if (!std::regex_match(dirname, m, re)) return std::nullopt;
     SeasonDirName out;

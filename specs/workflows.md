@@ -302,7 +302,9 @@ tables. No media file is created, moved or renamed - that is `split-encode`, bel
    [configuration.md](configuration.md) split section for the thresholds.
 4. The cut points come from the file: a frame-blackness scan of a head, middle and tail
    window (whole file under 15 minutes), intervals merged across a short gap, the content
-   span taken from the first intro black and the last tail black, and the seams as midpoints
+   span taken from the first intro black and the last tail black - chosen *together*, each
+   kept only if it leaves room for the parts, so one gap on a short file is one seam rather
+   than both ends of the content (0.19.1) - and the seams as midpoints
    nearest the targets the episode-length proportions imply. A softer second scan looks for
    a fade that never reaches black. Failing both, the split is proportional - and with
    `split_allow_estimated_cuts` off, such a file gets no plan instead.

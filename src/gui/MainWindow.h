@@ -59,7 +59,8 @@ private:
         ID_APPLY_ALL, ID_RELEASE_ONE, ID_EXCLUDE_ONE, ID_SHOW_EXCLUDED,
         // Settings > Advanced (the "advanced" block of config.json)
         ID_ADV_SPLIT_TITLES, ID_ADV_FOLDER_SERIES, ID_ADV_RAW_FIRST,
-        ID_ADV_DUPES_SERIES, ID_ADV_FOLDER_SEASONS, ID_ADV_LOOSE_DIRS, ID_ADV_TV_RETRY, ID_ADV_REMOVE_EMPTY,
+        ID_ADV_DUPES_SERIES, ID_ADV_FOLDER_SEASONS, ID_ADV_MOVIE_FOLDERS,
+        ID_ADV_LOOSE_DIRS, ID_ADV_TV_RETRY, ID_ADV_REMOVE_EMPTY,
         ID_ADV_PARTIAL_SEASONS, ID_ADV_NORMALIZE, ID_ADV_REVIEW_PLAN, ID_ADV_PRUNE_ROWS,
         // Settings > Advanced, quarantine rules
         ID_ADV_QUAR_UNUSABLE, ID_ADV_QUAR_UNRECOGNIZED, ID_ADV_QUAR_NAMES,
@@ -177,6 +178,7 @@ private:
     bool rawTitleFirst_ = false;
     bool dupesSeries_ = true;
     bool folderSeasons_ = true;
+    bool movieFolders_ = true;      // "Encode HD"/"Movies" decides the type, not the name
     bool looseDirs_ = true;
     bool tvRetry_ = false;
     bool removeEmptyDirs_ = true;

@@ -972,6 +972,58 @@ title, so they reached the review queue as a name without an episode number, not
 unreadable files. Because a `NONE` row counts as stale to the scan, those 126 rows
 needed no repair: the next **Scan Inventory** re-parsed them in place.
 
+**Closed in 0.19.1.** The same probe (a throwaway `nameprobe.exe` against
+`mo_core.lib`, same 1,557 paths, no network, no database) was re-run after the three
+gaps named above were implemented, plus two more that the corpus turned up:
+
+| after the 0.19.1 rules | rows |
+|---|---|
+| parse as `TV` | 404 |
+| parse as `MOVIE` (movie-layout folder, year left to TMDB) | 35 |
+| still unresolved | 1,118 |
+
+**126 of 1,557 became 439** - 313 names that now say where they go - and the diff of
+the two runs is what makes that trustworthy: of the 126 that already parsed, **0
+changed any field and 0 stopped parsing**. What each addition contributed:
+
+| the name | what is read now |
+|---|---|
+| `Slow Start Episode 01 [BDRip 1080p HEVC FLAC]` | episode 1 (`Episode` spelled out needs no `Season` word beside it), season 1 from the folder |
+| `Fairy Tail 100 Years Quest - 017 - Strength To Live`, `Lucky Star - 07 - Image`, `[Anime Time] Dark Gathering - 001 - Yayoi Hozuki` | the episode number between two dashes, and the episode title stays in the title |
+| `CASTLE TOWN DANDELION - 09 (BD 1080P HI10 FLAC) [B6B9A1EF]` | episode 9: the release's bracket annotations may be space-separated, which matters because the download manager's ` [8F3C21D0]` tail is on thousands of names here |
+| `Assault Lily Bouquet 01 [BD 1080p HEVC FLAC]` in `Assault Lily Bouquet (2020) S01 E12` | a trailing bare number is the episode when the folder names the season |
+| `Tom And Jerry 02.mkv` in `Tom And Jerry (1940) S1940 1080p BluRay …` | the folder's four-digit season, which the file-name rule had read since 0.15 but the folder rules had not |
+| `Encode HD 3\The Lost Boys.mkv`, `Encode HD Queue\A Load of Problems.mp4` | `MOVIE`, no year, confidence 0.7 - 35 of them, all of which used to be `Unparseable filename` |
+
+Two guard rails are worth naming because they are the reason the number is an
+improvement rather than a guess. A folder named `Video` decides nothing: the first
+version counted it, and 134 anime episodes under `H:\Overflow\Video\…` came out
+`MOVIE`. And a season folder is what licenses a bare trailing number: without one,
+`Movies\Apollo 13.mkv` would have become episode 13 of a show called Apollo, and
+`Isekai Shoukan wa Nidome Desu 01.mkv` - in a folder that names no season - is still
+unresolved, deliberately.
+
+That last pair was also checked through the **program**, not just the rules: two 3 s
+generated files in a scratch home (`use_llm_fallback: false`, so the answer can only
+come from the rules), `--cli scan`, and the log lines say the whole story.
+
+| `advanced.parse_movie_folders` | `Encode HD 3\The Lost Boys.mkv` | `Anime Series (unsorted)\Isekai Shoukan wa Nidome Desu 01.mkv` |
+|---|---|---|
+| `true` | `OK: type=MOVIE, title='The Lost Boys', source=RULE` | `NEEDS_REVIEW: type=UNKNOWN, source=NONE` |
+| `false` | `NEEDS_REVIEW: type=UNKNOWN, source=NONE` | `NEEDS_REVIEW: type=UNKNOWN, source=NONE` |
+
+So the switch changes exactly one row in that pair, and switching it off returns that
+row to the 0.18 answer.
+
+What is left is mostly information the library does not hold rather than rules it
+does not have. Of the 1,118: **668** had an episode number read but no season
+anywhere in the name or the two folders above it (`The Apothecary Diaries - Episode
+25 - Maomao…` loose in `Anime Series (unsorted)`), which is a row the review queue
+should finish by hand - inventing season 1 is one wrong folder per file; **84** end
+in a bare number with no season folder either; **5** contain no digit at all.
+Multi-episode names (`SuperKitties.S01E13E14…`) are unresolved *here* on purpose -
+they belong to the split job, which reads both numbers off them.
+
 ### The rows a source that left the list keeps behind
 
 `\\bmanske-plex-pc\Plex-K\Overflow` is no longer in `source_drives`. It still owns

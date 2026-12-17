@@ -134,6 +134,7 @@ checkbox in the Settings tab.
 | `raw_title_first` | `false` | query the raw file-name title before the derived names |
 | `dupes_use_series` | `true` | group TV duplicates by derived series + S/E rather than raw title + S/E (26 TV groups → 265 with this on) |
 | `parse_folder_seasons` | `true` | take the season (and year) from a `Show (YYYY) S01 E24` directory, so episode-only names resolve |
+| `parse_movie_folders` | `true` | type a file `MOVIE` when it sits in a movie-layout folder (`Movies`, `Film`, `Encode HD`, `Encode HD Queue`) and its name says nothing else; no year is invented - the movies job asks TMDB for the title and takes the year from the answer |
 | `loose_season_dirs` | `true` | recognize season directories this program did not write, so the TV job renames or reuses the folder the files sit in instead of building a second one under the destination root |
 | `tv_retry_unmatched` | `false` | let the tv job look again at rows its own previous pass could not resolve (`No metadata match`, `Ambiguous metadata match`) |
 
@@ -150,6 +151,24 @@ Measured on the reference library, the plan is the same 3,102 moves either way,
 but of the 236 directories holding TV rows 46 match strictly and 218 loosely, so
 1,790 files move inside the tree they are already in rather than 521, and 35
 directories are renamed in place instead of 2.
+
+`parse_movie_folders` (0.19.1) lets the *folders* decide a file's type when the name
+cannot. The rule parser needs a year in the name to call anything a movie, and this
+library's `Legacy Video\Encode HD 2` through `Encode HD Queue` folders hold 35 movies
+whose names carry none - `The Lost Boys.mkv`, `Whisky Galore.mkv` - so every one of
+them was scanned as `UNKNOWN / Unparseable filename`. With the switch on, a file with
+no season, no episode and no year in its name, in a folder named `Movies`, `Film`,
+`Home Video`, `Legacy Video`, `Encode`, `Encode HD`, `Encode HD 3`, `Encode HD Queue`
+(the digits and size markers are one library splitting one queue across folders, not a
+second name), is typed `MOVIE` at confidence 0.7 with no year. That is not a guess at
+a date: it hands the row to the movies job, which searches TMDB by title and takes the
+year from the answer; if TMDB has no match, the row goes to the review queue as
+`No metadata match`, which says what actually went wrong. Two things keep it honest:
+`Video` - the root of both halves of this library - decides nothing (a first version
+that counted it typed 134 anime episodes as movies), and a name that says anything
+about an episode or a season is left to the TV rules. Of the 1,557 names the offline
+parser check could not read, 35 resolve this way; switched off, they are exactly the
+0.18 rows again.
 
 `tv_retry_unmatched` widens which rows the tv job reads. By default a row is
 looked up once: after a failed lookup it sits in review as `No metadata match` or

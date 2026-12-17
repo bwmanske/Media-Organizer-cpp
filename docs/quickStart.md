@@ -153,7 +153,9 @@ Each tab has one button. Click through them in this order, still in dry run:
    output file per episode, with the cut points in seconds. Reading media is the
    slow part (about 20 s per file), and this job writes no media: the source file
    stays exactly where it is. A file whose cut point could not be found is listed
-   with a status of `flag` and the reason, not left out.
+   with a status of `flag` and the reason, not left out - and since 0.19.1 that
+   includes the short ones: a five-minute file with one black gap is cut through the
+   middle of that gap (and flagged), rather than reported as unplannable.
 8. **Split Files → Encode Episodes** - the same tab's second button, and the only
    pass in the program that writes media. It runs HandBrakeCLI (Settings →
    **HandBrakeCLI path**, quality from your own HandBrake GUI preset in **Encode

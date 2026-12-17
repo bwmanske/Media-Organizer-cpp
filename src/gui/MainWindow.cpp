@@ -285,6 +285,7 @@ void MainWindow::buildToolbar() {
         chk(ID_ADV_RAW_FIRST, L"Query raw title first", &rawTitleFirst_);
         chk(ID_ADV_DUPES_SERIES, L"Duplicates key = series", &dupesSeries_);
         chk(ID_ADV_FOLDER_SEASONS, L"Season from season folders", &folderSeasons_);
+        chk(ID_ADV_MOVIE_FOLDERS, L"Movie folders mean movies", &movieFolders_);
         chk(ID_ADV_LOOSE_DIRS, L"Loose season folder names", &looseDirs_);
         chk(ID_ADV_TV_RETRY, L"Retry unmatched TV rows", &tvRetry_);
         chk(ID_ADV_REMOVE_EMPTY, L"Remove empty source dirs", &removeEmptyDirs_);
@@ -1876,6 +1877,7 @@ void MainWindow::loadSettingsForm() {
     rawTitleFirst_ = cfg.matchRawTitleFirst;
     dupesSeries_ = cfg.dupesUseSeriesName;
     folderSeasons_ = cfg.parseFolderSeasons;
+    movieFolders_ = cfg.parseMovieFolders;
     looseDirs_ = cfg.looseSeasonDirs;
     tvRetry_ = cfg.tvRetryUnmatched;
     removeEmptyDirs_ = cfg.removeEmptySourceDirs;
@@ -2003,6 +2005,7 @@ void MainWindow::saveSettingsForm() {
     cfg.matchRawTitleFirst = rawTitleFirst_;
     cfg.dupesUseSeriesName = dupesSeries_;
     cfg.parseFolderSeasons = folderSeasons_;
+    cfg.parseMovieFolders = movieFolders_;
     cfg.looseSeasonDirs = looseDirs_;
     cfg.tvRetryUnmatched = tvRetry_;
     cfg.removeEmptySourceDirs = removeEmptyDirs_;

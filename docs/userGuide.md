@@ -292,6 +292,7 @@ plain checkbox.
 | Query raw title first | `raw_title_first` | off | try the raw file-name title before the derived names |
 | Duplicates key = series | `dupes_use_series` | on | group same-series/same-episode copies instead of same-file-name copies |
 | Season from season folders | `parse_folder_seasons` | on | a `Show (YYYY) S01 E12` folder supplies the season (and year), so `Episode 07 - Title.mkv` resolves |
+| Movie folders mean movies | `parse_movie_folders` | on | a file whose name says nothing else, sitting in `Movies`, `Film`, `Legacy Video` or `Encode HD`/`Encode HD 3`/`Encode HD Queue`, is filed as a **movie** with no year invented - the Movies job asks TMDB for the title and takes the year from the answer, and a title TMDB does not know lands in the review queue as *No metadata match* rather than *Unparseable filename*. `Video` decides nothing, because it is the root of both halves of the library |
 | Loose season folder names | `loose_season_dirs` | on | when the TV job looks for the folder a season already sits in, accept `Bewitched Season 2 1080p h265`, `Show () S01 E` and `Show (2023) S01 E12 (complete)` as well as the exact `Show (2001) S02 E24` it writes itself - the season is renamed where it is instead of rebuilt under the destination root |
 | Retry unmatched TV rows | `tv_retry_unmatched` | off | the TV job normally looks up a name once and never again, so this puts its own failures (`No metadata match`, `Ambiguous metadata match`) back in play after a parser change |
 | Remove empty source dirs | `remove_empty_source_dirs` | on | prune source folders emptied by a move |
@@ -353,6 +354,28 @@ from 3,102 moves to 4,110, while 810 rows moved out of "TheTVDB knows nothing"
 into "TheTVDB offered names that did not match", which you can work through by
 hand.
 
+**What the name parser reads (0.19.1).** Every one of these was a name the rules
+walked past, taken from this library's own 1,557 unreadable names:
+
+```
+Slow Start Episode 01 [BDRip 1080p HEVC FLAC].mkv      episode 1  (season from the folder)
+The Apothecary Diaries - Episode 25 - Maomao.mkv       episode 25
+Fairy Tail 100 Years Quest - 017 - Strength To Live    episode 17  (a number between dashes)
+CASTLE TOWN DANDELION - 09 (BD 1080P FLAC) [B6B9A1EF]  episode 9   (the " [hash]" tail)
+Assault Lily Bouquet 01.mkv                            episode 1   (inside "… S01 E12")
+Tom And Jerry 02.mkv                                   season 1940 episode 2 (folder "S1940")
+Encode HD 3\The Lost Boys.mkv                          a movie, no year: TMDB supplies it
+```
+
+Measured on those 1,557 names, the rules resolved **126 of them before and 439 now**
+(404 TV, 35 movies), with nothing that used to parse changing: a row the rules still
+cannot read is unchanged, still `Unparseable filename`, and an episode read from a
+name with no season anywhere stays unresolved rather than being filed in a guessed
+season 1. The rows in your library pick the new parse up on the next **Scan
+Inventory** (a re-parse only ever replaces a row with a *better* parse, never a
+weaker one), and *Retry unmatched TV rows* is what sends the resulting series names
+to TheTVDB.
+
 The language rule is the one switch that is a matter of taste rather than a
 fact about the file, which is why it is off until you turn it on. It uses
 `preferred_languages` (top level of `config.json`, default `["en","eng"]`) - the
@@ -372,6 +395,7 @@ accepted at the top level, see `config.example.json`):
   "raw_title_first": false,
   "dupes_use_series": true,
   "parse_folder_seasons": true,
+  "parse_movie_folders": true,
   "loose_season_dirs": true,
   "tv_retry_unmatched": false,
 
@@ -759,13 +783,17 @@ say what was guessed and why:
 
 | Note | What it means |
 |---|---|
-| `no seam found in the file; split at the runtime proportions` | no black frame anywhere in the scanned windows was black enough to be a cut. Most streaming-service kids masters (SuperKitties, Paw Patrol, Daniel Tiger, Spidey, PJ Masks) cut on a soft fade or not at all, so they are cut where the episode lengths say the meeting point should be. Usually within a few seconds; watch the seam once |
-| `intro not found; part 1 starts at the beginning of the file` | nothing that looks like an intro was found at the front, so part 1 keeps whatever is there rather than cutting something that might be the show |
-| `end not found; part N runs to the end of the file` | same at the back: the credits stay in the last part |
+| `no blacks found in the scanned windows` + `even split at the runtime proportions` | no black frame anywhere in the scanned windows was black enough to be a cut, so the file is cut where the episode lengths say the meeting point should be. Most streaming-service kids masters (SuperKitties, Paw Patrol, Daniel Tiger, Spidey, PJ Masks) cut on a soft fade or not at all. Usually within a few seconds; watch the seam once |
+| `content taken from file start` | nothing that looks like an intro was found at the front, so part 1 keeps whatever is there rather than cutting something that might be the show |
+| `content taken to file end` | same at the back: the credits stay in the last part |
 | `intro found by soft scan` / `end found by soft scan` / `seams found by soft fade scan` | the first look (only truly black frames) found nothing, so those points came from a second, looser look for a fade to near-black |
+| `credits edge dropped: too close to the intro black` | the only black in the tail window sat so close behind the intro that no episode could fit between them, so it is treated as an internal seam instead of the credits and the part runs to the end of the file. Common on a file under eight minutes: the intro search reaches 260 s into the file and the tail search starts 250 s before the end, so they overlap |
+| `intro edge dropped: too close to the credits black` | the same collision the other way round - the front of the file is kept |
+| `one black is both the first and the last: cut there` | the file has exactly one black gap and both searches found it. One gap is one seam, so the cut is made through its middle and both ends of the file are kept |
 | `part 2 off proportion` | the parts are a long way from the lengths the episode list implies, so one of the numbers is probably wrong |
-| `part lengths differ a lot (622.6 s vs 1275.0 s)` | two episodes of very unlike length - usually a real problem with the plan rather than with the show |
-| `no cut points found, and estimated cuts are switched off` | you turned off *Estimated cuts allowed*, so this file has no plan at all |
+| `part lengths differ a lot: 622,1275` | two episodes of very unlike length - usually a real problem with the plan rather than with the show |
+| `no seam found, and estimated cuts are switched off` (status `error`) | you turned off *Estimated cuts allowed*, so this file has no plan at all |
+| `content span too short to split: 148.0 s of content, 160 s needed for the edge padding at each end` (status `error`) | the file, or what is left of it between the intro and the credits, is shorter than the padding needs to place cuts. The message gives both numbers, which is what you change to see a plan anyway: *Scan window (s)*, *Black pixels (%)*, or the edge padding in the code's defaults |
 
 The other thing that can differ from what the file's name says is the numbering, and
 the tab follows TheTVDB rather than the release: a release labelled `S05E14E15`

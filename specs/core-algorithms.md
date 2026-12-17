@@ -31,7 +31,11 @@ Input: file stem. `.` and `_` are normalized to spaces first.
      this way). Only `19xx`/`20xx` is accepted, so `S1234E01` stays
      unresolved rather than inventing season 1234;
    - `1x02`: `\b(\d{1,2})x(\d{2,3})\b`
-   - `Season 1` + `Episode|Ep 2` word forms (both required)
+   - `Season 1` + `Episode|Ep 2` word forms (both required), and since 0.19.1 the
+     episode word **on its own** - `Slow Start Episode 01`,
+     `The Apothecary Diaries - Episode 25 - Maomao` - which fills `episode` only and
+     stays unresolved until the folder chain supplies a season (117 of the 1,557
+     names this library cannot read spell the episode that way)
 2. Year:
    - bracketed `(1999)` or `[1999]` anywhere, else
    - a standalone `(19|20)NN` token **that is not the first token**
@@ -39,18 +43,62 @@ Input: file stem. `.` and `_` are normalized to spaces first.
      such token wins.
 3. Anime-style episode-only `"- 05"` / `"– 123v2"` (2–3 digits at end,
    optional group brackets after) fills `episode` only — still
-   unresolved.
+   unresolved. The brackets after the number may be space-separated
+   (`"Show - 09 (BD 1080P FLAC) [B6B9A1EF]"`): this library's download manager
+   appends `" [8F3C21D0]"` to thousands of names, and a rule that only accepted
+   them glued together never matched one (0.19.1). A number with a dash on
+   **both** sides is the same episode number written in the middle of a name —
+   the `"Show - 07 - Episode Title"` convention, `"Fairy Tail 100 Years Quest -
+   017 - Strength To Live"` (0.19.1). Only 1–3 digits qualify (a four-digit one
+   is a year, and step 2 has already had its turn), and a number with no dash
+   before it does not count, which is what keeps `Apollo 13 - The True Story`
+   from becoming episode 13.
 4. Title cleanup: strip up to 3 leading `[group]`/`(group)` brackets
    (unless that would empty the title); drop trailing release-tag
    tokens (resolution `\d{3,4}[pi]`, codecs `x264/x265/hevc/...`,
-   sources `webrip/bdrip/remux/...`, streaming tags `nf/amzn/...`,
-   always keeping at least one token); trim trailing `- & , ~`.
+   sources `webrip/bdrip/remux/...`, streaming tags `nf/amzn/...`) and the half
+   of a bracket group a cut leaves behind — `"[BDRip 1080p HEVC]"` loses
+   everything from `1080p` onwards, and the `"[BDRip"` that opens it is not a
+   title's last word (0.19.1) — always keeping at least one token; trim trailing
+   `- & , ~`.
+
+### Folder steps (after the name, before the LLM)
+
+Both are switchable under Settings → Advanced, and both only ever fill what the
+name left empty: a row they resolve is a row the name alone left `UNKNOWN`.
+
+- `parse_folder_seasons` (default on): inside a directory that names the season
+  (`"Slow Start (2018) S01 E12 (complete)"`), a number in the file name is the
+  episode — leading (`"07 - A Cat and a Girl"`, `"Episode 11 - I Thought We
+  Could Win"`) or, since 0.19.1, trailing (`"Assault Lily Bouquet 01"`, `"Tom
+  And Jerry 02"`; 85 such names here) as long as something with a letter comes
+  before it. The season marker read from a folder takes the same two spellings a
+  file name does: `S01`, and the four digits of the year that season first
+  aired, `S1940` (0.19.1) — `parseSeasonDirName` and `parseSeasonDirNameLoose`
+  recognize that spelling too, so the TV job reuses the directory the files
+  already sit in instead of building a second one beside it. Confidence
+  0.85–0.90, and a season folder alone never invents an episode.
+- `parse_movie_folders` (default on, 0.19.1): a file with no season, no episode
+  and no year in its name, sitting in a folder that says *movies* (`Movies`,
+  `Film`, `Home Video`, `Legacy Video`, `Encode HD`, `Encode HD 3`, `Encode HD
+  Queue` — the digits and size markers are one library splitting one queue
+  across folders), is typed `MOVIE` at confidence 0.7 with no year. The movies
+  job then asks TMDB for the title, which is where the year comes from; a TMDB
+  miss queues the row as `No metadata match` rather than `Unparseable
+  filename`. `Video` is the root of both halves of the library and decides
+  nothing — a first version that counted it typed 134 anime episodes as movies —
+  and none of these folder names ever becomes a series name either.
 
 Classification (the contract):
 
 - title non-empty AND season AND episode → `TV`, confidence 1.0, resolved
 - title non-empty AND year (and not TV) → `MOVIE`, confidence 1.0, resolved
 - anything else → `UNKNOWN`, needs review (partial fields kept)
+
+The folder steps below can resolve what the name left `UNKNOWN`, at lower
+confidence: `TV` at 0.85–0.90 when the season comes from a season directory,
+`MOVIE` at 0.7 when it comes from a movie-layout folder (and then with no year —
+the year is TMDB's to supply).
 
 TV files with no filename year may take the year from a `(YYYY)`
 directory component.
@@ -365,6 +413,18 @@ them), and the names come from the release's own title region, split at ` - `, `
 - Content **ends** at the start of the **last** black interval in the tail window. The last
   rather than the first, because a credit bumper inside that window would otherwise end the
   final episode early.
+- The two edges are chosen **together** (0.19.1): the head window reaches 260 s into the file
+  and the tail window starts 250 s before the end, so on a file under about eight minutes one
+  gap answers both searches, and a span measured from that gap to itself is no span at all —
+  such a file used to stop as *content span too short to split*, which is what the short
+  samples did. An edge is kept only if it leaves `2 × edgePadding` (160 s) of content for the
+  parts: the earliest intro edge that pairs with the latest credits edge wins; failing that,
+  the intro edge is kept and the credits edge dropped (a real intro is worth cutting, and
+  credits that follow the last episode then stay in the last part); failing that, the credits
+  edge alone; failing that, both ends of the file and the gap's midpoint is left in the seam
+  pool to be cut there. Each fallback leaves a note, so the row is **flagged, never silently
+  cut**, and the error only remains when the file itself is shorter than the padding needs -
+  in which case the message says how long the content span was and what it needed.
 - The seams between the parts are the midpoints of the merged intervals inside the content
   span, assigned in episode order to the targets the episode lengths imply - nearest first,
   never out of order, at least `max(100 s, span/(8·parts))` apart. A pool that fits only by

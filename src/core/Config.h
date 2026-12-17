@@ -83,6 +83,15 @@ struct Config {
     bool matchRawTitleFirst = false; // query the raw title before derived names
     bool dupesUseSeriesName = true;  // group TV duplicates by series, not title
     bool parseFolderSeasons = true;  // take a missing season from a season folder
+    // Type a file MOVIE when it sits in a movie-layout folder ("Movies", "Film",
+    // "Encode HD", "Encode HD Queue") and its own name says nothing else. The rule
+    // parser needs a year to call a name a movie, and this library's encode folders
+    // hold 35 movies whose names carry none, so they all came out UNKNOWN. The
+    // switch does not invent a year: it sends the row to the movies job, which asks
+    // TMDB for the title and takes the year from the answer; a TMDB miss queues the
+    // row as "No metadata match" rather than "Unparseable filename". Off, those
+    // rows stay in the review queue exactly as they were in 0.18.
+    bool parseMovieFolders = true;
     // Recognize season directories the TV job did not write itself. The strict
     // form is exactly "<Show> (YYYY) SNN ENN"; the loose one also accepts a
     // missing year or episode count, trailing "(complete)"-style notes, empty

@@ -164,6 +164,7 @@ Config ConfigManager::load(std::wstring* errorOut) const {
             cfg.matchRawTitleFirst = getBool(adv, "raw_title_first", cfg.matchRawTitleFirst);
             cfg.dupesUseSeriesName = getBool(adv, "dupes_use_series", cfg.dupesUseSeriesName);
             cfg.parseFolderSeasons = getBool(adv, "parse_folder_seasons", cfg.parseFolderSeasons);
+            cfg.parseMovieFolders = getBool(adv, "parse_movie_folders", cfg.parseMovieFolders);
             cfg.looseSeasonDirs = getBool(adv, "loose_season_dirs", cfg.looseSeasonDirs);
             cfg.tvRetryUnmatched = getBool(adv, "tv_retry_unmatched", cfg.tvRetryUnmatched);
             // Inventory maintenance: forgetting rows for a source that is gone.
@@ -385,6 +386,7 @@ bool ConfigManager::save(const Config& cfg, std::wstring* errorOut) const {
         { "raw_title_first",      cfg.matchRawTitleFirst },
         { "dupes_use_series",     cfg.dupesUseSeriesName },
         { "parse_folder_seasons", cfg.parseFolderSeasons },
+        { "parse_movie_folders", cfg.parseMovieFolders },
         { "loose_season_dirs", cfg.looseSeasonDirs },
         { "tv_retry_unmatched", cfg.tvRetryUnmatched },
         { "prune_missing_source_rows", cfg.pruneMissingSourceRows },

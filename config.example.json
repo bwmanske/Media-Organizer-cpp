@@ -63,6 +63,9 @@
     "dupes_use_series": true,
     "parse_folder_seasons": true,
 
+    "_movie_folder_comment": "A file with no season, no episode and no year in its name, sitting in a folder that says movies ('Movies', 'Film', 'Legacy Video', 'Encode HD', 'Encode HD 3', 'Encode HD Queue'), is typed MOVIE with no year invented: the movies job asks TMDB for the title and takes the year from the answer, and a title TMDB does not know is queued as 'No metadata match' instead of 'Unparseable filename'. 'Video' decides nothing - it is the root of both halves of a library - and a name that says anything about an episode or a season is left to the TV rules.",
+    "parse_movie_folders": true,
+
     "_season_dir_comment": "When the TV job plans a season it first asks whether the files already sit in a season directory. Off, only the exact shape it writes itself counts ('Show (2001) S02 E24'). On, a folder also counts with a missing year or episode count, a trailing '(complete)' note, 'Season 2' spelled out, or encode markers after it ('Bewitched Season 2 1080p h265'). What counts decides where the files land: an unrecognized folder means the season is rebuilt under tv_destination_root and the original is left behind.",
     "loose_season_dirs": true,
 

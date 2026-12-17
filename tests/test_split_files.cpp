@@ -82,10 +82,10 @@ void testName() {
                                  L"Show.S01E01-E02.Title.1080p",
                                  L"Show.S01E01 - E02.Title.1080p",
                                  L"Show.S01E01.E02.Title.1080p" }) {
-        const SplitNameInfo n = parseSplitName(stem, L"Show S01");
-        CHECK(n.multiEpisode);
-        CHECK(n.firstEpisode == 1 && n.lastEpisode == 2 && n.parts == 2);
-        CHECK_W(n.prefix, L"Show");
+        const SplitNameInfo hit = parseSplitName(stem, L"Show S01");
+        CHECK(hit.multiEpisode);
+        CHECK(hit.firstEpisode == 1 && hit.lastEpisode == 2 && hit.parts == 2);
+        CHECK_W(hit.prefix, L"Show");
     }
 
     BEGIN_TEST("split name: three episodes");
@@ -340,10 +340,60 @@ void testCutPlan() {
     const CutPlan p10 = planCutBounds(40.0, 2, {}, {}, o);
     CHECK(!p10.ok);
     CHECK_W(p10.status, L"error");
+    // The message says what was too short, and what it needed: "too short" on its
+    // own left the number in a log line somewhere else.
+    CHECK(p10.error.find(L"content span too short to split") != std::wstring::npos);
+    CHECK(p10.error.find(L"40") != std::wstring::npos);
+    CHECK(p10.error.find(L"160") != std::wstring::npos);
     const CutPlan p11 = planCutBounds(0.0, 2, {}, {}, o);
     CHECK(!p11.ok);
     const CutPlan p12 = planCutBounds(1340.0, 1, {}, {}, o);
     CHECK(!p12.ok);
+
+    BEGIN_TEST("cut plan: one black gap on a short file is cut, not reported");
+    // The limitation this replaces: the intro window reaches 260 s in and the tail
+    // window starts 250 s before the end, so on a 5-minute file the one gap in the
+    // file answers both searches. Measured from that gap to itself the content span
+    // is negative, and the row stopped as an error row. It is one seam.
+    const CutPlan p10b = planCutBounds(300.0, 2, {}, { {148.0, 152.0} }, o);
+    CHECK(p10b.ok);
+    CHECK_W(p10b.status, L"flag");
+    CHECK(hasNote(p10b.notes, L"cut there"));
+    CHECK(p10b.bounds.size() == 3);
+    if (p10b.bounds.size() == 3) {
+        CHECK(closeTo(p10b.bounds[0], 0.0));      // both edges fall back to the file
+        CHECK(closeTo(p10b.bounds[1], 150.0));    // the gap's middle, where it is
+        CHECK(closeTo(p10b.bounds[2], 300.0));
+    }
+
+    BEGIN_TEST("cut plan: a short file keeps its intro when the tail edge does not fit");
+    // Two blacks, but the tail window is not a tail on a short file: the second gap
+    // is the seam, not the credits. The intro cut is the one worth keeping - the
+    // front of the file is where an intro is - and the end of the file is the end.
+    const CutPlan p10c = planCutBounds(300.0, 2, {}, { {5.0, 8.0}, {148.0, 152.0} }, o);
+    CHECK(p10c.ok);
+    CHECK_W(p10c.status, L"flag");
+    CHECK(hasNote(p10c.notes, L"credits edge dropped"));
+    CHECK(p10c.bounds.size() == 3);
+    if (p10c.bounds.size() == 3) {
+        CHECK(closeTo(p10c.bounds[0], 8.0));
+        CHECK(closeTo(p10c.bounds[1], 150.0));
+        CHECK(closeTo(p10c.bounds[2], 300.0));
+    }
+
+    BEGIN_TEST("cut plan: two edges far apart are still both used on a long file");
+    // The ordinary case must not be touched by the short-file fallback: an intro
+    // black and a credits black on a real episode keep both edges.
+    const CutPlan p10d = planCutBounds(
+        900.0, 2, {}, { {20.0, 22.0}, {450.0, 454.0}, {860.0, 870.0} }, o);
+    CHECK(p10d.ok);
+    CHECK_W(p10d.status, L"ok");
+    CHECK(p10d.notes.empty());
+    if (p10d.bounds.size() == 3) {
+        CHECK(closeTo(p10d.bounds[0], 22.0));
+        CHECK(closeTo(p10d.bounds[1], 452.0));
+        CHECK(closeTo(p10d.bounds[2], 860.0));
+    }
 
     BEGIN_TEST("runtime ratios are relative, and one unknown makes them even");
     const auto even = runtimeRatios({11.0, 11.0});

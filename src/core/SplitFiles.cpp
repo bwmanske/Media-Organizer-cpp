@@ -420,63 +420,110 @@ CutPlan planCutBounds(double duration, int parts, const std::vector<double>& run
         if (r.size() == ratios.size()) ratios = r;
     }
 
-    // ---- where the content starts: the END of the first intro black ------
-    double spanStart = 0.0;
-    bool haveStart = false;
+    // ---- the two ends of the content -------------------------------------
+    // Content starts at the END of the first intro black and ends at the START of
+    // the LAST black in the tail window - the last one, not the first, so a credit
+    // bumper inside that window cannot cut the final episode short of its own
+    // ending. Both searches keep their candidates: which of them can be used
+    // together is decided below, not on the spot.
+    const double need = opt.edgePadding * 2.0;   // the span the two edges must leave
+    const auto introOk = [&](const BlackInterval& iv) {
+        return iv.start >= opt.introStartMin && iv.start <= opt.introStartMax &&
+               iv.end <= opt.introEndMax;
+    };
+    const auto tailOk = [&](const BlackInterval& iv) {
+        return iv.start >= duration - opt.tailWindow &&
+               iv.start <= duration - opt.endGuardSeconds;
+    };
+    std::vector<double> introEnds;    // candidate content starts, in file order
+    std::vector<double> tailStarts;   // candidate content ends, in file order
     for (const auto& iv : merged) {
-        if (iv.start >= opt.introStartMin && iv.start <= opt.introStartMax &&
-            iv.end <= opt.introEndMax) {
-            spanStart = iv.end;
-            haveStart = true;
-            break;
+        if (introOk(iv)) introEnds.push_back(iv.end);
+        if (tailOk(iv)) tailStarts.push_back(iv.start);
+    }
+    const bool introFromScan = !introEnds.empty();
+    const bool tailFromScan = !tailStarts.empty();
+    if ((!introFromScan || !tailFromScan) && softScan) {
+        // The looser pass, and only for the end the strict pass could not place:
+        // re-scanning a window that already gave an answer costs the same ffmpeg
+        // time for nothing.
+        if (!introFromScan) {
+            const auto soft = mergeBlackIntervals(softScan(0.0, opt.introSoftWindow), 2.0);
+            for (const auto& iv : soft) {
+                if (iv.start >= 10.0 && iv.end <= opt.introSoftWindow - 10.0) {
+                    introEnds.push_back(iv.end);
+                    p.notes.push_back(L"intro found by soft scan");
+                    break;
+                }
+            }
+        }
+        if (!tailFromScan) {
+            const auto soft = mergeBlackIntervals(
+                softScan(std::max(0.0, duration - opt.tailSoftWindow), duration), 2.0);
+            for (const auto& iv : soft) {
+                if (iv.start <= duration - opt.endGuardSeconds) {
+                    if (tailStarts.empty()) tailStarts.push_back(iv.start);
+                    else tailStarts.back() = iv.start;   // the last one, as above
+                    p.notes.push_back(L"end found by soft scan");
+                }
+            }
         }
     }
-    if (!haveStart && softScan) {
-        const auto soft = mergeBlackIntervals(softScan(0.0, opt.introSoftWindow), 2.0);
-        for (const auto& iv : soft) {
-            if (iv.start >= 10.0 && iv.end <= opt.introSoftWindow - 10.0) {
-                spanStart = iv.end;
-                haveStart = true;
-                p.notes.push_back(L"intro found by soft scan");
+
+    // ---- one black cannot be both ends (0.19.1) ---------------------------
+    // The intro window reaches 260 s into the file and the tail window starts 250 s
+    // before the end, so on a file under about eight minutes the same gap answers
+    // both searches, and a span measured from that gap to itself is no span at all:
+    // such a file used to stop as *content span too short to split*, which is what
+    // the short test samples did. One gap is one seam, not two edges, so the edges
+    // fall back one at a time - whichever single edge still leaves a span is kept,
+    // and if neither does, the ends of the file are used and the gap's midpoint is
+    // left in the seam pool below to be cut there.
+    double spanStart = 0.0;
+    double spanEnd = duration;
+    bool paired = false;
+    for (const double s : introEnds) {                    // earliest workable intro
+        for (size_t j = tailStarts.size(); j-- > 0;) {    // latest workable credits
+            if (tailStarts[j] > s + need) {
+                spanStart = s;
+                spanEnd = tailStarts[j];
+                paired = true;
                 break;
             }
         }
+        if (paired) break;
     }
-    if (!haveStart) {
-        // Keeping the front of the file is the safe answer: if there is an intro
-        // and it was not found, it stays in part 1 rather than being cut off.
-        spanStart = 0.0;
-        p.notes.push_back(L"content taken from file start");
-    }
-
-    // ---- where the content ends: the START of the LAST black in the tail --
-    // The last one, not the first: a credit bumper inside the tail window would
-    // otherwise cut the final episode short of its own ending.
-    double spanEnd = duration;
-    bool haveEnd = false;
-    for (const auto& iv : merged) {
-        if (iv.start >= duration - opt.tailWindow && iv.start <= duration - opt.endGuardSeconds) {
-            spanEnd = iv.start;
-            haveEnd = true;
+    if (!paired) {
+        if (!introEnds.empty() && duration > introEnds.front() + need) {
+            // Keeping the intro cut is the better of the two: the credits that
+            // follow the last episode stay in the last part rather than being
+            // published as part of it.
+            spanStart = introEnds.front();
+            spanEnd = duration;
+            if (!tailStarts.empty())
+                p.notes.push_back(L"credits edge dropped: too close to the intro black");
+            p.notes.push_back(L"content taken to file end");
+        } else if (!tailStarts.empty() && tailStarts.back() > need) {
+            spanStart = 0.0;
+            spanEnd = tailStarts.back();
+            if (!introEnds.empty())
+                p.notes.push_back(L"intro edge dropped: too close to the credits black");
+            // Keeping the front of the file is the safe answer: if there is an intro
+            // and it is not used, it stays in part 1 rather than being cut off.
+            p.notes.push_back(L"content taken from file start");
+        } else {
+            spanStart = 0.0;
+            spanEnd = duration;
+            if (!introEnds.empty() || !tailStarts.empty())
+                p.notes.push_back(L"one black is both the first and the last: cut there");
+            p.notes.push_back(L"content taken from file start");
+            p.notes.push_back(L"content taken to file end");
         }
     }
-    if (!haveEnd && softScan) {
-        const auto soft = mergeBlackIntervals(
-            softScan(std::max(0.0, duration - opt.tailSoftWindow), duration), 2.0);
-        for (const auto& iv : soft) {
-            if (iv.start <= duration - opt.endGuardSeconds) {
-                spanEnd = iv.start;
-                haveEnd = true;
-                p.notes.push_back(L"end found by soft scan");
-            }
-        }
-    }
-    if (!haveEnd) {
-        spanEnd = duration;
-        p.notes.push_back(L"content taken to file end");
-    }
-    if (spanEnd <= spanStart + opt.edgePadding * 2.0) {
-        p.error = L"content span too short to split";
+    if (spanEnd <= spanStart + need) {
+        p.error = L"content span too short to split: " + fmtNum(spanEnd - spanStart, 1) +
+                  L" s of content, " + fmtNum(need, 0) +
+                  L" s needed for the edge padding at each end";
         return p;
     }
 

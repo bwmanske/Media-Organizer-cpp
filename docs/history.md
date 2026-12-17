@@ -1,5 +1,68 @@
 # Version History
 
+## 0.19.1 - 2026-12-17 (a short file gets cut, and 313 more names say where they go)
+
+Two things the 0.18 write-up had left on the record as known gaps, done in one
+release. Neither changes a decision the engine already made correctly: 14,289
+checks went to 14,346 with no existing expectation edited.
+
+**Split Files: the short file that could not be planned.** A five-minute source with
+one black gap used to come back `error: content span too short to split`. It was
+never a bad file: the intro search looks at the first 260 s of the file and the
+credits search at the last 250 s, so on anything under about eight minutes **one gap
+answers both**, and the content span measured from that gap back to itself is
+negative. The two edges are now chosen together, each kept only if it leaves 160 s
+(2 × the edge padding) of content for the parts:
+
+| what the file has | what the plan says now |
+|---|---|
+| one black gap at 148-152 in 300 s | `0.00,150.00,300.00`, flagged, note *"one black is both the first and the last: cut there"* |
+| an intro black at 20-26 plus that gap | `26.00,150.00,300.00`, flagged, note *"credits edge dropped: too close to the intro black"* |
+| an intro black and a credits black 800 s apart | unchanged, both edges, no notes, status `ok` |
+| 40 s of anything | still an error, and the message says why: *"content span too short to split: 40.0 s of content, 160 s needed for the edge padding at each end"* |
+
+One gap is treated as one seam rather than two edges, and every fallback leaves a
+note, so the row is `flag` (needs a look) and never a silent guess. Verified with
+generated media, not just with the pure function: two 300 s ffmpeg samples in a
+scratch home, run through the real `split` job, giving the two sets of numbers above.
+
+**Parsing: the spellings the rules walked past.** The evaluation's offline probe over
+this library's 1,557 unreadable names was re-run as the measuring stick: **126 names
+resolved before, 439 now** - 404 TV and 35 movies - with **0 of the 126 changing or
+regressing**.
+
+| the name | what is read now |
+|---|---|
+| `Slow Start Episode 01 [BDRip 1080p HEVC FLAC]` | episode 1: `Episode` no longer needs a `Season` word beside it (and the `[BDRip` that a cut at `1080p` leaves behind is dropped with the release tags) |
+| `Fairy Tail 100 Years Quest - 017 - Strength To Live`, `Lucky Star - 07 - Image` | a number between two dashes is the episode, and the episode title survives in the title field |
+| `CASTLE TOWN DANDELION - 09 (BD 1080P HI10 FLAC) [B6B9A1EF]` | episode 9: trailing bracket groups may be space-separated, which matters because this library's download manager appends ` [8F3C21D0]` to thousands of names |
+| `Assault Lily Bouquet 01` in `Assault Lily Bouquet (2020) S01 E12` | a trailing bare number is the episode inside a season directory (85 such names) |
+| `Tom And Jerry 02.mkv` in `Tom And Jerry (1940) S1940 1080p BluRay…` | a folder's four-digit season, the same spelling the file-name rule has read since 0.15; `parseSeasonDirName` matches it too, so the TV job reuses `Tom And Jerry (1950) S1950 E14` instead of building a second folder beside it |
+| `Legacy Video\Encode HD 3\The Lost Boys.mkv` | a **movie** (35 of them), so the Movies job asks TMDB for the title and takes the year from the answer instead of the row sitting in review as *Unparseable filename* |
+
+Two guard rails matter more than the rules themselves. A folder called `Video`
+decides nothing - the first version counted it, and 134 anime episodes came out
+`MOVIE`; the list is only words that mean movies (`Movies`, `Film`, `Home Video`,
+`Legacy Video`, `Encode HD`, `Encode HD 3`, `Encode HD Queue`), and those names also
+stopped being offered as *series* names (`Encode HD 3` was a series candidate). And a
+season folder is what licenses a bare trailing number, so `Movies\Apollo 13.mkv` is
+still a film rather than episode 13 of a show called Apollo. A new
+Settings → Advanced switch, **Movie folders mean movies**
+(`advanced.parse_movie_folders`, default on, checkbox and `config.example.json`
+comment added), turns the type-from-folder rule off and reproduces the 0.18 rows
+exactly - checked through the program as well as the rules, by scanning two generated
+files in a scratch home with the LLM fallback off: on, `Encode HD 3\The Lost Boys.mkv`
+scans as `MOVIE, source=RULE`; off, the same file scans as `UNKNOWN, source=NONE` and
+goes to the review queue. The other five changes are spelling recognition, and each
+one only fills what the name left empty.
+
+What is still unresolved is mostly information the library does not hold: of the
+1,118 left, **668** had an episode number read but no season in the name or either
+folder above it (`The Apothecary Diaries - Episode 25 - Maomao` loose in `Anime
+Series (unsorted)`) - the review queue finishes those by hand, because inventing
+season 1 files a wrong folder per file. Multi-episode names (`S01E13E14`) stay
+unresolved in the parse on purpose: the Split Files job reads both numbers off them.
+
 ## 0.19.0 - 2026-12-17 (the grid says the same thing before and after the button)
 
 Four complaints about the Quarantine tab's grid turned out to be three different
