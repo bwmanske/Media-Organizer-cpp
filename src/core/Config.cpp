@@ -141,6 +141,7 @@ Config ConfigManager::load(std::wstring* errorOut) const {
         cfg.splitOutputRoot     = getStr(j, "split_output_root", cfg.splitOutputRoot);
     cfg.splitHandBrakePath  = getStr(j, "split_handbrake_path", cfg.splitHandBrakePath);
     cfg.splitPreset         = getStr(j, "split_preset", cfg.splitPreset);
+    cfg.splitMoviePreset    = getStr(j, "split_movie_preset", cfg.splitMoviePreset);
         cfg.tvDestinationRoot   = getStr(j, "tv_destination_root", cfg.tvDestinationRoot);
         cfg.movieDestinationRoot= getStr(j, "movie_destination_root", cfg.movieDestinationRoot);
         cfg.quarantineDir       = getStr(j, "quarantine_dir", cfg.quarantineDir);
@@ -368,6 +369,7 @@ bool ConfigManager::save(const Config& cfg, std::wstring* errorOut) const {
     j["split_output_root"]        = wideToJson(cfg.splitOutputRoot);
     j["split_handbrake_path"]     = wideToJson(cfg.splitHandBrakePath);
     j["split_preset"]             = wideToJson(cfg.splitPreset);
+    j["split_movie_preset"]       = wideToJson(cfg.splitMoviePreset);
     j["tv_destination_root"]      = wideToJson(cfg.tvDestinationRoot);
     j["movie_destination_root"]   = wideToJson(cfg.movieDestinationRoot);
     j["quarantine_dir"]           = wideToJson(cfg.quarantineDir);

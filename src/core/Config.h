@@ -268,6 +268,11 @@ struct Config {
     // chose by eye in that GUI, not ones invented here.
     std::wstring splitHandBrakePath;
     std::wstring splitPreset = L"BHP-720p";
+    // The preset for a movie-sized cut, kept separate from the episode one because
+    // a movie part wants a different target height from a half-hour episode.
+    // Stored now and read by nothing yet: the encode pass still uses `splitPreset`
+    // for every chunk, whichever kind it came from.
+    std::wstring splitMoviePreset = L"BHP-1080p";
 
     // --- 3. API credentials (resolved: env > config_local.json > empty) ----
     std::wstring tvdbApiKey;

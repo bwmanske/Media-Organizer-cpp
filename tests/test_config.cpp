@@ -23,6 +23,10 @@ static void t_defaults_and_finalize() {
     CHECK(!cfg.isKnownMediaExtension(L".txt"));
     CHECK(cfg.isQuarantineReason(L"Duplicate"));
     CHECK(!cfg.isQuarantineReason(L"Bogus"));
+    // The two encoder presets the Encoding dialog prepopulates from: the movie one
+    // is a separate name because a movie part wants a different height target.
+    CHECK_W(cfg.splitPreset, L"BHP-720p");
+    CHECK_W(cfg.splitMoviePreset, L"BHP-1080p");
     CHECK_W(cfg.dbPath, L"C:\\unused-root\\data\\media_inventory.db");
     CHECK_W(cfg.reviewQueueJson, L"C:\\unused-root\\data\\review_queue.json");
 }
@@ -51,6 +55,8 @@ static void t_roundtrip() {
     cfg.matchFolderLevels = 3;
     cfg.matchFolderSeries = false;
     cfg.normalizePaths = false;         // File > Settings > Job limits: paths kept verbatim
+    cfg.splitPreset = L"BHP-720p";
+    cfg.splitMoviePreset = L"BHP 1080p Movie";
     CHECK(mgr.save(cfg));
 
     const Config back = mgr.load();
@@ -66,6 +72,11 @@ static void t_roundtrip() {
     CHECK(back.matchFolderLevels == 3);
     CHECK(!back.matchFolderSeries);
     CHECK(!back.normalizePaths);
+    // A preset name is free text with spaces in it, and the movie one is a
+    // separate key from the TV one.
+    CHECK_W(back.splitPreset, L"BHP-720p");
+    CHECK_W(back.splitMoviePreset, L"BHP 1080p Movie");
+    CHECK(back.splitMoviePreset != back.splitPreset);
     CHECK_W(back.dbPath, tmp.wstring() + L"\\data\\media_inventory.db");
 
     // Secrets file is separate and gitignored.

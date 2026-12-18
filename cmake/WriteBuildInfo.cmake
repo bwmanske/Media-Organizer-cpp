@@ -20,11 +20,27 @@ endif()
 
 file(MAKE_DIRECTORY "${OUT_DIR}")
 
-# ---- the stamp: this build's start time, local, to the minute --------------
+# ---- the stamp: this build's start time, local, to the second ----------------
 # No UTC keyword on purpose: string(TIMESTAMP) reads the local clock without it,
 # and a build time printed in UTC is a minute nobody can line up with their own
 # watch. LOCALTIME is not a keyword - asking for it is an error.
-string(TIMESTAMP MO_STAMP "%Y-%m-%d %H:%M")
+#
+# Printed in 12-hour form with seconds, so two builds minutes apart - or one either
+# side of the minute turning - are told apart. string(TIMESTAMP) has no %p (an
+# unknown specifier comes back as literal text rather than an error), so AM/PM is
+# decided from the 24-hour hour; %I gives the 12-hour hour, whose leading zero is
+# dropped so the line reads "11:34:16 PM" and not "011:34:16 PM" / "09:05:00 AM".
+string(TIMESTAMP MO_DATE "%Y-%m-%d")
+string(TIMESTAMP MO_HOUR24 "%H")
+string(TIMESTAMP MO_HOUR12 "%I")
+string(TIMESTAMP MO_MINSEC "%M:%S")
+string(REGEX REPLACE "^0" "" MO_HOUR12 "${MO_HOUR12}")
+if (MO_HOUR24 MATCHES "^(1[2-9]|2[0-3])$")
+    set(MO_AMPM "PM")
+else()
+    set(MO_AMPM "AM")
+endif()
+set(MO_STAMP "${MO_DATE} ${MO_HOUR12}:${MO_MINSEC} ${MO_AMPM}")
 file(WRITE "${OUT_DIR}/mo_build_stamp.h"
 "#pragma once
 // Generated on every build by cmake/WriteBuildInfo.cmake - do not edit, and do

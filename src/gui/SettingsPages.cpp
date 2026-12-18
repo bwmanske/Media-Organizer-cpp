@@ -189,9 +189,12 @@ std::vector<SettingItem> encodingPage() {
         heading(L"The encoder"),
         path(L"HandBrakeCLI path", &Config::splitHandBrakePath,
              L"Find HandBrakeCLI.exe", true),
-        text(L"Encode preset", &Config::splitPreset),
+        text(L"TV Encode preset", &Config::splitPreset),
+        text(L"Movie Encode preset", &Config::splitMoviePreset),
         note(L"Empty path looks for HandBrakeCLI on PATH and in the usual install "
-             L"folders. The preset is one of your own HandBrake GUI presets."),
+             L"folders. Both presets are names in your own HandBrake GUI preset "
+             L"list. The movie preset is stored for now: every encode still uses "
+             L"the TV one until the encode pass tells the two kinds apart."),
         list(L"Split-encode folders", &Config::splitRoots,
              L"Folders holding one-file-several-episodes releases"),
         path(L"Split-encode output", &Config::splitOutputRoot,

@@ -755,7 +755,10 @@ S05E02  1  One Crazy Summoner          32.00 → 654.58   622.6 s
 
 **Making the files: Encode Episodes.** Once a plan is staged, **Encode Episodes** runs
 the encoder over it - HandBrakeCLI, using one of the presets from your own HandBrake
-GUI (**Encode preset** in Settings, `BHP-720p` by default). The encoder is already
+GUI (**TV Encode preset** under **File > Settings > Encoding**, `BHP-720p` by
+default). The same dialog holds a **Movie Encode preset** as well (`BHP-1080p`): it is
+edited and stored now, for the day the encode pass tells a movie part from an episode
+part, and nothing encodes with it today. The encoder is already
 installed here at `C:\Program Files\HandBrake\HandBrakeCLI.exe` - the official CLI build
 of the same 1.11.2 as the HandBrake GUI - so **HandBrakeCLI path** can stay empty and the
 program finds it. Leave *Dry run* on the first time and it answers the two questions

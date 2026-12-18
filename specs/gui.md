@@ -225,8 +225,10 @@ GDI+; any toolkit (Qt, wxWidgets, SwiftUI, web) can satisfy them.
     **HandBrakeCLI path**, whose **...** opens an exe picker rather than a folder
     picker because the encoder is not always the one under `Program Files` (there
     is a portable build and an older 1.9.2 in use here) and typing a 90-character
-    path by hand is how a batch comes to a stop twelve episodes in; **Encode
-    preset**, the name of one of the user's own HandBrake GUI presets; the
+    path by hand is how a batch comes to a stop twelve episodes in; **TV Encode
+    preset** and **Movie Encode preset**, each the name of one of the user's own
+    HandBrake GUI presets - the movie one held for a pass that will tell a movie
+    part from an episode part, and read by nothing yet; the
     split-encode folders, with the same list editor as the drive lists, since it
     is a folder list rather than a source drive - those files stay put and episode
     files are copied out of them; and the split-encode output folder, empty
