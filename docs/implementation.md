@@ -739,12 +739,14 @@ the file) and the switch says when to accept the risk.
 **8. The job** (`jobSplitEncode`). Reads the plan back out of `split_chunks` joined to
 `split_sources` - which is what makes a batch resumable across a restart, and what
 makes a re-run after a finished batch cost nothing: *nothing to encode: all N planned
-episode file(s) are already done*. `encoderPath` resolves the tool once: a configured
-`split_handbrake_path` is the whole answer (a configured build that cannot be opened is
-reported, not searched around - encoding the batch with a different encoder than the one
-named on the Encoding dialog is the failure mode worth refusing), and an empty one means
-`PATH`, then `Program Files[(x86)]\HandBrake`. An empty answer stops the job with one
-message naming what was looked for, and touches nothing. **Dry run** reports
+episode file(s) are already done*. `encoderPath` resolves the tool once through
+`checkEncoderFolder`, the one question the Encoding dialog's badge and the job both
+ask: a configured `split_handbrake_dir` is the whole answer (a named folder with no
+build in it is reported, not searched around - encoding the batch with a different
+encoder than the one named on the Encoding dialog is the failure mode worth refusing),
+and an empty one means `PATH`, then `Program Files[(x86)]\HandBrake`. An empty answer
+stops the job with one message naming what was looked for, and touches nothing.
+**Dry run** reports
 the count, the minutes of media, the flagged count and the already-done count, writes
 the same `split_encode_encode_plan_<stamp>.csv/.json` report the apply run writes, and
 encodes nothing - it does not touch a chunk row or a file. **Apply** writes each
@@ -958,9 +960,11 @@ Everything else is custom-painted with GDI+ onto a memory DC (manual double
 buffering) and `BitBlt`ed in `WM_PAINT`, so there is no flicker and no control
 z-order problems; the dialogs are painted the same way and carry `WS_CLIPCHILDREN`
 so their child controls stay out of it. The only child windows anywhere in the
-program are native `EDIT` controls, colored dark through `WM_CTLCOLOREDIT` and
-`WM_CTLCOLORSTATIC` - every check box is `mo::CheckBox`, because a native check box
-cannot be dark-themed. A number row's `-` and `+` are drawn controls, and what they
+program are native `EDIT` controls and the small `STATIC` boxes that badge a folder
+row, colored dark through `WM_CTLCOLOREDIT` and `WM_CTLCOLORSTATIC` - a badge is a
+child window rather than paint because it has to sit beside an `EDIT` without ever
+sharing a pixel with it, and every check box is `mo::CheckBox`, because a native check
+box cannot be dark-themed. A number row's `-` and `+` are drawn controls, and what they
 write is `std::clamp(cur + dir * step, lo, hi)` into the staged `Config`, so a
 stepper cannot leave the range its row declared; a typed value goes through the
 same clamp `Config.cpp` applies when it loads the file, so what the dialog shows
@@ -968,6 +972,30 @@ back is what the loader would have kept. The staged `Config` is why Cancel costs
 nothing: a dialog edits its own copy and only OK writes it out, keys through
 `ConfigManager::saveSecrets` (which is the only thing that touches
 `config_local.json`) and everything else through `save`.
+
+A row that holds a folder says whether that folder can be used. The question is part
+of the page table, not of the window: `SettingItem::check` is a function taking the
+staged `Config` and answering a `FieldCheck` - a one-or-two-word badge and a whole
+sentence - and `gui/SettingsForm.cpp` supplies the two general answers,
+`checkFolderPath` and `checkFolderList`, both working through `pathExists` /
+`isDirectory` / `dirNameOf` from `core/PathSafety.h`. So the row count and the wording
+are testable without a window: six checked rows on **Library paths**, three on
+**Encoding**, none elsewhere. A folder is usable when it is empty (the setting means
+"search" or "the default"), when it is a folder, or when it is a leaf that has not
+been made under an ancestor that is there - a job filing into it creates it, so
+marking it would be a lie. It is not usable when the name is a file (`Not a folder`),
+or when nothing in the chain answers (`Unreachable`); the encoder row adds `Missing`
+and `No HandBrakeCLI` because it asks `checkEncoderFolder` from `core/SplitEncode.h`,
+the same function the encode job resolves the tool with, which is what keeps the box
+on the row and the sentence in the log in step. `SettingsDialog::revalidate` asks the
+rows on open, on `EN_KILLFOCUS`, when a picker or list editor comes back, and once
+before OK - deliberately not per keystroke, since one probe of a dead share host costs
+seconds - then measures each badge with a GDI copy of the bold 10 px badge font,
+shortens that row's `EDIT` by the badge's width plus 6 px, and repositions the
+controls. The badge is its own `STATIC` child with a `HBRUSH` of the theme's danger
+red under white text; the footer draws the first marked row's sentence, cut at the
+last word that fits with an ellipsis, and OK writes the whole sentence to the activity
+log with the count of marked rows.
 
 `WM_GETMINMAXINFO` keeps the main window at 980x600: the eleven tabs need 946 px of
 client and a frame costs 16, and the strip, two rows of toolbar buttons, a plan

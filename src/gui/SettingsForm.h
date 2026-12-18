@@ -22,6 +22,17 @@
 
 namespace mo {
 
+// A row's value asked of the disk, for the rows that name a folder. Both answers
+// empty when the row is fine. `badge` is the one or two words the dialog draws in a
+// red box with white text beside the field; `detail` is the whole sentence, with the
+// path in it, which the badge's tooltip shows and the log repeats.
+struct FieldCheck {
+    std::wstring badge;
+    std::wstring detail;
+
+    bool bad() const { return !badge.empty(); }
+};
+
 struct SettingItem {
     enum Kind {
         kText,     // one line of text: a URL, a model name, a preset
@@ -68,6 +79,12 @@ struct SettingItem {
     // folder keeps following the home. These win over the pointers above.
     std::function<std::wstring(const Config&)> getCustom;
     std::function<void(Config&, const std::wstring&)> setCustom;
+
+    // A row whose value names a folder that has to be there to be used. Its answer
+    // is what the dialog's red badge is drawn from, so the row is marked before a
+    // job stops on it. Empty for a row with nothing on disk to check - a preset
+    // name, a URL, a number.
+    std::function<FieldCheck(const Config&)> check;
 };
 
 // The bold line the dialog draws above its rows - the page's name. It belongs to
@@ -123,6 +140,20 @@ bool applyItemText(const SettingItem& item, const std::wstring& text, Config& cf
 
 // The other direction: the value as its field shows it.
 std::wstring itemText(const SettingItem& item, const Config& cfg);
+
+// ------------------------------------------------ a folder row and its red badge
+//
+// A folder value is usable when it names a folder - or a folder that is simply not
+// made yet, because a job that files into "H:\TV\New Show" creates that leaf itself,
+// and a missing leaf is not a wrong setting. What is not usable is a name that can
+// never be a folder: one that turns out to be a file, or one whose drive, share or
+// volume cannot be opened, so nothing under it could be made either.
+FieldCheck checkFolderPath(const std::wstring& path);
+
+// The same question asked of every entry of a list row: one badge that counts the
+// unusable entries, and a detail that names each of them, because "one of these
+// four drives is gone" is only half the news.
+FieldCheck checkFolderList(const std::vector<std::wstring>& values);
 
 // A row's buttons, in the order the dialog takes them from its right edge inwards:
 // 1 the row's own command ("Test TVDB"), 0 its picker ("..."), then the '+' and

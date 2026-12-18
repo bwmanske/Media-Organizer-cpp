@@ -13,6 +13,8 @@
 #include "harness.h"
 
 #include <algorithm>
+#include <filesystem>
+#include <fstream>
 #include <vector>
 
 #include "core/Config.h"
@@ -541,6 +543,107 @@ void testNumberFormatting() {
     CHECK_W(formatNumber(1931.0, 0), L"1931");
 }
 
+// ------------------------------------------------------------- folder badges
+//
+// A folder row's red badge is drawn from an answer about the disk, so the answer is
+// worth having here: which values are usable, and which rows are asked at all.
+
+void testFolderBadges() {
+    BEGIN_TEST("settings folder rows badge a folder that cannot be used");
+    namespace fs = std::filesystem;
+    const fs::path dir = scratchDir(L"mo_settings_folders_");
+    std::error_code ec;
+    fs::create_directories(dir / L"there", ec);
+    { std::ofstream out(dir / L"afile.txt"); out << "x"; }
+
+    // Unset is a legal setting, and an existing folder is a folder - with or without
+    // its trailing separator, and a volume root keeps hers.
+    CHECK(checkFolderPath(L"").badge.empty());
+    CHECK(checkFolderPath((dir / L"there").wstring()).badge.empty());
+    CHECK(checkFolderPath((dir / L"there").wstring() + L"\\").badge.empty());
+    CHECK(checkFolderPath(L"C:\\").badge.empty());
+
+    // A leaf folder that has not been made under a folder that has is not a wrong
+    // setting: a job files into it and creates it on the way.
+    CHECK(checkFolderPath((dir / L"there" / L"made later" / L"deeper").wstring())
+              .badge.empty());
+
+    // What is wrong: the name of a file, and a path whose drive, share or volume
+    // cannot be opened, which is the one thing no job can create. The UNC host here
+    // is made up, so it answers "no" and stays that way.
+    CHECK_W(checkFolderPath((dir / L"afile.txt").wstring()).badge, L"Not a folder");
+    const FieldCheck gone =
+        checkFolderPath(L"\\\\not-here-0-21\\share\\TV");
+    CHECK_W(gone.badge, L"Unreachable");
+    CHECK(gone.detail.find(L"not-here-0-21") != std::wstring::npos);
+    // A folder under a file cannot be made either, and says which part is in the way.
+    const FieldCheck underFile =
+        checkFolderPath((dir / L"afile.txt" / L"sub").wstring());
+    CHECK_W(underFile.badge, L"Not a folder");
+    CHECK(underFile.detail.find(L"afile.txt") != std::wstring::npos);
+
+    // A list row counts its unusable entries, and names them: one red box, and the
+    // sentence says which of the drives is gone.
+    // A list is only as bad as its unusable entries: a folder that exists, the same
+    // folder with its separator, and a folder a job would make, are all fine.
+    CHECK(checkFolderList({}).badge.empty());
+    CHECK(checkFolderList({(dir / L"there").wstring(),
+                           (dir / L"there").wstring() + L"\\",
+                           (dir / L"there" / L"made later").wstring()}).badge.empty());
+    const FieldCheck oneBad =
+        checkFolderList({L"\\\\not-here-0-21\\share", (dir / L"there").wstring()});
+    CHECK_W(oneBad.badge, L"1 bad folder");
+    CHECK(oneBad.detail.find(L"not-here-0-21") != std::wstring::npos);
+    CHECK_W(checkFolderList({L"\\\\not-here-0-21\\a", L"\\\\not-here-0-21\\b"}).badge,
+            L"2 bad folders");
+}
+
+// Which rows are asked at all: every one that names a folder, and no other.
+void testWhichRowsAreChecked() {
+    BEGIN_TEST("settings rows that name a folder carry a check");
+    int checked = 0;
+    for (const auto& it : page(L"paths")) if (it.check) ++checked;
+    CHECK(checked == 6);       // two drive lists, three destinations, the data folder
+
+    checked = 0;
+    const SettingItem* encoder = nullptr;
+    // The page is kept in a variable rather than left a temporary: a range-for over
+    // page(...) destroys it where the loop ends, and a pointer taken from it would
+    // then point at memory that has gone.
+    const std::vector<SettingItem> encPage = page(L"encoding");
+    for (const auto& it : encPage) {
+        if (it.check) ++checked;
+        if (it.text == &Config::splitHandBrakeDir) encoder = &it;
+    }
+    CHECK(checked == 3);       // the encoder's folder, the split roots, their output
+    CHECK(encoder != nullptr);
+    if (!encoder) return;
+    CHECK_W(encoder->label, L"HandBrakeCLI folder");
+    CHECK(encoder->picker == SettingItem::kPickFolder);
+
+    // Asked the way the dialog asks it: a folder that is not there, a folder that is
+    // there but holds no HandBrakeCLI.exe, and the empty row that means "search".
+    Config cfg;
+    cfg.splitHandBrakeDir = L"\\\\not-here-0-21\\HandBrake";
+    CHECK_W(encoder->check(cfg).badge, L"Missing");
+    cfg.splitHandBrakeDir = std::filesystem::temp_directory_path().wstring();
+    CHECK_W(encoder->check(cfg).badge, L"No HandBrakeCLI");
+    cfg.splitHandBrakeDir.clear();
+    CHECK(encoder->check(cfg).badge.empty());
+
+    // A page with no folder in it asks nothing, and a folder page's preset and number
+    // rows are not asked either.
+    for (const wchar_t* name : {L"connections", L"names", L"limits", L"plex",
+                                L"probe"})
+        for (const auto& it : page(name))
+            CHECK(!it.check);
+    for (const auto& it : encPage)
+        if (it.text == &Config::splitPreset || it.text == &Config::splitMoviePreset)
+            CHECK(!it.check);
+    for (const auto& it : page(L"quarantine"))
+        if (it.list == &Config::languageNoDialogueTitles) CHECK(!it.check);
+}
+
 } // namespace
 
 // Declared in tests/harness.h, called from tests/test_main.cpp.
@@ -557,4 +660,6 @@ void tests_settings_pages() {
     testScrolling();
     testRowButtons();
     testNumberFormatting();
+    testFolderBadges();
+    testWhichRowsAreChecked();
 }

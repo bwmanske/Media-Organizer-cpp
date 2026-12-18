@@ -222,9 +222,11 @@ GDI+; any toolkit (Qt, wxWidgets, SwiftUI, web) can satisfy them.
     `config_local.json` only, never to `config.json`, and a key set in the
     environment still wins, which the note at the foot of the page says.
   - **Encoding**: the encoder and everything the Split Files job needs - 
-    **HandBrakeCLI path**, whose **...** opens an exe picker rather than a folder
-    picker because the encoder is not always the one under `Program Files` (there
-    is a portable build and an older 1.9.2 in use here) and typing a 90-character
+    **HandBrakeCLI folder**, whose **...** opens a folder picker - a folder
+    rather than the exe because the file inside it is always named
+    `HandBrakeCLI.exe`, so the folder is the part worth typing and the part that can
+    be checked here. The encoder is not always the one under `Program Files` (there
+    is a portable build and an older 1.9.2 in use here), and typing a 90-character
     path by hand is how a batch comes to a stop twelve episodes in; **TV Encode
     preset** and **Movie Encode preset**, each the name of one of the user's own
     HandBrake GUI presets - the movie one held for a pass that will tell a movie
@@ -272,6 +274,21 @@ GDI+; any toolkit (Qt, wxWidgets, SwiftUI, web) can satisfy them.
   window is disabled while it is open, so no job can be started from behind it. Its
   edit boxes are ordinary window controls that follow the dark theme through the
   same colour messages as everything else.
+- A row whose value names a folder - a destination, the data folder, a drive
+  list, the encoder's folder - is asked whether that folder can be used, and a row
+  that cannot is marked with a red badge in one or two white words at the end of its
+  field, which takes the room for itself so the badge never covers what was typed:
+  `Missing` for a folder the encoder row named that is not there, `Unreachable` when
+  neither the path nor the drive or share under it can be opened, `Not a folder` when
+  the name is a file, `No HandBrakeCLI` for an encoder folder holding no such file,
+  and `N bad folders` for a list with that many unusable entries. A leaf folder that
+  has simply not been made is not marked, because a job filing into it makes it. The
+  rows are asked when the dialog opens, when a field is left, and when a folder is
+  picked or a list edited - not on every keystroke, because a share that is not
+  answering takes a moment to say so - and the first marked row's whole sentence is
+  written under the fields and repeated in the activity log when OK stores the page.
+  OK stores the value anyway: a drive that is not plugged in this minute is still a
+  real setting, and the badge is the warning rather than a refusal.
 - Help > **About Media Organizer** is its own window: the program's artwork as a
   128 px square, drawn from the PNG embedded in the executable - the same picture as
   the title bar and taskbar icon - then the program's name, the version, the moment

@@ -57,6 +57,7 @@ static void t_roundtrip() {
     cfg.normalizePaths = false;         // File > Settings > Job limits: paths kept verbatim
     cfg.splitPreset = L"BHP-720p";
     cfg.splitMoviePreset = L"BHP 1080p Movie";
+    cfg.splitHandBrakeDir = L"C:\\Program Files\\HandBrake";
     CHECK(mgr.save(cfg));
 
     const Config back = mgr.load();
@@ -77,6 +78,8 @@ static void t_roundtrip() {
     CHECK_W(back.splitPreset, L"BHP-720p");
     CHECK_W(back.splitMoviePreset, L"BHP 1080p Movie");
     CHECK(back.splitMoviePreset != back.splitPreset);
+    // The encoder is a folder, and a folder named with a space in it survives.
+    CHECK_W(back.splitHandBrakeDir, L"C:\\Program Files\\HandBrake");
     CHECK_W(back.dbPath, tmp.wstring() + L"\\data\\media_inventory.db");
 
     // Secrets file is separate and gitignored.
@@ -125,6 +128,46 @@ static void t_utf8_bom() {
     CHECK(err.empty());
     CHECK(cfg.quarantineDir == L"Q:\\Junk");
     CHECK(!cfg.dryRun);
+    std::error_code ec;
+    fs::remove_all(tmp, ec);
+}
+
+// The encoder lives in a folder now, not at a path to an executable (0.20.0 and
+// earlier named the file). Reading an old file has to mean the same encoder.
+static void t_legacy_encoder_folder() {
+    BEGIN_TEST("config: the encoder's folder, and the old executable path");
+    const fs::path tmp = scratchDir(L"mo_cfg_encoder_");
+    fs::create_directories(tmp);
+    ConfigManager mgr(tmp.wstring());
+
+    // A path ending in .exe becomes the folder it is in.
+    std::ofstream(tmp / "config.json", std::ios::binary)
+        << R"({ "split_handbrake_path": "C:\\Program Files\\HandBrake\\HandBrakeCLI.exe" })";
+    CHECK_W(mgr.load().splitHandBrakeDir, L"C:\\Program Files\\HandBrake");
+
+    // A value that was already a folder is taken as it stands, and the new key wins
+    // when a file carries both spellings.
+    std::ofstream(tmp / "config.json", std::ios::binary)
+        << R"({ "split_handbrake_path": "D:\\Tools\\HandBrake", )"
+        << R"("split_handbrake_dir": "E:\\Portable\\HandBrake" })";
+    CHECK_W(mgr.load().splitHandBrakeDir, L"E:\\Portable\\HandBrake");
+
+    std::ofstream(tmp / "config.json", std::ios::binary)
+        << R"({ "split_handbrake_path": "D:\\Tools\\HandBrake" })";
+    CHECK_W(mgr.load().splitHandBrakeDir, L"D:\\Tools\\HandBrake");
+
+    // And a save writes the folder key only: the old name is not kept alive, so the
+    // file says the same thing whichever spelling it started with.
+    CHECK(mgr.save(mgr.load()));
+    std::string saved;
+    {
+        std::ifstream in(tmp / "config.json", std::ios::binary);
+        saved.assign((std::istreambuf_iterator<char>(in)),
+                     std::istreambuf_iterator<char>());
+    }
+    CHECK(saved.find("split_handbrake_path") == std::string::npos);
+    CHECK(saved.find("split_handbrake_dir") != std::string::npos);
+
     std::error_code ec;
     fs::remove_all(tmp, ec);
 }
@@ -492,6 +535,7 @@ static void t_window_state() {
 void tests_config() {
     t_defaults_and_finalize();
     t_roundtrip();
+    t_legacy_encoder_folder();
     t_advanced_section();
     t_broken_json();
     t_utf8_bom();

@@ -220,4 +220,20 @@ extern const wchar_t* const kSplitEncodeScript;
 // which the job reports instead of failing every chunk separately.
 std::wstring encoderPath(const Config& cfg);
 
+// What one folder is worth as the encoder's home, said in the words the Encoding
+// dialog's red badge uses so the dialog and the job cannot disagree about whether a
+// batch would find its encoder: `exe` is the build a batch would run (empty when
+// there is none), `badge` the short word for a folder that cannot give one, and
+// `detail` the whole sentence beside it. An empty `folder` means "search PATH and
+// the usual install folders", which is a legal entry and never badged - `exe` then
+// simply reports what that search found.
+struct EncoderCheck {
+    std::wstring exe;
+    std::wstring badge;
+    std::wstring detail;
+
+    bool usable() const { return badge.empty(); }
+};
+EncoderCheck checkEncoderFolder(const std::wstring& folder);
+
 } // namespace mo

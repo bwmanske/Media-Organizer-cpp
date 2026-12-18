@@ -1,5 +1,104 @@
 # Version History
 
+## 0.21.0 - 2026-12-18 (the encoder is a folder, and a folder setting says whether it can be used)
+
+Two things the settings dialogs made visible once they existed. The Encoding dialog
+asked for a path **to the encoder file** under a label that said only "path", while
+everything the program does with that value - the job, the search, the failure
+message - cares only about the folder it sits in. And every folder setting accepted
+any text at all: a drive that had gone, a folder typed as a file, a share spelled
+wrong, all of them silent until a job failed on them an hour later.
+
+**HandBrakeCLI folder, not HandBrakeCLI path.** The file the encoder is always named
+`HandBrakeCLI.exe`, so the only part worth typing is where it lives.
+
+| setting | what it holds |
+|---|---|
+| `split_handbrake_dir` | the folder holding `HandBrakeCLI.exe`. Empty means find it: `PATH`, then `Program Files\HandBrake`, then `Program Files (x86)\HandBrake`. A named folder is the whole answer - the job never settles for a build it was not given |
+
+- The row is labelled **HandBrakeCLI folder** and its `...` opens a **folder** picker.
+  The note under it says so in one line: a named folder is the folder
+  `HandBrakeCLI.exe` lives in, not the file.
+- **An old value is read once and rewritten.** Through 0.20.0 the key was
+  `split_handbrake_path` and named the exe. A value that ends in `.exe` is loaded as
+  the folder around it; a value that already named a folder is taken as it stands. The
+  first **OK** writes `split_handbrake_path` out of the file and `split_handbrake_dir`
+  into it. Verified live: a config holding the old key as
+  `C:\Program Files\HandBrake\HandBrakeCLI.exe` opened as `C:\Program Files\HandBrake`
+  with nothing marked, and the next **OK** left only the new key behind.
+- **One question, asked by both halves.** `checkEncoderFolder(folder)` in
+  `src/core/SplitEncode.h` answers the exe, the badge word and the whole sentence. The
+  Encoding dialog draws its badge from it, and the encode job logs the sentence it
+  returned, so the red box on the row and the line in the log cannot disagree about
+  what is wrong - the same reason 0.18.1 made a build you named the whole lookup.
+
+**Folders that cannot be used are marked in red.** Every settings row whose value is a
+folder is asked whether that folder can be used, and a row that cannot wears a small
+red box with white words at the end of its field.
+
+| badge | what it is saying |
+|---|---|
+| `Missing` | the folder the encoder row named cannot be opened (encoder row only) |
+| `Unreachable` | this path cannot be opened, and neither can the drive or share it is on |
+| `Not a folder` | the name is a file - or it runs through one, which is named in the sentence |
+| `No HandBrakeCLI` | the encoder folder is a folder, and there is no `HandBrakeCLI.exe` in it |
+| `1 bad folder`, `2 bad folders` | a list row with that many unusable entries; the footer names them |
+
+- **Which rows are asked**: the six on **Library paths** (the source and Plex drive
+  lists, the TV, Movies and quarantine destinations, and the data folder as the program
+  actually resolved it) and the three on **Encoding** (the encoder's folder, the split
+  roots, their output). Nothing else is asked: a preset name, a number, and the list of
+  exempt titles are not folders, and the five other dialogs hold no folder at all.
+- **A folder that has simply not been made is not a wrong setting.** `X:\TV\New Show`
+  under a share that answers is fine, because the job filing into it makes it; a leaf
+  is only marked when nothing in the chain above it answers. That is the difference
+  between a plan not run yet and a drive that is gone.
+- **Asked when a field is left, not on every keystroke.** A share that is not there
+  takes seconds to say so - the first probe of a dead UNC host here cost 7 s - and half
+  a path typed one character at a time is not yet a folder. So the rows are asked when
+  the dialog opens, when a field loses the caret, when a folder is picked or a list is
+  edited, and once more before **OK** stores.
+- **The sentence, twice.** The first marked row's whole sentence appears under the
+  fields, cut at the last word that fits the footer with an ellipsis to mark the cut,
+  and **OK** writes it to the activity log: `Saved, with 2 folder setting(s) marked in
+  red: "\\not-here-0-21\share\Movies" cannot be opened, and neither can the drive or
+  share it is on.` **OK** still stores the value - a drive that is not plugged in this
+  minute is a real setting - so the badge is a warning rather than a refusal.
+- **How they are drawn.** A badge is its own small `STATIC` child in the dialog's red
+  (`#C43B3B`) with white bold text, sitting between the field and its `...` button; the
+  field is shortened by the badge's own measured width, so a badge never covers what
+  was typed. That is also why a scripted click beside a field has to re-read the
+  field's rect: a row that gained a badge lost room on its right.
+
+**Also in this release**, both since 0.20.0:
+
+- **The About box reads to the second.** The build stamp is now `built 2026-12-18
+  1:04:12 AM` rather than a minute-resolution string: two builds a minute apart used to
+  claim to be the same executable, which is the one thing a build stamp is for.
+- **The Encoding dialog holds two presets.** **TV Encode preset** (`split_preset`,
+  `BHP-720p`) and **Movie Encode preset** (`split_movie_preset`, `BHP-1080p`), both
+  names in your own HandBrake GUI preset list, both edited, stored and read back. Every
+  chunk still encodes with the TV one until the encode pass can tell a movie part from
+  an episode part; the note under the fields says so.
+
+**Tests: 6,322 → 6,420 checks.** New in `tests/test_settings_pages.cpp`: what each
+folder answer means (`checkFolderPath`, `checkFolderList` - unset, an existing folder
+either way with its trailing separator, a volume root, a leaf not made yet, a file, a
+folder under a file, a dead UNC host, and a list of one and two bad entries), and which
+rows carry a check at all (six, three, and none anywhere else). `test_split_encode.cpp`'s
+encoder case now asks `checkEncoderFolder` the three bad cases and the empty row, and
+still asserts that a named folder is the whole lookup. `test_config.cpp` reads the old
+`split_handbrake_path` spelling and round-trips `split_handbrake_dir`. Verified against
+the built window on a throwaway home, recorded in `docs/tests.md`: badges for a gone
+share and a file, a badge going away when the row was fixed and the caret moved, the
+encoder row's `No HandBrakeCLI` box and its footer sentence, **Cancel** leaving
+`config.json` byte-for-byte unchanged, and **OK** writing the new key alone.
+
+No engine rule, default or plan moved. The only decision that changed is where the
+encoder is looked for when the field names a folder - the same decision as before, now
+stated as a folder instead of a file - and the settings dialogs answer a question they
+used to leave to the job.
+
 ## 0.20.0 - 2026-12-17 (the settings move out of the window and into a menu)
 
 The Settings tab had grown into one screen holding every setting in the program, a

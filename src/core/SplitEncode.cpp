@@ -629,19 +629,14 @@ std::vector<ChunkResult> encodeBatch(const std::vector<EncodeJob>& jobs,
 // the job
 // ---------------------------------------------------------------------------
 
-std::wstring encoderPath(const Config& cfg)
+namespace {
+
+// HandBrakeCLI.exe with nothing configured. HandBrake's installer does not add
+// itself to PATH, so a normal install is found by looking where the installer
+// offers to put it. Anything else - a portable build in a tools folder - is what
+// the Encoding dialog's folder row is for.
+std::wstring searchEncoder()
 {
-    // A configured path is an answer, not a hint. If the user named a build and
-    // that build is gone, the job has to say so: falling back to whichever
-    // HandBrake happens to be installed encodes the whole batch with something
-    // other than what the settings screen shows, and the only clue that it
-    // happened is a different encoder in the per-chunk logs.
-    if (!cfg.splitHandBrakePath.empty())
-        return findTool(L"HandBrakeCLI", cfg.splitHandBrakePath);
-    // Nothing configured: find it. HandBrake's installer does not add itself to
-    // PATH, so a normal install is found by looking where the installer offers
-    // to put it. Anything else - a portable build in a tools folder - is what
-    // the config field is for.
     if (const std::wstring found = findTool(L"HandBrakeCLI"); !found.empty())
         return found;
     std::vector<std::wstring> dirs;
@@ -654,6 +649,52 @@ std::wstring encoderPath(const Config& cfg)
         if (pathExists(cand)) return cand;
     }
     return std::wstring();
+}
+
+} // namespace
+
+EncoderCheck checkEncoderFolder(const std::wstring& folder)
+{
+    EncoderCheck c;
+    if (folder.empty()) return c;   // "search" - a legal entry, nothing to badge
+
+    // A file in a folder row is the old spelling of this setting, or a picker that
+    // was pointed at the tool itself: worth naming separately, because the fix is
+    // one keystroke and not a search for the folder.
+    if (pathExists(folder) && !isDirectory(folder)) {
+        c.badge = L"Not a folder";
+        c.detail = L"\"" + folder + L"\" is a file, not a folder. This row wants the "
+                   L"folder that holds HandBrakeCLI.exe.";
+        return c;
+    }
+    if (!isDirectory(folder)) {
+        c.badge = L"Missing";
+        c.detail = L"The folder \"" + folder + L"\" cannot be opened, so there is no "
+                   L"HandBrakeCLI.exe here to encode with. Fix the folder, or clear "
+                   L"the row to let the program search PATH and Program Files.";
+        return c;
+    }
+    const std::wstring exe = joinPath(folder, L"HandBrakeCLI.exe");
+    if (!pathExists(exe)) {
+        c.badge = L"No HandBrakeCLI";
+        c.detail = L"\"" + folder + L"\" holds no HandBrakeCLI.exe. Point the row at "
+                   L"the folder that does, or clear it to search PATH and Program Files.";
+        return c;
+    }
+    c.exe = exe;
+    return c;
+}
+
+std::wstring encoderPath(const Config& cfg)
+{
+    // A configured folder is an answer, not a hint. If the user named a folder and
+    // that folder has no encoder in it, the job has to say so: falling back to
+    // whichever HandBrake happens to be installed encodes the whole batch with
+    // something other than what the settings screen shows, and the only clue that
+    // it happened is a different encoder in the per-chunk logs.
+    if (!cfg.splitHandBrakeDir.empty())
+        return checkEncoderFolder(cfg.splitHandBrakeDir).exe;
+    return searchEncoder();
 }
 
 JobOutcome jobSplitEncode(JobContext& ctx)
@@ -698,16 +739,20 @@ JobOutcome jobSplitEncode(JobContext& ctx)
         return out;
     }
 
-    const std::wstring exe = encoderPath(cfg);
+    // Checked once, through the same function the Encoding dialog badges with, so
+    // the sentence in the log is the sentence the row showed when the folder was
+    // typed in.
+    const EncoderCheck enc = checkEncoderFolder(cfg.splitHandBrakeDir);
+    const std::wstring exe = enc.exe;
     if (exe.empty()) {
         ctx.plan = table;
         out.ok = false;
-        out.message = cfg.splitHandBrakePath.empty()
+        out.message = cfg.splitHandBrakeDir.empty()
             ? std::wstring(L"HandBrakeCLI.exe was not found. Install the CLI build of "
-                           L"HandBrake in Program Files\\HandBrake, put it on PATH, or point \"HandBrakeCLI path\" at it (Settings).")
-            : L"HandBrakeCLI.exe was not found at the configured path \"" + cfg.splitHandBrakePath +
-              L"\". Fix or clear \"HandBrakeCLI path\" (Settings) - the job will not encode "
-              L"with a different build than the one that was asked for.";
+                           L"HandBrake in Program Files\\HandBrake, put it on PATH, or "
+                           L"name its folder under File > Settings > Encoding.")
+            : enc.detail + L" The job will not encode with a different build than the "
+              L"one that was asked for.";
         return out;
     }
 

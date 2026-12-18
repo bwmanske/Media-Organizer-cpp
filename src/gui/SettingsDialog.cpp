@@ -45,6 +45,15 @@ constexpr int kStatusH = 20;    // the line that says why OK was refused
 constexpr int kBtnW = 96;
 constexpr int kBtnH = 28;
 
+// A folder field that cannot be used gets a badge: a small red box with white text
+// beside the field, saying what is wrong in one or two words. The red is the one the
+// footer's error line is drawn in, so a marked row and the sentence under it read as
+// one message.
+constexpr COLORREF kBadgeBkg = RGB(0xC4, 0x3B, 0x3B);
+constexpr COLORREF kBadgeText = RGB(0xFF, 0xFF, 0xFF);
+constexpr int kBadgePad = 8;    // inside the box, either side of the word
+constexpr int kBadgeGap = 6;    // between the box and the field it describes
+
 // Gdiplus::Rect has no hit test the drawn controls can use directly, and they all
 // answer this question.
 bool rectContains(const gp::Rect& rc, POINT p) {
@@ -64,6 +73,15 @@ HFONT makeSmallFont() {
 // draws it in.
 HFONT makeUiFont() {
     return CreateFontW(-12, 0, 0, 0, FW_REGULAR, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                       OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                       DEFAULT_GUI_FONT, L"Segoe UI");
+}
+
+// The badge's font: 10 px bold Segoe UI - short enough that "No HandBrakeCLI" sits
+// beside a field without squeezing it into a strip. A badge is a real child window,
+// so this is both the font it is drawn in and the font its text is measured in.
+HFONT makeBadgeFont() {
+    return CreateFontW(-10, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
                        OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
                        DEFAULT_GUI_FONT, L"Segoe UI");
 }
@@ -155,13 +173,19 @@ struct RowButton {
 struct Impl {
     HWND hwnd = nullptr, parent = nullptr;
     HINSTANCE instance = nullptr;
-    HFONT font = nullptr;
-    HBRUSH bkgBrush = nullptr, panelBrush = nullptr;
+    HFONT font = nullptr, badgeFont = nullptr;
+    HBRUSH bkgBrush = nullptr, panelBrush = nullptr, badgeBrush = nullptr;
     std::wstring title;            // the caption: "Settings - Connections"
     std::wstring heading;          // the bold line over the rows: "Connections"
     std::vector<SettingItem> items;
     std::vector<HWND> edits;         // parallel to items; null where there is none
     std::vector<RowView> views;      // parallel to items
+    // The folder rows, checked: `checks` is what each answer said, `badges` the red
+    // box that says it out loud, and `badgeW` how wide that box is - which is what
+    // the field's width is shortened by. All parallel to items.
+    std::vector<FieldCheck> checks;
+    std::vector<HWND> badges;
+    std::vector<int> badgeW;
     std::vector<RowButton> rowButtons;
     std::vector<Button> buttons;     // OK, Cancel, and the in-row ones
     Config staged;
@@ -172,7 +196,9 @@ struct Impl {
     POINT mouse{-1, -1};
     std::wstring status;
     int statusLevel = 1;
+    int markedRows = 0;      // the rows wearing a badge, which is what the footer counts
     bool accepted = false;
+    bool closing = false;    // WM_DESTROY has been seen; nothing is asked of the fields
 
     // ---------------------------------------------------------------- setup
     void buildRows() {
@@ -241,6 +267,7 @@ struct Impl {
                            CLEARTYPE_QUALITY, DEFAULT_GUI_FONT, L"Segoe UI");
         bkgBrush = CreateSolidBrush(RGB(0x1E, 0x1E, 0x1E));
         panelBrush = CreateSolidBrush(RGB(0x25, 0x25, 0x26));
+        badgeBrush = CreateSolidBrush(kBadgeBkg);
 
         buildRows();
 
@@ -262,6 +289,23 @@ struct Impl {
             // field, and Enter has to mean OK whatever has the caret.
             SetWindowSubclass(e, EditProc, 1, reinterpret_cast<DWORD_PTR>(this));
             edits[i] = e;
+        }
+
+        // One badge per folder row - created now and shown only while its row is
+        // marked. It is a real child window for the same reason the fields are: the
+        // box and the field it describes cannot share a pixel, and the field gives
+        // that room up to it in positionControls.
+        checks.assign(items.size(), FieldCheck{});
+        badges.assign(items.size(), nullptr);
+        badgeW.assign(items.size(), 0);
+        badgeFont = makeBadgeFont();
+        for (size_t i = 0; i < items.size(); ++i) {
+            if (!items[i].check) continue;
+            badges[i] = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | SS_CENTER,
+                                        0, 0, 0, 0, hwnd, nullptr, cs->hInstance,
+                                        nullptr);
+            SendMessageW(badges[i], WM_SETFONT, reinterpret_cast<WPARAM>(badgeFont),
+                         TRUE);
         }
 
         auto addBtn = [&](int id, const std::wstring& label, gp::Rect rc,
@@ -291,7 +335,9 @@ struct Impl {
         addBtn(IDC_OK, L"OK", gp::Rect(kRight - 2 * kBtnW - 8, 0, kBtnW, kBtnH), true);
         addBtn(IDC_CANCEL, L"Cancel", gp::Rect(kRight - kBtnW, 0, kBtnW, kBtnH));
 
-        positionControls();
+        // Which folder rows are already unusable, and where that leaves the fields -
+        // this lays the children out as well as marking them.
+        revalidate();
     }
 
     // Where every child and drawn control sits, for the current scroll.
@@ -307,11 +353,25 @@ struct Impl {
             // not take the focus back from the field being typed in.
             if (y + kEditH <= kPageTitleH || y >= bodyBottom) {
                 ShowWindow(edits[i], SW_HIDE);
+                if (badges[i]) ShowWindow(badges[i], SW_HIDE);
                 continue;
             }
+            // A marked row hands the right-hand end of its field to its badge, so the
+            // box never sits on top of what was typed.
+            int w = v.field.Width;
+            if (badgeW[i]) w -= badgeW[i] + kBadgeGap;
             ShowWindow(edits[i], SW_SHOWNA);
-            SetWindowPos(edits[i], nullptr, v.field.X, y,
-                         v.field.Width, kEditH, SWP_NOZORDER | SWP_NOACTIVATE);
+            SetWindowPos(edits[i], nullptr, v.field.X, y, w, kEditH,
+                         SWP_NOZORDER | SWP_NOACTIVATE);
+            if (!badges[i]) continue;
+            if (!badgeW[i]) {
+                ShowWindow(badges[i], SW_HIDE);
+                continue;
+            }
+            const gp::Rect rc = badgeRc(i);
+            ShowWindow(badges[i], SW_SHOWNA);
+            SetWindowPos(badges[i], nullptr, rc.X, rc.Y - scroll, rc.Width, rc.Height,
+                         SWP_NOZORDER | SWP_NOACTIVATE);
         }
         for (auto& b : buttons) {
             const int id = b.id;
@@ -341,6 +401,114 @@ struct Impl {
     }
 
     int maxScroll() const { return settingsMaxScroll(pageH, bodyH()); }
+
+    // ---------------------------------------------------------------- badges
+    // Where a row's badge sits: hard against the row's leftmost button, or against
+    // the end of its field when the row has none. Page coordinates, so the caller
+    // subtracts the scroll from the y as it does for a field.
+    gp::Rect badgeRc(size_t i) const {
+        const RowView& v = views[i];
+        const int right = v.buttons.empty() ? kRight : v.buttons.front().X - 4;
+        return gp::Rect(right - badgeW[i], v.field.Y, badgeW[i], kEditH);
+    }
+
+    // A badge is as wide as its word, measured in the font it is drawn in, plus the
+    // box's padding - which is also the room the field has to give up.
+    void measureBadges() {
+        for (size_t i = 0; i < items.size(); ++i) {
+            badgeW[i] = 0;
+            if (checks[i].badge.empty()) continue;
+            HDC hdc = GetDC(hwnd);
+            HFONT previous = static_cast<HFONT>(SelectObject(hdc, badgeFont));
+            SIZE sz{};
+            GetTextExtentPoint32W(hdc, checks[i].badge.c_str(),
+                                  static_cast<int>(checks[i].badge.size()), &sz);
+            SelectObject(hdc, previous);
+            ReleaseDC(hwnd, hdc);
+            badgeW[i] = static_cast<int>(sz.cx) + kBadgePad * 2;   // cx is a LONG
+        }
+    }
+
+    // A sentence cut to what the footer's one line can hold. A folder's whole
+    // sentence is longer than that line on purpose - it names the path and says what
+    // to do about it - so drawing it whole is not possible; drawing it up to the last
+    // word that fits, and marking the cut, is. The activity log keeps the whole
+    // sentence when OK stores the page.
+    std::wstring fitLine(const std::wstring& text, int maxWidth) const {
+        HDC hdc = GetDC(hwnd);
+        // Not named "small": rpcndr.h defines that word as a macro for `char`.
+        HFONT smallFont = makeSmallFont();
+        HFONT previous = static_cast<HFONT>(SelectObject(hdc, smallFont));
+        SIZE sz{};
+        GetTextExtentPoint32W(hdc, text.c_str(), static_cast<int>(text.size()), &sz);
+        std::wstring out = text;
+        if (static_cast<int>(sz.cx) > maxWidth) {
+            out.clear();
+            size_t at = 0;
+            while (at < text.size()) {
+                const size_t space = text.find(L' ', at);
+                const size_t end = space == std::wstring::npos ? text.size() : space;
+                const std::wstring word = text.substr(at, end - at);
+                const std::wstring trial = out.empty() ? word : out + L" " + word;
+                // Measured with three dots rather than one: wider, so the line that
+                // is kept always fits the ellipsis it is drawn with.
+                GetTextExtentPoint32W(hdc, (trial + L"...").c_str(),
+                                      static_cast<int>(trial.size()) + 3, &sz);
+                if (static_cast<int>(sz.cx) > maxWidth) break;
+                out = trial;
+                if (space == std::wstring::npos) break;
+                at = space + 1;
+            }
+            out += L"…";
+        }
+        SelectObject(hdc, previous);
+        DeleteObject(smallFont);
+        ReleaseDC(hwnd, hdc);
+        return out;
+    }
+
+    // Asks every folder row on the page whether the value on its screen can be used,
+    // and marks the rows that cannot. Not asked on every keystroke: half a path typed
+    // one character at a time is not yet a folder, and a share that is not answering
+    // takes a moment to say so. It is asked when the dialog opens, when a field is
+    // left, when a folder is picked or its list edited, and again before OK stores.
+    void revalidate() {
+        std::wstring first;
+        int marked = 0;
+        for (size_t i = 0; i < items.size(); ++i) {
+            checks[i] = FieldCheck{};
+            if (!items[i].check) continue;
+            // The row's own text rather than the staged value: the badge describes
+            // what is on the screen, and typing has not been staged yet.
+            std::wstring ignored;
+            applyItemText(items[i], editText(static_cast<int>(i)), staged, ignored);
+            checks[i] = items[i].check(staged);
+            if (badges[i]) SetWindowTextW(badges[i], checks[i].badge.c_str());
+            if (!checks[i].bad()) continue;
+            ++marked;
+            if (first.empty()) first = checks[i].detail;
+        }
+        measureBadges();
+        positionControls();
+        // The footer says which row is marked and why; once the last mark goes, the
+        // sentence goes with it.
+        if (marked) {
+            status = first;
+            statusLevel = 3;
+        } else if (markedRows) {
+            status.clear();
+            statusLevel = 1;
+        }
+        markedRows = marked;
+        InvalidateRect(hwnd, nullptr, FALSE);
+    }
+
+    // Which row a field belongs to, for the notification that says it lost the caret.
+    int rowOfEdit(HWND h) const {
+        for (size_t i = 0; i < edits.size(); ++i)
+            if (edits[i] == h) return static_cast<int>(i);
+        return -1;
+    }
 
     void setScroll(int to) {
         scroll = std::clamp(to, 0, maxScroll());
@@ -415,6 +583,10 @@ struct Impl {
                     host.editList(now, it.pickerTitle);
                 SetWindowTextW(edits[row], joinList(next).c_str());
             }
+            // A folder just picked, or a list just edited, is the one moment the value
+            // is known to be whole: ask about it now rather than after a click
+            // somewhere else.
+            revalidate();
             return;
         }
         // A stepper: move the number by the row's step, inside its own range.
@@ -470,10 +642,18 @@ struct Impl {
                     InvalidateRect(hwnd, nullptr, FALSE);
                     return;
                 }
+                // Asked once more, so that a mark on the screen is a mark on what is
+                // about to be stored. A folder that cannot be opened is still stored -
+                // it may be a drive that is not plugged in this minute - but the log
+                // says so as well as the row wearing red.
+                revalidate();
                 if (!store()) {
                     InvalidateRect(hwnd, nullptr, FALSE);
                     return;
                 }
+                if (markedRows && host.log)
+                    host.log(2, L"Saved, with " + std::to_wstring(markedRows) +
+                                L" folder setting(s) marked in red: " + status);
                 accepted = true;
                 DestroyWindow(hwnd);
                 return;    // the window is gone; do not repaint
@@ -587,11 +767,12 @@ struct Impl {
             // The footer: a rule, any message, and the two buttons.
             gp::Pen line(Theme::kBorder, 1.0f);
             g.DrawLine(&line, kMargin, bodyBottom, kRight, bodyBottom);
-            if (!status.empty())
-                drawText(g, gp::Rect(kMargin, bodyBottom + 6, kRight - kMargin - 210,
-                                     kStatusH),
-                         status, *fSmall,
+            if (!status.empty()) {
+                const int w = kRight - kMargin - 210;
+                drawText(g, gp::Rect(kMargin, bodyBottom + 6, w, kStatusH),
+                         fitLine(status, w), *fSmall,
                          statusLevel >= 3 ? Theme::kDangerHover : Theme::kTextDim);
+            }
             for (const auto& b : buttons)
                 if (b.id < IDC_ROW_BUTTON) b.draw(g, mouse);
         }
@@ -673,6 +854,13 @@ LRESULT CALLBACK DlgProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
     case WM_MOUSEWHEEL:
         self->onWheel(GET_WHEEL_DELTA_WPARAM(w));
         return 0;
+    case WM_COMMAND:
+        // A field losing the caret is finished with, so this is the moment to ask
+        // whether what it holds names a folder that can be used.
+        if (!self->closing && HIWORD(w) == EN_KILLFOCUS &&
+            self->rowOfEdit(reinterpret_cast<HWND>(l)) >= 0)
+            self->revalidate();
+        break;
     case WM_KEYDOWN:
         if (w == VK_ESCAPE) {
             DestroyWindow(hwnd);
@@ -683,11 +871,20 @@ LRESULT CALLBACK DlgProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
         DestroyWindow(hwnd);
         return 0;
     case WM_DESTROY:
+        self->closing = true;     // no more checking a field that is going away
         EnableWindow(self->parent, TRUE);
         SetFocus(self->parent);
         return 0;
     case WM_CTLCOLORSTATIC: {
         HDC dc = reinterpret_cast<HDC>(w);
+        const HWND who = reinterpret_cast<HWND>(l);
+        // A badge is a static too, and paints itself red with white words.
+        for (HWND b : self->badges) {
+            if (b != who) continue;
+            SetTextColor(dc, kBadgeText);
+            SetBkColor(dc, kBadgeBkg);
+            return reinterpret_cast<LRESULT>(self->badgeBrush);
+        }
         SetTextColor(dc, RGB(0xDC, 0xDC, 0xDC));
         SetBkColor(dc, RGB(0x1E, 0x1E, 0x1E));
         return reinterpret_cast<LRESULT>(self->bkgBrush);

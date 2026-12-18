@@ -1,5 +1,7 @@
 #include "gui/SettingsPages.h"
 
+#include "core/SplitEncode.h"   // checkEncoderFolder, the question the encode job asks
+
 namespace mo {
 
 namespace {
@@ -28,6 +30,32 @@ SettingItem path(const wchar_t* label, std::wstring Config::* member,
     return it;
 }
 
+// A row whose value is a folder the program has to be able to open: the same row,
+// plus the check that decides its red badge.
+SettingItem folderRow(const wchar_t* label, std::wstring Config::* member,
+                      const wchar_t* pickTitle) {
+    SettingItem it = path(label, member, pickTitle);
+    it.check = [member](const Config& cfg) { return checkFolderPath(cfg.*member); };
+    return it;
+}
+
+// The encoder's folder (0.18). A folder and not the executable: the file is always
+// named HandBrakeCLI.exe, so the folder is the part worth typing, and it is the part
+// that can be checked here - in the same words the encode job will use, because both
+// ask core/SplitEncode.h the same question.
+SettingItem encoderFolderRow() {
+    SettingItem it = path(L"HandBrakeCLI folder", &Config::splitHandBrakeDir,
+                          L"Pick the folder that holds HandBrakeCLI.exe");
+    it.check = [](const Config& cfg) {
+        const EncoderCheck enc = checkEncoderFolder(cfg.splitHandBrakeDir);
+        FieldCheck f;
+        f.badge = enc.badge;
+        f.detail = enc.detail;
+        return f;
+    };
+    return it;
+}
+
 SettingItem list(const wchar_t* label, std::vector<std::wstring> Config::* member,
                  const wchar_t* pickTitle) {
     SettingItem it;
@@ -36,6 +64,10 @@ SettingItem list(const wchar_t* label, std::vector<std::wstring> Config::* membe
     it.list = member;
     it.picker = SettingItem::kPickList;
     it.pickerTitle = pickTitle;
+    // Every list editor in these dialogs holds folders - drive roots, split-encode
+    // folders - so a row whose list has an entry that cannot be opened is badged for
+    // the count, and the list editor names which one.
+    it.check = [member](const Config& cfg) { return checkFolderList(cfg.*member); };
     return it;
 }
 
@@ -70,6 +102,9 @@ SettingItem dataFolderRow() {
         const bool isDefault = typed.empty() || iequals(typed, def);
         cfg.dataDirSetting = isDefault ? L"" : typed;
     };
+    // Checked at the path the field shows - the resolved one - because that is the
+    // folder the reports and the database go into.
+    it.check = [](const Config& cfg) { return checkFolderPath(cfg.dataDir); };
     return it;
 }
 
@@ -130,12 +165,12 @@ std::vector<SettingItem> pathsPage() {
              L"Source drive roots - the folders the scan reads"),
         list(L"Plex drives", &Config::plexDrives,
              L"Plex library roots - scanned, marked curated, never filed"),
-        path(L"TV destination", &Config::tvDestinationRoot,
-             L"Pick the folder TV episodes are filed under"),
-        path(L"Movies destination", &Config::movieDestinationRoot,
-             L"Pick the folder movies are filed under"),
-        path(L"Quarantine folder", &Config::quarantineDir,
-             L"Pick the folder quarantined files are moved to"),
+        folderRow(L"TV destination", &Config::tvDestinationRoot,
+                  L"Pick the folder TV episodes are filed under"),
+        folderRow(L"Movies destination", &Config::movieDestinationRoot,
+                  L"Pick the folder movies are filed under"),
+        folderRow(L"Quarantine folder", &Config::quarantineDir,
+                  L"Pick the folder quarantined files are moved to"),
         dataFolderRow(),
         note(L"The database itself is opened when the program starts: a new data folder "
              L"takes the reports and logs at once, and the database and job logs after a "
@@ -187,18 +222,18 @@ std::vector<SettingItem> connectionsPage() {
 std::vector<SettingItem> encodingPage() {
     return {
         heading(L"The encoder"),
-        path(L"HandBrakeCLI path", &Config::splitHandBrakePath,
-             L"Find HandBrakeCLI.exe", true),
+        encoderFolderRow(),
         text(L"TV Encode preset", &Config::splitPreset),
         text(L"Movie Encode preset", &Config::splitMoviePreset),
-        note(L"Empty path looks for HandBrakeCLI on PATH and in the usual install "
-             L"folders. Both presets are names in your own HandBrake GUI preset "
-             L"list. The movie preset is stored for now: every encode still uses "
-             L"the TV one until the encode pass tells the two kinds apart."),
+        note(L"An empty folder looks for HandBrakeCLI on PATH and in the usual install "
+             L"folders; a named folder is the folder HandBrakeCLI.exe lives in, not the "
+             L"file. Both presets are names in your own HandBrake GUI preset list. The "
+             L"movie preset is stored for now: every encode still uses the TV one until "
+             L"the encode pass tells the two kinds apart."),
         list(L"Split-encode folders", &Config::splitRoots,
              L"Folders holding one-file-several-episodes releases"),
-        path(L"Split-encode output", &Config::splitOutputRoot,
-             L"Pick where the per-episode outputs go"),
+        folderRow(L"Split-encode output", &Config::splitOutputRoot,
+                  L"Pick where the per-episode outputs go"),
         note(L"Empty output folder writes \"<folder> - Output\" beside each folder "
              L"itself."),
 

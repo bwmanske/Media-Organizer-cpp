@@ -294,9 +294,9 @@ edge. The eight dialogs:
 - **Connections** - the language model's base URL, model and key, the TVDB key and
   PIN, and the TMDB key, each key with its **Test** button beside it, and the switch
   for using the model when the name parser is unsure.
-- **Encoding** - the encoder itself, the folders the Split Files tab crawls and where
-  its outputs go, the seam search's numbers, the encode timeout and retry passes, and
-  the switches that decide whether a file is split at all.
+- **Encoding** - the folder the encoder lives in, the folders the Split Files tab
+  crawls and where its outputs go, the seam search's numbers, the encode timeout and
+  retry passes, and the switches that decide whether a file is split at all.
 - **Name matching** - how a file name becomes a series, a season and an episode.
 - **Job limits** - what an organizing run may do on its own: the review switch, the
   prune switch, the share-path spelling, and the cap on how much of a share the
@@ -307,6 +307,21 @@ edge. The eight dialogs:
   and the rules that decide which copy of a title is the better one.
 - **Probe and scanning** - the allowance one ffprobe call gets, worked out from the
   file's size and the speed its source answers at.
+
+A row whose value is a folder - a destination, the data folder, one of the drive
+lists, the encoder's folder - is asked whether that folder can be used, and a row
+that cannot is marked with a red badge of one or two white words at the end of its
+field: `Missing` or `Unreachable` for a path that cannot be opened, `Not a folder`
+for a name that turns out to be a file, `No HandBrakeCLI` for an encoder folder
+with no such exe in it, and `2 bad folders` when that many entries of a list are
+the problem. A folder that has simply not been made yet is not marked, since the
+job filing into it makes it. The rows are asked when the dialog opens, when a
+field is left, and when a folder is picked or a list edited - not on every
+keystroke, because a share that is not answering takes a moment to say so and a
+half-typed path is not a folder. The first marked row's whole sentence appears
+under the fields, and **OK** stores the value anyway and repeats that sentence in
+the activity log: a drive that is not plugged in this minute is still a real
+setting, and the badge is a warning rather than a refusal.
 
 A number row carries **-** and **+** buttons that step it by its own step, and stop
 at its own limits: a typed value outside them is pulled back to the limit, and a
@@ -760,8 +775,8 @@ default). The same dialog holds a **Movie Encode preset** as well (`BHP-1080p`):
 edited and stored now, for the day the encode pass tells a movie part from an episode
 part, and nothing encodes with it today. The encoder is already
 installed here at `C:\Program Files\HandBrake\HandBrakeCLI.exe` - the official CLI build
-of the same 1.11.2 as the HandBrake GUI - so **HandBrakeCLI path** can stay empty and the
-program finds it. Leave *Dry run* on the first time and it answers the two questions
+of the same 1.11.2 as the HandBrake GUI - so **HandBrakeCLI folder** can stay empty and
+the program finds it. Leave *Dry run* on the first time and it answers the two questions
 worth asking before an afternoon of encoding: how many files, and how many minutes of
 media.
 
@@ -1025,16 +1040,18 @@ program's own files*):
   says which one is open.
 - **Nothing found on a drive** — `source_drives` entries must exist;
   trailing backslashes are trimmed automatically.
-- **`HandBrakeCLI.exe was not found`** — the encode pass stops with that one message and
+- **`HandBrakeCLI.exe was not found`** - the encode pass stops with that one message and
   touches nothing. The CLI build of HandBrake 1.11.2 is installed at
   `C:\Program Files\HandBrake\HandBrakeCLI.exe`, which is one of the places an empty
-  **HandBrakeCLI path** looks in, so this means that install has moved or gone: either
-  put it back, or point **HandBrakeCLI path** at whichever exe you want (the `...`
-  button picks one anywhere). The other places it looks are `PATH` and
-  `Program Files (x86)\HandBrake`. When **HandBrakeCLI path** is filled in, that field is
-  the only place tried — the message quotes the path it could not open, and the job will
-  not settle for a different build than the one you named. Clear the field to go back to
-  the installed one.
+  **HandBrakeCLI folder** looks in, so this means that install has moved or gone: either
+  put it back, or name the folder holding the exe you want (**File > Settings >
+  Encoding**, and its `...` button picks a folder anywhere). The other places an empty
+  row looks are `PATH` and `Program Files (x86)\HandBrake`. A named folder is the only
+  place tried then - the message quotes the folder it could not use, and the job will not
+  settle for a different build than the one you named. Clear the row to go back to the
+  installed one. The Encoding dialog says the same thing before a batch starts: a folder
+  that is missing, a folder that is really a file, and a folder with no
+  `HandBrakeCLI.exe` in it each get their own red badge on that row.
 - **An encode reads `failed` with no output** — the chunk's own log under
   `data\logs\split_encode\` has the encoder's words, and the first lines are the command
   that was run, so the same command can be tried by hand. A part whose length does not

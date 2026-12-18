@@ -16,7 +16,7 @@ program actually performs; nothing here changes a file until you say so.
   build of HandBrake 1.11.2 is installed at
   `C:\Program Files\HandBrake\HandBrakeCLI.exe`, which the program finds on its own, so
   nothing needs setting up; a different build is pointed at from
-  **File > Settings > Encoding** → **HandBrakeCLI path** - and a path set there is
+  **File > Settings > Encoding** → **HandBrakeCLI folder** - and a folder set there is
   the only one tried, so the field
   chooses a build rather than covering a missing one. Without an encoder the encode pass
   stops with one message and writes nothing.
@@ -163,7 +163,7 @@ Each tab has one button. Click through them in this order, still in dry run:
    middle of that gap (and flagged), rather than reported as unplannable.
 8. **Split Files → Encode Episodes** - the same tab's second button, and the only
    pass in the program that writes media. It runs HandBrakeCLI
-   (**File > Settings > Encoding** → **HandBrakeCLI path**, quality from your own
+   (**File > Settings > Encoding** → **HandBrakeCLI folder**, quality from your own
    HandBrake GUI preset in **Encode
    preset**) over the staged plan and writes one file per episode into the output
    folder. Dry run first: it answers how many files and how many minutes of media

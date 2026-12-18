@@ -688,33 +688,52 @@ void testChunkParts() {
 // 10. An encoder that is not there is one message, not one per chunk
 // ---------------------------------------------------------------------------
 void testMissingEncoder() {
-    BEGIN_TEST("finding HandBrakeCLI, or saying it is not there");
+    BEGIN_TEST("finding HandBrakeCLI in the folder that was named, or saying it is not there");
     const fs::path dir = scratch(L"mo_split_encoder_lookup");
 
-    // A configured path is the whole answer. When it exists, that exact file is
-    // the encoder, even on a machine that also has a HandBrake under Program
-    // Files - which is the case that used to go wrong.
-    const fs::path chosen = dir / L"HandBrakeCLI-chosen.exe";
-    writeFile(chosen, 1024);
+    // The row asks for a folder, so a folder holding the tool is the whole answer:
+    // that exact build is the encoder, even on a machine that also has a HandBrake
+    // under Program Files - which is the case that used to go wrong.
+    const fs::path exe = dir / L"HandBrakeCLI.exe";
+    writeFile(exe, 1024);
     Config cfg;
-    cfg.splitHandBrakePath = chosen.wstring();
-    CHECK_W(encoderPath(cfg), chosen.wstring());
+    cfg.splitHandBrakeDir = dir.wstring();
+    CHECK_W(encoderPath(cfg), exe.wstring());
+    CHECK(checkEncoderFolder(dir.wstring()).usable());
 
-    // And when a configured path does not exist, that is the report rather than
-    // a trip to the next place a HandBrake might be. Both spellings of "gone":
-    // not in a folder that exists, and not in Program Files at all.
-    cfg.splitHandBrakePath = (dir / L"HandBrakeCLI-gone.exe").wstring();
+    // A folder that exists and holds no tool: no encoder, and the short word that
+    // says so, which is the word the Encoding dialog's badge shows.
+    const fs::path bare = dir / L"somewhere else";
+    writeFile(bare / L"readme.txt", 8);
+    cfg.splitHandBrakeDir = bare.wstring();
     CHECK(encoderPath(cfg).empty());
-    cfg.splitHandBrakePath = L"C:\\Program Files\\HandBrake\\HandBrakeCLI-nope.exe";
+    CHECK_W(checkEncoderFolder(bare.wstring()).badge, L"No HandBrakeCLI");
+
+    // A folder that is not there, and a file where a folder was asked for: both
+    // badged, and neither sends the job off to look for the next HandBrake it can
+    // find - a batch encoded with a build nobody named is the failure this rule
+    // exists to prevent.
+    const std::wstring gone = (dir / L"HandBrake portable").wstring();
+    CHECK_W(checkEncoderFolder(gone).badge, L"Missing");
+    cfg.splitHandBrakeDir = gone;
     CHECK(encoderPath(cfg).empty());
-    // A bare name in the config is another thing to look for, not a path to open -
-    // and when that search comes up empty, nothing else is tried either.
-    cfg.splitHandBrakePath = L"definitely-not-here-0_18.exe";
+
+    const fs::path file = dir / L"HandBrakeCLI-note.txt";
+    writeFile(file, 8);
+    CHECK_W(checkEncoderFolder(file.wstring()).badge, L"Not a folder");
+    cfg.splitHandBrakeDir = file.wstring();
     CHECK(encoderPath(cfg).empty());
-    cfg.splitHandBrakePath = L"HandBrakeCLI-1.11.2-not-here";
-    CHECK(encoderPath(cfg).empty());
-    // An empty path means look where the program is usually installed: PATH, then
-    // Program Files. Whatever this machine has, it must be HandBrakeCLI or nothing.
+
+    // A trailing separator is the same folder, and so is a folder whose name has a
+    // space in it.
+    CHECK_W(checkEncoderFolder(dir.wstring() + L"\\").exe, exe.wstring());
+
+    // Nothing named means search: PATH, then Program Files. Whatever this machine
+    // has, it must be HandBrakeCLI or nothing - and an empty row is never badged,
+    // because "search" is a legal thing to leave it as.
+    const EncoderCheck search = checkEncoderFolder(L"");
+    CHECK(search.usable());
+    CHECK(search.badge.empty());
     const std::wstring found = encoderPath(Config{});
     if (!found.empty()) CHECK(iequals(baseNameOf(found), L"HandBrakeCLI.exe"));
 }

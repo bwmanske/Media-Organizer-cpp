@@ -7,6 +7,8 @@
 #include <filesystem>
 #include <fstream>
 
+#include "core/PathSafety.h"   // baseNameOf / dirNameOf, for the legacy encoder path
+
 namespace mo {
 
 using nlohmann::json;
@@ -139,9 +141,23 @@ Config ConfigManager::load(std::wstring* errorOut) const {
         // outputs land in "<root> - Output" beside them.
         cfg.splitRoots          = getStrArray(j, "split_roots", cfg.splitRoots);
         cfg.splitOutputRoot     = getStr(j, "split_output_root", cfg.splitOutputRoot);
-    cfg.splitHandBrakePath  = getStr(j, "split_handbrake_path", cfg.splitHandBrakePath);
-    cfg.splitPreset         = getStr(j, "split_preset", cfg.splitPreset);
-    cfg.splitMoviePreset    = getStr(j, "split_movie_preset", cfg.splitMoviePreset);
+        cfg.splitHandBrakeDir   = getStr(j, "split_handbrake_dir", cfg.splitHandBrakeDir);
+        // Up to 0.20.0 the same setting was `split_handbrake_path` and held the
+        // executable. Read the new key first, then fold an old value into it: a path
+        // ending in .exe becomes the folder it is in, anything else was already a
+        // folder. The next save writes only the new key.
+        if (cfg.splitHandBrakeDir.empty()) {
+            const std::wstring legacy =
+                getStr(j, "split_handbrake_path", std::wstring());
+            if (!legacy.empty()) {
+                const std::wstring leaf = baseNameOf(legacy);
+                const bool namesTool = leaf.size() >= 4 &&
+                    iequals(leaf.substr(leaf.size() - 4), L".exe");
+                cfg.splitHandBrakeDir = namesTool ? dirNameOf(legacy) : legacy;
+            }
+        }
+        cfg.splitPreset         = getStr(j, "split_preset", cfg.splitPreset);
+        cfg.splitMoviePreset    = getStr(j, "split_movie_preset", cfg.splitMoviePreset);
         cfg.tvDestinationRoot   = getStr(j, "tv_destination_root", cfg.tvDestinationRoot);
         cfg.movieDestinationRoot= getStr(j, "movie_destination_root", cfg.movieDestinationRoot);
         cfg.quarantineDir       = getStr(j, "quarantine_dir", cfg.quarantineDir);
@@ -367,7 +383,7 @@ bool ConfigManager::save(const Config& cfg, std::wstring* errorOut) const {
     j["plex_drives"]              = toJsonArray(cfg.plexDrives);
     j["split_roots"]              = toJsonArray(cfg.splitRoots);
     j["split_output_root"]        = wideToJson(cfg.splitOutputRoot);
-    j["split_handbrake_path"]     = wideToJson(cfg.splitHandBrakePath);
+    j["split_handbrake_dir"]      = wideToJson(cfg.splitHandBrakeDir);
     j["split_preset"]             = wideToJson(cfg.splitPreset);
     j["split_movie_preset"]       = wideToJson(cfg.splitMoviePreset);
     j["tv_destination_root"]      = wideToJson(cfg.tvDestinationRoot);

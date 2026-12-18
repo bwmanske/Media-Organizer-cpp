@@ -259,14 +259,20 @@ struct Config {
     // Empty = the "<scan root> - Output" rule above. Set it to collect every
     // split output somewhere else, still mirroring the source's relative path.
     std::wstring splitOutputRoot;
-    // The encoder itself (0.18). Empty path means look for HandBrakeCLI.exe on
-    // PATH, then in the usual install folders - the same lookup ffmpeg uses, so a
-    // missing encoder is reported as a missing encoder rather than as a file that
-    // refused to encode. The preset is a name in the user's own HandBrake GUI
-    // preset list (`%APPDATA%\HandBrake\presets.json`), which is what
-    // `--preset-import-gui` reads: the encode settings stay the ones the user
-    // chose by eye in that GUI, not ones invented here.
-    std::wstring splitHandBrakePath;
+    // The folder holding HandBrakeCLI.exe (0.18). A folder rather than the
+    // executable: the file is always named HandBrakeCLI.exe, so asking for its name
+    // only invites a path with a typo in the last part, and a folder is something
+    // the Encoding dialog can check - and badge - before a batch stops on it. Empty
+    // means look for it on PATH, then in the usual install folders, the same lookup
+    // ffmpeg uses, so a missing encoder is reported as a missing encoder rather than
+    // as a file that refused to encode. Up to 0.20.0 this key held the
+    // executable's full path (`split_handbrake_path`); the loader turns a value of
+    // that shape into its folder.
+    std::wstring splitHandBrakeDir;
+    // The preset is a name in the user's own HandBrake GUI preset list
+    // (`%APPDATA%\HandBrake\presets.json`), which is what `--preset-import-gui`
+    // reads: the encode settings stay the ones the user chose by eye in that GUI,
+    // not ones invented here.
     std::wstring splitPreset = L"BHP-720p";
     // The preset for a movie-sized cut, kept separate from the episode one because
     // a movie part wants a different target height from a half-hour episode.

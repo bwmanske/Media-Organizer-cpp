@@ -329,9 +329,10 @@ file in the output folder, and a source is never renamed, moved or re-encoded in
    halfway, or a program closed and reopened, continues where it stopped, and a plan
    that is already encoded costs one query (*nothing to encode: all N planned episode
    file(s) are already done*).
-2. Resolves the encoder once. `split_handbrake_path` is a decision, not a hint: when it
-   is set, that file is the encoder and a missing one means no encoder — no `PATH`, no
-   install folder, no substitute build. Only an empty field searches (`PATH`, then
+2. Resolves the encoder once. `split_handbrake_dir` is a decision, not a hint: when it
+   is set, the `HandBrakeCLI.exe` inside that folder is the encoder, and a folder that is
+   not there or holds no such file means no encoder - no `PATH`, no install folder, no
+   substitute build. Only an empty field searches (`PATH`, then
    `Program Files[(x86)]\HandBrake`). Not found: the job stops with one message naming
    what it looked for, and encodes nothing.
 3. **DRY RUN** counts what would be encoded, in files and in minutes of media, says how

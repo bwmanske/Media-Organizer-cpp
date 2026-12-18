@@ -5,6 +5,8 @@
 #include <cwctype>
 #include <sstream>
 
+#include "core/PathSafety.h"   // pathExists / isDirectory / dirNameOf, for folder rows
+
 namespace mo {
 
 std::wstring trimBoth(const std::wstring& s) {
@@ -72,6 +74,70 @@ std::vector<std::wstring> splitList(const std::wstring& text) {
     const std::wstring last = trimBoth(cur);
     if (!last.empty()) out.push_back(last);
     return out;
+}
+
+namespace {
+
+// A folder row's value at the spelling it is checked at: spaces gone, and trailing
+// separators removed - except on a volume root, where the separator is what makes the
+// path a folder rather than that drive's current directory.
+std::wstring folderValue(std::wstring p) {
+    p = trimBoth(p);
+    while (p.size() > 3 && (p.back() == L'\\' || p.back() == L'/'))
+        p.pop_back();
+    if (p.size() == 2 && p[1] == L':') p += L'\\';
+    return p;
+}
+
+} // namespace
+
+FieldCheck checkFolderPath(const std::wstring& path)
+{
+    FieldCheck f;
+    const std::wstring p = folderValue(path);
+    if (p.empty()) return f;      // not set, which is a legal setting
+    if (isDirectory(p)) return f;
+
+    if (pathExists(p)) {
+        f.badge = L"Not a folder";
+        f.detail = L"\"" + p + L"\" is a file. This setting wants a folder.";
+        return f;
+    }
+    // Not there yet, so the question is whether it could be made. The first ancestor
+    // that answers decides: a folder above means a job files straight into it and
+    // creates the rest, while nothing answering at all means the drive, share or
+    // volume itself is gone - and no folder under it can be made or read.
+    for (std::wstring child = p, up = dirNameOf(p);
+         !up.empty() && up != child; child = up, up = dirNameOf(up)) {
+        if (isDirectory(up)) return f;
+        if (pathExists(up)) {
+            f.badge = L"Not a folder";
+            f.detail = L"\"" + up + L"\" is a file, so the folder under it cannot be "
+                       L"made.";
+            return f;
+        }
+    }
+    f.badge = L"Unreachable";
+    f.detail = L"\"" + p + L"\" cannot be opened, and neither can the drive or share "
+               L"it is on.";
+    return f;
+}
+
+FieldCheck checkFolderList(const std::vector<std::wstring>& values)
+{
+    FieldCheck f;
+    std::vector<std::wstring> named;
+    for (const std::wstring& one : values) {
+        const FieldCheck answered = checkFolderPath(one);
+        if (!answered.bad()) continue;
+        named.push_back(answered.detail);
+    }
+    if (named.empty()) return f;
+    f.badge = named.size() == 1
+        ? std::wstring(L"1 bad folder")
+        : std::to_wstring(named.size()) + L" bad folders";
+    f.detail = joinWith(named, L" ");
+    return f;
 }
 
 int rowHeight(const SettingItem& item, int noteLines) {

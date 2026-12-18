@@ -5,14 +5,41 @@
 #include <crtdbg.h>
 #endif
 
+#include <exception>
+
+// An uncaught exception ends in abort(), and in a Debug build abort() raises a modal
+// dialog: the suite stops with "abort() has been called" and no word about which
+// check did it. Say what was thrown, and which test it was thrown in, instead - and
+// do not stop for a click.
+static void reportTerminate() {
+    std::fprintf(stderr, "UNCAUGHT EXCEPTION in [%s] after %d checks:", currentTest(),
+                 checkCount());
+    if (const std::exception_ptr e = std::current_exception()) {
+        try {
+            std::rethrow_exception(e);
+        } catch (const std::exception& ex) {
+            std::fprintf(stderr, " %s\n", ex.what());
+        } catch (...) {
+            std::fputs(" not a std::exception\n", stderr);
+        }
+    } else {
+        std::fputs(" none in flight\n", stderr);
+    }
+    std::fflush(stderr);
+    std::exit(3);
+}
+
 int main() {
     // Unbuffered: a crash mid-suite must still show the checks that ran.
     std::setvbuf(stdout, nullptr, _IONBF, 0);
+    std::set_terminate(reportTerminate);
 #ifdef _DEBUG
     // A CRT assertion would otherwise raise a modal dialog and the suite would
     // just stop with no explanation (exit code 3).
     _CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_FILE);
     _CrtSetReportFile(_CRT_ASSERT, _CRTDBG_FILE_STDERR);
+    // Same for abort()'s own dialog, which is what an uncaught exception reaches.
+    _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
 #endif
     std::printf("Media Organizer unit tests\n");
     tests_util();
