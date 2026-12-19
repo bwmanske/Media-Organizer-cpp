@@ -38,8 +38,14 @@ GDI+; any toolkit (Qt, wxWidgets, SwiftUI, web) can satisfy them.
     fit**: while they do not fit, a 10 px thumb track appears along the grid's
     bottom edge, the check column stays pinned at the left, and the data columns
     slide under the vertical track - whose room is always reserved, so the column
-    layout does not shift when a job adds enough rows to need that bar. Drag the
-    thumb, click the track beside it to page most of a width that way, or use the
+    layout does not shift when a job adds enough rows to need that bar. *Pinned*
+    means the check column owns its own 24 px: the header titles, the cell text
+    and the strike-through on a withdrawn row are all cut at its right edge, so a
+    scrolled column slides **under** the strip rather than across it, the boxes are
+    drawn last so nothing can bury them, and a rule line down the strip's edge
+    marks it as a column of its own - otherwise the strip reads as a margin and
+    the first column looks misaligned. Drag the thumb, click the track beside it
+    to page most of a width that way, or use the
     wheel: a tilt, or **Shift** + wheel over the grid, moves the view 80 px a
     notch. Dragging a column border past the right edge of the view takes the view
     with it - a bounded 10 px per mouse message, and on a timer while the pointer
@@ -59,7 +65,8 @@ GDI+; any toolkit (Qt, wxWidgets, SwiftUI, web) can satisfy them.
     nothing and selects (or withdraws) a row nobody chose. Thumb and track are hit
     tested half-open, so the pixel between them belongs to exactly one of them.
     Both bars' arithmetic - thumb length, thumb position, the first row under a
-    thumb, a page step, the floor and ceiling on a dragged column - lives in
+    thumb, a page step, the floor and ceiling on a dragged column, and whether a
+    scrolled column is worth drawing beside the pinned strip at all - lives in
     `gui/GridScroll.h` so the draw pass, the drag and the page click cannot each
     hold their own copy, and so it is testable without a window.
     One row is not sorted with the rest: the Dashboard's **TOTAL** row stays last

@@ -1123,8 +1123,11 @@ arrived in a narrow one shrunk. (That scaling had itself replaced taking the sho
 off the widest column alone, which collapsed a 548 px `file` to the minimum beside an
 untouched 430 px `why`.) All of the sideways arithmetic - the column area (the grid
 less the vertical track, whose 10 px is always reserved so a layout does not move when
-a bar appears), whether the bar is needed, the body height it costs, the scroll range,
-the thumb's width and place, and how far a dragged border has left the view - lives in
+a bar appears), the strip the check column keeps for itself (`gridPinRight`) and the
+area the scrolling columns are cut to beside it (`gridScrollAreaWidth`), whether a
+column is worth drawing at a given scroll (`gridColumnShows`), whether the bar is
+needed, the body height it costs, the scroll range, the thumb's width and place, and
+how far a dragged border has left the view - lives in
 `src/gui/GridScroll.h`, header-only, because `mo_tests` links `mo_core` and cannot
 reach `src/gui/Widgets.cpp` - which is also why `src/gui/SettingsForm.cpp` and
 `src/gui/SettingsPages.cpp` are built into `mo_core` rather than into the window
@@ -1135,7 +1138,14 @@ growth and its exact return are checked without opening a window. Drawing follow
 same rule the settings dialogs follow: the header band, the row band and the thumb
 band are
 each clipped with a `gp::Region`, so a column that has slid past the grid's edge
-cannot paint over the window beside it.
+cannot paint over the window beside it. Inside the grid the row band is drawn in three
+passes - every row's background at the full width, then the scrolled columns clipped
+to `gridPinRight..areaRight()`, then the check boxes in their own strip - because the
+check column is pinned by that clip and by nothing else: until 0.21.1 the cells were
+drawn from their scrolled left edge with no clip and the boxes were drawn first, so a
+wide `file` column scrolled its own tail across the boxes it was supposed to leave
+alone. The boxes come last for the same reason: if a clip is ever wrong again, the
+box is the thing that stays on the screen.
 
 The rows' bar (0.19) is that header's arithmetic turned through a right angle -
 `gridMaxScrollY`, `gridVThumbHeight` (proportional, floored at `kGridMinThumb` so a

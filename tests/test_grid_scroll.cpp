@@ -310,6 +310,52 @@ static void t_the_rows_bar() {
     CHECK(gridPointInRect(POINT{9, 19}, 0, 10, 10, 10));
 }
 
+// The check column is pinned: it keeps its own strip at the left of the grid and the
+// data columns are drawn - and cut off - to the right of it. This is the arithmetic
+// the draw pass clips by, which is the part that used to be missing: a column scrolled
+// to the left carried on drawing into the strip and covered the check boxes.
+static void t_the_pinned_check_column() {
+    BEGIN_TEST("grid: the pinned check column keeps its own space");
+    const int gridX = 100, check = 24;
+    CHECK(gridPinRight(gridX, check) == gridX + check);
+    // A tab with no check column has no strip: the columns start at the grid's edge.
+    CHECK(gridPinRight(gridX, 0) == gridX);
+
+    // The strip and the scrolling area divide the grid's width, with the vertical
+    // track's room left as always: the pinned column takes its room out of the
+    // columns' area rather than being drawn on top of it at one width and not another.
+    for (const int w : {200, 400, 700, 964, 1400}) {
+        CHECK(gridScrollAreaWidth(w, check) + check + kGridTrack == w);
+        CHECK(gridScrollAreaWidth(w, 0) == gridColumnAreaWidth(w));
+        CHECK(gridScrollAreaWidth(w, check) == gridColumnAreaWidth(w) - check);
+    }
+
+    // Sweeping a 900 px column across a 964 px view: the column is asked about at
+    // every scroll, and the answer is what is drawn - a column that has gone wholly
+    // past the pinned edge stops, a column part past it is drawn and cut there.
+    const int gridW = 964;
+    const int pinRight = gridPinRight(gridX, check);
+    const int areaRight = gridX + gridColumnAreaWidth(gridW);
+    for (int scroll = 0; scroll <= 1400; scroll += 20) {
+        const int left = gridX + check - scroll;      // where columnLeft(0) is
+        const bool shows = gridColumnShows(left, 900, pinRight, areaRight);
+        CHECK(shows == (left < areaRight && left + 900 > pinRight));
+        if (left + 900 <= pinRight) CHECK(!shows);    // scrolled out behind the strip
+        if (left >= areaRight) CHECK(!shows);         // scrolled out to the right
+    }
+    // The area the clip leaves is exactly the room between the strip and the end of
+    // the columns' area - which is what the pinned column costs, once, at any scroll.
+    CHECK(gridScrollAreaWidth(gridW, check) == areaRight - pinRight);
+    // The two edges of that question, exactly.
+    CHECK(!gridColumnShows(pinRight - 900, 900, pinRight, areaRight));   // ends on it
+    CHECK(gridColumnShows(pinRight - 899, 900, pinRight, areaRight));    // one px in
+    CHECK(gridColumnShows(pinRight, 900, pinRight, areaRight));          // starts on it
+    CHECK(!gridColumnShows(areaRight, 900, pinRight, areaRight));
+    CHECK(gridColumnShows(areaRight - 1, 1, pinRight, areaRight));
+    // A zero-width column is nowhere.
+    CHECK(!gridColumnShows(pinRight, 0, pinRight, areaRight));
+}
+
 void tests_grid_scroll() {
     t_the_area_and_the_bar();
     t_the_scroll_range();
@@ -318,5 +364,6 @@ void tests_grid_scroll() {
     t_growing_past_the_right_edge();
     t_the_width_limits();
     t_the_column_names();
+    t_the_pinned_check_column();
     t_the_rows_bar();
 }

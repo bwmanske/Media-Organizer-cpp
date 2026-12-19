@@ -111,7 +111,9 @@ again to reverse**, drag the border between two headers to widen a column, and
 double-click a border to fit a column to its content. A column may be wider than the
 window: hold its border at the right edge of the grid and the view scrolls with it,
 and a bar along the bottom of the grid then moves the columns back - drag its thumb,
-click the track beside it, or use a tilt wheel or **Shift** + wheel. More rows than
+click the track beside it, or use a tilt wheel or **Shift** + wheel. The check column
+keeps its own strip at the left while that happens: a column that has scrolled past
+it is cut off there, so it never lands on top of the boxes. More rows than
 fit get the same bar down the grid's right edge: drag its thumb, click the track
 above or below it to page most of a screen, or roll the wheel. Each tab keeps
 its own sort and its own widths, and the Dashboard's **TOTAL** row stays last however

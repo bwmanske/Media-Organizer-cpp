@@ -44,6 +44,33 @@ inline int gridColumnAreaWidth(int gridWidth) {
     return std::max(0, gridWidth - kGridTrack);
 }
 
+// ---------------------------------------------------------------------------
+// The pinned check column
+//
+// The check box column does not scroll: it keeps its own strip at the left edge of
+// the grid and the data columns slide behind it. That is only true of the drawing,
+// which is why it used to be untrue on screen - the cells were drawn from their
+// scrolled left edge with nothing cutting them off, so a column scrolled to the left
+// wrote its last characters across the boxes and the boxes vanished. These three
+// answers are what the draw pass clips and skips by.
+
+// The x the scrolling columns are clipped to: the right edge of the pinned strip.
+inline int gridPinRight(int gridX, int checkWidth) { return gridX + checkWidth; }
+
+// The width a scrolled column is drawn in: the grid, less the pinned strip and the
+// vertical track.
+inline int gridScrollAreaWidth(int gridWidth, int checkWidth) {
+    return std::max(0, gridWidth - checkWidth - kGridTrack);
+}
+
+// Is any part of the column that starts at `left` worth drawing? A column scrolled
+// out to the left of the pinned strip, or off the right edge of the view, is not -
+// and anything that is partly in view is drawn from its own left and cut by the clip,
+// which is what makes it read as sliding under the pinned column.
+inline bool gridColumnShows(int left, int width, int pinRight, int areaRight) {
+    return left < areaRight && left + width > pinRight;
+}
+
 // Do the columns need the sideways bar?
 inline bool gridNeedsXScroll(int areaWidth, int listWidth) {
     return listWidth > areaWidth;

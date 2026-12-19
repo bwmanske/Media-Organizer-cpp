@@ -1,5 +1,48 @@
 # Version History
 
+## 0.21.1 - 2026-12-19 (the check column keeps its own space when the grid is scrolled)
+
+The sideways scroll of 0.19 gave the grid a bottom bar and said the check column
+stayed pinned. It was pinned for the mouse - the hit tests already refused to treat
+the left 24 px as a column, so ticking a box worked at any scroll - but it was not
+pinned for the **draw pass**. Cells were painted from their column's scrolled left
+edge with nothing cutting them off, and the boxes were drawn *before* the cells. So
+as soon as the bar moved right, the last characters of a wide column were written
+across the boxes, and on a long plan they buried the box they landed on. On the plan
+tabs the strike-through of a withdrawn row started at the same unclipped left edge,
+so its line ran through the gutter too. The wider a `file` or `path` column was
+dragged - which is the whole point of the sideways bar - the sooner it happened.
+
+**The strip now owns its own 24 px.** The grid draws in three passes, and the clip is
+what makes the column pinned:
+
+1. each row's background, the full width of the grid, so the zebra stripes and the
+   selected row carry on under the strip rather than starting after it;
+2. the scrolled half - header titles, the sort caret, the resize borders, the cell
+   text and the strike line - clipped to `gridPinRight(rc.X, checkWidth())` at the
+   left and to the columns' right edge at the right, so a column that has slid out of
+   view is cut at the strip and keeps going behind it;
+3. the check boxes, in the strip, **last**: whatever else a future mistake draws, a
+   box stays visible and clickable.
+
+A rule line is drawn down the strip's edge, header to foot. Without it the 24 px
+reads as a left margin and the first data column looks misaligned rather than as a
+column that does not move.
+
+- The three questions the draw pass asks are functions in `gui/GridScroll.h` -
+  `gridPinRight`, `gridScrollAreaWidth` and `gridColumnShows` - so the same rule the
+  header, the cells and the hit tests use is checked in `tests/test_grid_scroll.cpp`
+  without opening a window: the strip plus the columns' area plus the vertical
+  track's 10 px divide the grid's width at every width, and a sweep of scrolls says
+  which columns are worth drawing - a column ending exactly on the strip is not, one
+  crossing it by a pixel is.
+- **Verified live**, on a scan of six short clips whose `path` column was dragged to
+  900 px in a 980 px window: unscrolled, scrolled a notch, and scrolled to the end,
+  the boxes and the divider stay in their own space and the paths are cut at the line
+  (`TV` of `media type` shows as `V`); on the **TV** tab, two changes withdrawn by
+  clicking their boxes while the view was scrolled left both dimmed and struck
+  through, with the strike starting at the line instead of in the gutter.
+
 ## 0.21.0 - 2026-12-18 (the encoder is a folder, and a folder setting says whether it can be used)
 
 Two things the settings dialogs made visible once they existed. The Encoding dialog

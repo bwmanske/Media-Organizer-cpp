@@ -170,8 +170,11 @@ edge.** The columns keep the widths you gave them and the view slides sideways -
 nothing is squeezed down to fit. Drag the thumb, click the track on either side of
 it to page most of a screen that way, or use the wheel: a tilt wheel, or **Shift** +
 wheel over the grid, moves the view 80 px a notch. The check column stays pinned at
-the left, so rows can still be ticked while the rest of the row is off to the side,
-and the room for the vertical scroll bar is always kept, so the columns do not jump
+the left, so rows can still be ticked while the rest of the row is off to the side.
+It keeps its own narrow strip there, marked by a rule line: a column that has
+scrolled to the left is cut off at that line and carries on behind the strip, which
+is why a long path never ends up written across the boxes you are trying to click.
+The room for the vertical scroll bar is always kept, so the columns do not jump
 when a long plan adds that bar.
 
 **And when there are more rows than fit, a second scroll bar runs down its right

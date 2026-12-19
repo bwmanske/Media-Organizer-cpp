@@ -255,7 +255,7 @@ int Grid::headerColAt(POINT p) const {
     // The scrolled view: a column that has slid out to the left or right of the
     // area is not clickable, and the check column is pinned, so it is never a
     // column header.
-    if (p.x < rc.X + checkWidth() || p.x >= areaRight()) return -1;
+    if (p.x < gridPinRight(rc.X, checkWidth()) || p.x >= areaRight()) return -1;
     for (size_t i = 0; i < columns.size(); ++i) {
         const int x = columnLeft((int)i);
         if (p.x >= x && p.x < x + columns[i].width) return (int)i;
@@ -269,7 +269,7 @@ int Grid::edgeColAt(POINT p, int slack) const {
     // Walk the columns once: the point is on a border when it sits within `slack`
     // pixels of the x where a column ends. A border that the scroll has carried off
     // the area - either side - has nothing visible to grab, so it is skipped.
-    const int left = rc.X + checkWidth();
+    const int left = gridPinRight(rc.X, checkWidth());
     for (size_t i = 0; i < columns.size(); ++i) {
         const int x = columnLeft((int)i) + columns[i].width;
         if (x < left || x > areaRight()) continue;
@@ -358,6 +358,13 @@ void Grid::draw(gp::Graphics& g, POINT mouse, const gp::Font& font,
     gp::Region was;
     g.GetClip(&was);
 
+    // The check column is pinned: it owns its own 24 px at the left edge of the grid
+    // and the data columns scroll behind it. The clip set below is what makes it
+    // pinned. Without it a column scrolled to the left carries on drawing into that
+    // strip - its last characters land on top of the check boxes, which are drawn
+    // before the cells and so are the ones that disappear.
+    const int pinRight = gridPinRight(rc.X, checkWidth());
+
     // header
     const gp::Rect headerRc(rc.X, rc.Y, rc.Width, Theme::kHeaderRowHeight);
     {
@@ -368,6 +375,13 @@ void Grid::draw(gp::Graphics& g, POINT mouse, const gp::Font& font,
         gp::Pen line(Theme::kGridline);
         g.DrawLine(&line, rc.X, rc.Y + Theme::kHeaderRowHeight, rc.X + rc.Width,
                    rc.Y + Theme::kHeaderRowHeight);
+        // Titles, the sort caret and the resize borders all belong to the scrolled
+        // half of the header, so they stop at the pinned column's right edge, and at
+        // the columns' right edge where the rows' thumb track is.
+        gp::Region scrolled(gp::Rect(pinRight, rc.Y,
+                                     gridScrollAreaWidth(rc.Width, checkWidth()),
+                                     Theme::kHeaderRowHeight));
+        g.SetClip(&scrolled, gp::CombineModeReplace);
         // A header is clickable (sort) and its right border is draggable (resize),
         // so the border is drawn and the sorted column gets a caret plus the accent
         // colour. The border under the mouse is drawn in the accent to show that the
@@ -376,7 +390,7 @@ void Grid::draw(gp::Graphics& g, POINT mouse, const gp::Font& font,
         for (size_t i = 0; i < columns.size(); ++i) {
             const int hx = columnLeft((int)i);
             if (hx >= areaRight()) break;                 // the rest is scrolled away
-            if (hx + columns[i].width < rc.X + checkWidth()) continue;
+            if (!gridColumnShows(hx, columns[i].width, pinRight, areaRight())) continue;
             const bool sorted = ((int)i == sortCol);
             const gp::Rect hr(hx, rc.Y, columns[i].width, Theme::kHeaderRowHeight);
             const int textW = columns[i].width - (sorted ? 24 : 8);
@@ -401,7 +415,7 @@ void Grid::draw(gp::Graphics& g, POINT mouse, const gp::Font& font,
                 g.FillPolygon(&caret, pts, 3);
             }
             const int borderX = hx + columns[i].width;
-            if (borderX >= rc.X + checkWidth() && borderX <= areaRight()) {
+            if (borderX >= pinRight && borderX <= areaRight()) {
                 gp::Pen divider(hoverEdge == (int)i ? Theme::kAccent : Theme::kBorder);
                 g.DrawLine(&divider, borderX, rc.Y + 3, borderX,
                            rc.Y + Theme::kHeaderRowHeight - 3);
@@ -409,36 +423,37 @@ void Grid::draw(gp::Graphics& g, POINT mouse, const gp::Font& font,
         }
     }
 
-    // rows
+    // Rows, in the three spaces they have: the row's own background, then the
+    // scrolled columns cut off at the pinned column's right edge, then the check box
+    // in its own strip. The boxes come last so that even a mistake in the clip leaves
+    // a box visible rather than buried under a path, and the fill runs the full width
+    // so the zebra stripes carry on under the pinned column.
     {
-        gp::Region clip(gp::Rect(rc.X, rc.Y + Theme::kHeaderRowHeight, rc.Width, bodyHeight()));
-        g.SetClip(&clip, gp::CombineModeReplace);
+        const int bodyTop = rc.Y + Theme::kHeaderRowHeight;
+        const gp::Rect bodyRc(rc.X, bodyTop, rc.Width, bodyHeight());
+        gp::Region body(bodyRc);
+        g.SetClip(&body, gp::CombineModeReplace);
         for (int i = firstVisible; i < lastVisible(); ++i) {
-            const int y = rc.Y + Theme::kHeaderRowHeight + (i - firstVisible) * Theme::kRowHeight;
-            const gp::Rect rowRc(rc.X, y, rc.Width, Theme::kRowHeight);
-            gp::Color rowFill = (i == sel) ? Theme::kSelection
-                            : (i % 2 ? Theme::kRowAlt : Theme::kBkg);
+            const int y = bodyTop + (i - firstVisible) * Theme::kRowHeight;
+            const gp::Color rowFill = (i == sel) ? Theme::kSelection
+                                  : (i % 2 ? Theme::kRowAlt : Theme::kBkg);
             gp::SolidBrush rb(rowFill);
-            g.FillRectangle(&rb, rowRc);
+            g.FillRectangle(&rb, gp::Rect(rc.X, y, rc.Width, Theme::kRowHeight));
+        }
 
-            if (showCheck) {
-                const gp::Rect cb = checkRect(i);
-                gp::Pen pen(Theme::kBorder);
-                g.DrawRectangle(&pen, cb);
-                if (checked[i]) {
-                    // A checked box means "this change is withdrawn" on the plan tabs,
-                    // so it is drawn in the muted colour rather than the accent.
-                    gp::SolidBrush fill(dimmed[i] ? Theme::kTextDim : Theme::kAccent);
-                    g.FillRectangle(&fill, gp::Rect(cb.X + 3, cb.Y + 3, cb.Width - 6, cb.Height - 6));
-                }
-            }
+        gp::Region scrolled(gp::Rect(pinRight, bodyTop,
+                                     gridScrollAreaWidth(rc.Width, checkWidth()),
+                                     bodyRc.Height));
+        g.SetClip(&scrolled, gp::CombineModeReplace);
+        for (int i = firstVisible; i < lastVisible(); ++i) {
+            const int y = bodyTop + (i - firstVisible) * Theme::kRowHeight;
             const bool dimRow = i < (int)dimmed.size() && dimmed[i];
-            gp::Color cellColor = dimRow ? Theme::kDisabledText : Theme::kText;
+            const gp::Color cellColor = dimRow ? Theme::kDisabledText : Theme::kText;
             const int textLeft = columnLeft(0);
             int cx = textLeft;
             for (size_t c = 0; c < columns.size() && c < rows[i].size(); ++c) {
                 if (cx >= areaRight()) break;             // the rest is scrolled away
-                if (cx + columns[c].width >= rc.X + checkWidth())
+                if (gridColumnShows(cx, columns[c].width, pinRight, areaRight()))
                     drawText(g, gp::Rect(cx, y, columns[c].width, Theme::kRowHeight),
                              fitText(g, rows[i][c], font, (float)columns[c].width - 8), font,
                              cellColor);
@@ -453,6 +468,30 @@ void Grid::draw(gp::Graphics& g, POINT mouse, const gp::Font& font,
                                textLeft + strikeW, y + Theme::kRowHeight / 2);
                 }
             }
+        }
+
+        if (showCheck) {
+            gp::Region pin(gp::Rect(rc.X, bodyTop, checkWidth(), bodyRc.Height));
+            g.SetClip(&pin, gp::CombineModeReplace);
+            for (int i = firstVisible; i < lastVisible(); ++i) {
+                const gp::Rect cb = checkRect(i);
+                gp::Pen pen(Theme::kBorder);
+                g.DrawRectangle(&pen, cb);
+                const bool dimRow = i < (int)dimmed.size() && dimmed[i];
+                if (checked[i]) {
+                    // A checked box means "this change is withdrawn" on the plan tabs,
+                    // so it is drawn in the muted colour rather than the accent.
+                    gp::SolidBrush fill(dimRow ? Theme::kTextDim : Theme::kAccent);
+                    g.FillRectangle(&fill, gp::Rect(cb.X + 3, cb.Y + 3, cb.Width - 6, cb.Height - 6));
+                }
+            }
+            // The pin's own edge, header to bottom of the body: the line that says
+            // this 24 px belongs to the check column and not to the first data
+            // column, which is the difference between a pinned column and a margin.
+            gp::Region whole(rc);
+            g.SetClip(&whole, gp::CombineModeReplace);
+            gp::Pen edge(Theme::kGridline);
+            g.DrawLine(&edge, pinRight, rc.Y, pinRight, bodyTop + bodyRc.Height);
         }
     }
 
